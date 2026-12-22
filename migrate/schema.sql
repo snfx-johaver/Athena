@@ -66,6 +66,10 @@ ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS progress REAL NOT NULL DEFAU
   CHECK (progress >= 0 AND progress <= 1);
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS full_content TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_reader_entries_search ON reader_entries
+  USING GIN (to_tsvector('simple'::regconfig, title || ' ' || content || ' ' || full_content));
+CREATE INDEX IF NOT EXISTS idx_reader_feeds_search ON reader_feeds
+  USING GIN (to_tsvector('simple'::regconfig, title));
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS audio_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE reader_entries ADD COLUMN IF NOT EXISTS media_kind TEXT NOT NULL DEFAULT 'article'
@@ -219,6 +223,16 @@ CREATE TABLE IF NOT EXISTS reader_preferences (
   preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
   revision INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS reader_saved_views (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  query TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_reader_saved_views_owner ON reader_saved_views (user_id, created_at, id);
 CREATE TABLE IF NOT EXISTS reader_books (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES social_users(id) ON DELETE CASCADE,

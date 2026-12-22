@@ -17,6 +17,7 @@ const { createReaderLibraryRouter } = require('./readerLibrary');
 const editions = require('./readerEditions');
 const { createReaderMediaRouter } = require('./readerMedia');
 const { discoverSource } = require('./readerDiscovery');
+const { findEntries } = require('./readerSearch');
 const podcast = require('./readerPodcast');
 const siteTime = require('../public/utils/siteTime');
 const { normalizeBrowserTaskUrl, isPrivateIp } = require('../lib/browserTaskUrl');
@@ -461,26 +462,124 @@ function createReaderRouter({ getPool, getUser, fetcher = fetchFeed, getAi = () 
   }));
   router.get('/feeds', handle(async (req, res) => {
     const user = await getUser(req.session);
-    const result = await getPool().query('SELECT id, url, title, folder, kind, kind_source, auto_refresh, last_attempt_at, last_error, updated_at FROM reader_feeds WHERE user_id = $1 ORDER BY folder, title', [user.id]);
+    const { folder, kind } = req.query;
+    if (folder !== undefined && (typeof folder !== 'string' || folder.length > 80)
+        || kind !== undefined && !['article', 'podcast', 'youtube'].includes(kind)) throw failure(400, 'Invalid source filter.');
+    const result = await getPool().query(`SELECT id, url, title, folder, kind, kind_source, auto_refresh, last_attempt_at, last_error, updated_at
+      FROM reader_feeds WHERE user_id = $1 AND ($2::text IS NULL OR folder = $2) AND ($3::text IS NULL OR kind = $3)
+      ORDER BY folder, title, id`, [user.id, folder ?? null, kind ?? null]);
     res.json({ feeds: result.rows, refresh: getRefreshStatus() });
+  }));
+  router.get('/folders', handle(async (req, res) => {
+    const user = await getUser(req.session);
+    const result = await getPool().query(`SELECT folder, count(*)::integer AS feeds,
+      count(*) FILTER (WHERE last_error <> '')::integer AS failing
+      FROM reader_feeds WHERE user_id = $1 GROUP BY folder ORDER BY folder`, [user.id]);
+    res.json({ folders: result.rows });
+  }));
+  router.patch('/folders', handle(async (req, res) => {
+    const { from, to } = req.body || {};
+    if (typeof from !== 'string' || !from.trim() || from !== from.trim() || from.length > 80
+        || typeof to !== 'string' || to !== to.trim() || to.length > 80 || from === to) {
+      throw failure(400, 'Invalid folder rename.');
+    }
+    const user = await getUser(req.session);
+    const updated = await editions.transaction(getPool(), user.id, async client => {
+      const feeds = await client.query('SELECT id FROM reader_feeds WHERE user_id = $1 AND folder = $2 ORDER BY id', [user.id, from]);
+      if (!feeds.rows.length) throw failure(404, 'Folder not found.');
+      if (to) {
+        const target = await client.query('SELECT 1 FROM reader_feeds WHERE user_id = $1 AND folder = $2 LIMIT 1', [user.id, to]);
+        if (target.rows.length) throw failure(409, 'Destination folder already exists.');
+      }
+      const pref = await client.query('SELECT preferences FROM reader_preferences WHERE user_id = $1', [user.id]);
+      const today = pref.rows[0]?.preferences?.today || {};
+      const excludedFolders = today.excluded_folders || [];
+      const sourceExcluded = excludedFolders.includes(from);
+      if (excludedFolders.includes(to) && !sourceExcluded) {
+        throw failure(409, 'The destination is excluded from Today; update Today preferences before moving this folder.');
+      }
+      if (sourceExcluded) {
+        const nextFolders = excludedFolders.filter(folder => folder !== from);
+        const nextIds = [...new Set([...(today.excluded_feed_ids || []),
+          ...(!to && !excludedFolders.includes('') ? feeds.rows.map(feed => feed.id) : [])])];
+        if (nextIds.length > 500) throw failure(409, 'Too many excluded feeds to ungroup safely.');
+        if (to && !nextFolders.includes(to)) nextFolders.push(to);
+        await client.query(`UPDATE reader_preferences SET preferences = jsonb_set(preferences, '{today}', $2::jsonb),
+          revision = revision + 1 WHERE user_id = $1`,
+        [user.id, JSON.stringify({ ...today, excluded_folders: nextFolders, excluded_feed_ids: nextIds })]);
+      }
+      await client.query('UPDATE reader_feeds SET folder = $3 WHERE user_id = $1 AND folder = $2', [user.id, from, to]);
+      return feeds.rows.length;
+    });
+    res.json({ from, to, updated });
   }));
   router.post('/discover', articleLimiter, handle(async (req, res) => {
     await getUser(req.session);
     res.json(await discoverSource(req.body?.url, { opener: resourceOpener, parseFeed }));
   }));
+  router.get('/views', handle(async (req, res) => {
+    const user = await getUser(req.session);
+    const result = await getPool().query(`SELECT id, name, query, revision, created_at, updated_at
+      FROM reader_saved_views WHERE user_id = $1 ORDER BY created_at, id`, [user.id]);
+    res.json({ views: result.rows });
+  }));
+  const validViewName = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 100;
+  const validViewQuery = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 200;
+  router.post('/views', handle(async (req, res) => {
+    const { id = randomUUID(), name, query } = req.body || {};
+    if (!uuid.test(id) || !validViewName(name) || !validViewQuery(query)) throw failure(400, 'Invalid saved view.');
+    const user = await getUser(req.session);
+    const view = await editions.transaction(getPool(), user.id, async client => {
+      const existing = await client.query('SELECT id, name, query, revision, created_at, updated_at FROM reader_saved_views WHERE id = $1 AND user_id = $2', [id, user.id]);
+      if (existing.rows.length) {
+        const row = existing.rows[0];
+        if (row.name !== name.trim() || row.query !== query) throw failure(409, 'Saved view ID is already in use.');
+        return { row, created: false };
+      }
+      const count = await client.query('SELECT count(*)::integer AS count FROM reader_saved_views WHERE user_id = $1', [user.id]);
+      if (count.rows[0].count >= 100) throw failure(409, 'Saved view limit reached.');
+      const inserted = await client.query(`INSERT INTO reader_saved_views (id, user_id, name, query)
+        VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING
+        RETURNING id, name, query, revision, created_at, updated_at`, [id, user.id, name.trim(), query]);
+      if (!inserted.rows.length) throw failure(409, 'Saved view ID is already in use.');
+      return { row: inserted.rows[0], created: true };
+    });
+    res.status(view.created ? 201 : 200).json(view.row);
+  }));
+  router.patch('/views/:id', handle(async (req, res) => {
+    const { revision, name, query } = req.body || {};
+    if (!uuid.test(req.params.id) || !Number.isInteger(revision) || revision < 0 || revision >= 2147483647
+        || name === undefined && query === undefined || name !== undefined && !validViewName(name)
+        || query !== undefined && !validViewQuery(query)) throw failure(400, 'Invalid saved view.');
+    const user = await getUser(req.session);
+    const row = await editions.transaction(getPool(), user.id, async client => {
+      const existing = await client.query('SELECT revision FROM reader_saved_views WHERE id = $1 AND user_id = $2', [req.params.id, user.id]);
+      if (!existing.rows.length) throw failure(404, 'Saved view not found.');
+      if (existing.rows[0].revision !== revision) throw failure(409, 'Saved view changed on another device.');
+      const result = await client.query(`UPDATE reader_saved_views SET name = COALESCE($3, name), query = COALESCE($4, query),
+        revision = revision + 1, updated_at = NOW() WHERE id = $1 AND user_id = $2
+        RETURNING id, name, query, revision, created_at, updated_at`,
+      [req.params.id, user.id, name === undefined ? null : name.trim(), query ?? null]);
+      return result.rows[0];
+    });
+    res.json(row);
+  }));
+  router.delete('/views/:id', handle(async (req, res) => {
+    const { revision } = req.body || {};
+    if (!uuid.test(req.params.id) || !Number.isInteger(revision) || revision < 0) throw failure(400, 'Invalid saved view.');
+    const user = await getUser(req.session);
+    await editions.transaction(getPool(), user.id, async client => {
+      const existing = await client.query('SELECT revision FROM reader_saved_views WHERE id = $1 AND user_id = $2', [req.params.id, user.id]);
+      if (!existing.rows.length) throw failure(404, 'Saved view not found.');
+      if (existing.rows[0].revision !== revision) throw failure(409, 'Saved view changed on another device.');
+      await client.query('DELETE FROM reader_saved_views WHERE id = $1 AND user_id = $2', [req.params.id, user.id]);
+    });
+    res.json({ id: req.params.id });
+  }));
   router.get('/entries', handle(async (req, res) => {
     const user = await getUser(req.session);
-    const search = req.query.search;
-    if (search !== undefined && (typeof search !== 'string' || search.length > 200)) throw failure(400, 'Invalid search.');
-    const result = await getPool().query(`SELECT e.id, e.feed_id, e.media_kind, e.created_at, e.title, e.url, e.content, e.full_content,
-        CASE WHEN e.audio_url <> '' THEN '/social/api/reader/entries/' || e.id::text || '/audio' ELSE '' END AS audio_url, e.audio_position, e.audio_revision,
-        e.published_at, e.podcast_state, e.is_read, e.is_saved, e.progress, e.revision, e.reading_position AS position,
-        e.position_updated_at, e.position_device, (e.image_url <> '') AS has_image,
-        f.title AS feed_title, f.folder, f.url AS feed_url
-      FROM reader_entries e JOIN reader_feeds f ON f.id = e.feed_id
-      WHERE f.user_id = $1 AND ($2 = '' OR position(lower($2) in lower(e.title || ' ' || e.content || ' ' || e.full_content)) > 0)
-      ORDER BY e.published_at DESC NULLS LAST, e.created_at DESC LIMIT 200`, [user.id, search || '']);
-    res.json({ entries: result.rows.map(readingEntry) });
+    const result = await findEntries(getPool(), user.id, req.query);
+    res.json({ ...result, entries: result.entries.map(readingEntry) });
   }));
   async function snapshotEdition(userId, { issueId, replace = false } = {}) {
     return editions.transaction(getPool(), userId, async client => {

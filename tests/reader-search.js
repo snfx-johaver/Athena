@@ -1,0 +1,130 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const express = require('express');
+const { PGlite } = require('@electric-sql/pglite');
+const { socialSchemaSection } = require('../migrate/socialSchema');
+const { createReaderRouter, saveFeed } = require('../social/reader');
+
+async function main() {
+  const db = new PGlite();
+  await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
+    CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);`);
+  await db.exec(socialSchemaSection('READER'));
+  await db.exec(socialSchemaSection('READER'));
+  const alice = '11111111-1111-4111-8111-111111111111';
+  const bob = '22222222-2222-4222-8222-222222222222';
+  const feed = '33333333-3333-4333-8333-333333333333';
+  const other = '44444444-4444-4444-8444-444444444444';
+  await db.query('INSERT INTO social_users VALUES ($1, $2), ($3, $4)', [alice, 'alice', bob, 'bob']);
+  await db.query(`INSERT INTO reader_feeds (id, user_id, url, title, folder, kind)
+    VALUES ($1,$3,'https://a.example/feed','The Verge','News','article'),
+           ($2,$4,'https://b.example/feed','The Verge','News','article')`, [feed, other, alice, bob]);
+  await db.query(`INSERT INTO reader_entries (feed_id, entry_key, title, content, published_at)
+    SELECT $1, i::text, 'Story ' || i, CASE WHEN i = 1 THEN 'unicorn rust' ELSE 'ordinary' END,
+      '2026-01-01T00:00:00Z'::timestamptz + i * interval '1 minute' FROM generate_series(1, 250) AS i`, [feed]);
+  await db.query(`INSERT INTO reader_entries (feed_id,entry_key,title,content,published_at)
+    VALUES ($1,'bob','Private','unicorn rust','2026-01-02')`, [other]);
+  const pool = { query: (...args) => db.query(...args),
+    connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+  let identity = alice;
+  const app = express();
+  app.use(express.json());
+  app.use('/reader', createReaderRouter({ getPool: () => pool, getUser: async () => ({ id: identity }) }));
+  const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
+  const request = async (path, method = 'GET', body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/reader${path}`, {
+      method, headers: { 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  try {
+    let response = await request('/entries?search=unicorn');
+    assert.equal(response.body.total, 1);
+    assert.equal(response.body.entries[0].title, 'Story 1', 'finds entries beyond the most recent 200');
+    assert.ok(response.body.entries[0].reading_content);
+    await db.exec('SET enable_seqscan = off');
+    const entryPlan = (await db.query(`EXPLAIN SELECT id FROM reader_entries WHERE
+      to_tsvector('simple'::regconfig, title || ' ' || content || ' ' || full_content) @@ plainto_tsquery('simple'::regconfig, $1)`, ['unicorn']))
+      .rows.map(row => Object.values(row)[0]).join('\n');
+    const feedPlan = (await db.query(`EXPLAIN SELECT id FROM reader_feeds WHERE
+      to_tsvector('simple'::regconfig, title) @@ plainto_tsquery('simple'::regconfig, $1)`, ['verge']))
+      .rows.map(row => Object.values(row)[0]).join('\n');
+    assert.match(entryPlan, /idx_reader_entries_search/);
+    assert.match(feedPlan, /idx_reader_feeds_search/);
+    await db.exec('RESET enable_seqscan');
+    response = await request(`/entries?search=${encodeURIComponent('rust feed:verge is:unread after:2026-01-01')}`);
+    assert.equal(response.body.total, 1);
+    assert.equal((await request('/entries?search=rust%20verge')).body.total, 1, 'terms can span source and entry');
+    assert.equal((await request('/entries?search=unsupported%3Avalue')).status, 400);
+    assert.equal((await request('/entries?search=rust&kind=podcast')).body.total, 0);
+    assert.equal((await request('/entries?folder=News&read=false&saved=false&limit=5&offset=2')).body.entries.length, 5);
+    const pageA = await request('/entries?limit=2&offset=0');
+    const pageB = await request('/entries?limit=2&offset=2');
+    assert.equal(pageA.body.total, 250);
+    assert.equal(new Set([...pageA.body.entries, ...pageB.body.entries].map(entry => entry.id)).size, 4);
+    await db.query("UPDATE reader_entries SET full_content = 'extracted quokka' WHERE feed_id = $1 AND entry_key = '1'", [feed]);
+    assert.equal((await request('/entries?search=quokka')).body.total, 1);
+    await saveFeed(pool, alice, { title: 'The Verge', kind: 'article', entries: [
+      { key: '1', title: 'Fresh hedgehog', url: '', content: 'updated badger', published: '2026-01-01' },
+    ] }, { feedId: feed });
+    assert.equal((await request('/entries?search=badger')).body.total, 1);
+    assert.equal((await request('/entries?search=unicorn')).body.total, 0);
+    assert.equal((await request('/entries?search=quokka')).body.total, 1);
+    await db.query(`INSERT INTO reader_feeds (user_id,url,title,folder) VALUES ($1,'https://c.example/feed','The Verge','Elsewhere')`, [alice]);
+    assert.equal((await request('/entries?search=feed%3Averge')).status, 400);
+    assert.equal((await request(`/entries?feed_id=${feed}&search=badger`)).body.total, 1);
+    assert.equal((await request(`/entries?feed_id=${other}`)).body.total, 0);
+    await db.query(`INSERT INTO reader_entries (feed_id,entry_key,title,content,published_at,is_read,is_saved)
+      VALUES ($1,'rank-low','Low','rankword',NOW(),true,false),
+        ($1,'rank-high','High','rankword rankword rankword rankword',NOW() - interval '1 minute',false,true)`, [feed]);
+    response = await request('/entries?search=rankword');
+    assert.deepEqual(response.body.entries.map(entry => entry.title), ['High', 'Low']);
+    assert.deepEqual((await request(`/entries?search=${encodeURIComponent('rankword is:saved after:7d')}`)).body.entries.map(entry => entry.title), ['High']);
+    assert.equal((await request('/entries?search=rankword&read=true')).body.total, 1);
+    assert.equal((await request('/entries?search=rankword&before=2020-01-01')).body.total, 0);
+    identity = bob;
+    assert.equal((await request('/entries?search=unicorn')).body.total, 1);
+    identity = alice;
+
+    const id = '55555555-5555-4555-8555-555555555555';
+    const view = { id, name: 'Rust', query: 'rust feed:verge is:unread after:7d' };
+    assert.equal((await request('/views', 'POST', view)).status, 201);
+    assert.equal((await request('/views', 'POST', view)).status, 200);
+    assert.equal((await request('/views', 'POST', { ...view, query: 'other' })).status, 409);
+    identity = bob;
+    assert.equal((await request(`/views/${id}`, 'PATCH', { revision: 0, name: 'Other' })).status, 404);
+    assert.equal((await request('/views')).body.views.length, 0);
+    identity = alice;
+    assert.equal((await request(`/views/${id}`, 'PATCH', { revision: 0, name: 'Updated' })).body.revision, 1);
+    assert.equal((await request(`/views/${id}`, 'PATCH', { revision: 0, name: 'Stale' })).status, 409);
+    assert.equal((await request(`/views/${id}`, 'DELETE', { revision: 0 })).status, 409);
+    assert.equal((await request(`/views/${id}`, 'DELETE', { revision: 1 })).status, 200);
+
+    await db.query(`INSERT INTO reader_preferences (user_id, preferences) VALUES ($1, $2::jsonb)`,
+      [alice, JSON.stringify({ today: { excluded_folders: ['News'], excluded_feed_ids: [] } })]);
+    const issueId = '66666666-6666-4666-8666-666666666666';
+    await db.query(`INSERT INTO reader_issues (id,user_id,edition_date,kind,timezone,seed,entry_ids,sections,cards)
+      VALUES ($1,$2,'2026-01-01','morning','UTC',1,ARRAY[]::uuid[],'[]'::jsonb,$3::jsonb)`,
+    [issueId, alice, JSON.stringify({ snapshot: { folder: 'News' } })]);
+    assert.equal((await request('/folders', 'PATCH', { from: 'News', to: 'World' })).body.updated, 1);
+    let pref = (await db.query('SELECT preferences, revision FROM reader_preferences WHERE user_id = $1', [alice])).rows[0];
+    assert.deepEqual(pref.preferences.today.excluded_folders, ['World']);
+    assert.equal(pref.revision, 1);
+    assert.deepEqual((await db.query('SELECT cards FROM reader_issues WHERE id = $1', [issueId])).rows[0].cards, { snapshot: { folder: 'News' } });
+    assert.equal((await request('/folders', 'PATCH', { from: 'World', to: 'Elsewhere' })).status, 409);
+    assert.equal((await request('/folders', 'PATCH', { from: 'World', to: '' })).body.updated, 1);
+    pref = (await db.query('SELECT preferences FROM reader_preferences WHERE user_id = $1', [alice])).rows[0];
+    assert.deepEqual(pref.preferences.today.excluded_folders, []);
+    assert.deepEqual(pref.preferences.today.excluded_feed_ids, [feed]);
+    assert.equal((await request('/entries?feed_id=' + feed)).body.total, 252, 'ungrouping does not remove stories');
+    assert.equal((await request('/feeds?folder=')).body.feeds[0].id, feed);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await db.close();
+  }
+  console.log('Reader indexed search, views and folder tests passed');
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

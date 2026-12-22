@@ -6,8 +6,8 @@ organizing feeds into folders, importing or exporting OPML, and removing a
 subscription. Opening an entry marks it read; saved-for-later state and explicit
 reading progress synchronize between devices. Today binds up to 60 eligible,
 unread article stories per issue, with a stable server-owned order, sections,
-cover and seed. Search
-covers the latest 200 matching stories. Subscriptions, entries and reading state
+cover and seed. Search covers the full stored corpus, with bounded pages.
+Subscriptions, entries and reading state
 belong to the signed-in user and are stored in the existing Social PostgreSQL database.
 
 Reader follows Athena's palette by default. Today has a separate cover, section
@@ -90,6 +90,63 @@ to follow it. Discovery checks public addresses and redirects, reads at most
 2 MiB per response, checks at most five alternate candidates, and has a
 15-second overall deadline. An inaccessible or unsupported source returns an
 error rather than an empty success.
+
+### Search and sources API
+
+`GET /social/api/reader/entries` returns `{entries, total, limit, offset}`;
+the existing entry, media-proxy and reading-position fields are unchanged.
+`limit` defaults to 200 and is 1–200; `offset` defaults to 0 and is at most
+1,000,000. Without search, results are ordered by publication date descending,
+then creation date and ID descending, with missing publication dates last.
+With lexical terms, PostgreSQL ranks matches first, then uses that same
+deterministic order. Pagination is offset-based, so newly arriving or edited
+stories can move results between requests.
+
+`search` is at most 200 characters and supports plain terms and
+`feed:`, `folder:`, `kind:`, `is:`, `after:` and `before:` filters, for example
+`rust feed:verge is:unread after:7d`. Quote values containing spaces:
+`folder:"World News"`. Terms are ANDed across source title and stored entry
+title, feed text and extracted plain text, using PostgreSQL's `simple`
+tokenizer; quotes group a filter value but do not provide phrase search. No
+stemming, prefix search, boolean/FTS syntax, or model is used. At most 20
+terms are accepted. `feed:` is a feed ID or a case-insensitive title substring;
+ambiguous titles return 400, so use `feed_id` for exact identity. `kind:` is
+`article`, `podcast` or `youtube`; `is:` is `read`, `unread`, `saved` or
+`unsaved`. Dates are `YYYY-MM-DD` in UTC or `Nd` relative to the request time;
+`after` is inclusive and `before` exclusive. Dates filter publication time;
+undated entries do not match a date filter. Unknown tokens, malformed values
+and conflicting filters return 400.
+
+Equivalent structured parameters are `feed_id` (UUID), `folder` (exact
+name, including empty for ungrouped), `kind`, `read` and `saved` (`true` or
+`false`), `after` and `before`. They can be combined with search tokens;
+conflicting filters are rejected. A foreign feed ID matches no entries.
+The entry and source-title search indexes are maintained automatically when
+feed refresh, source renaming or publisher-text extraction changes stored data.
+
+`GET /feeds` also accepts `folder` and `kind`. Its `last_attempt_at` and
+`last_error` are the stored refresh evidence, not a live connectivity probe;
+an empty error is not proof of a recent successful attempt. `GET /folders`
+returns `{folders:[{folder, feeds, failing}]}` from the existing feed records.
+`PATCH /folders` accepts `{from,to}`; a blank `to` ungroups. A nonempty
+destination that already has feeds returns 409. This changes neither
+subscriptions nor stories. It updates Today exclusions under the same account
+lock as ingestion and preference updates, without changing frozen issue cards.
+Ungrouping an excluded folder retains the exclusions by feed ID; the request
+returns 409 if that would exceed the 500-ID limit or if the destination's
+existing exclusion would unexpectedly exclude previously included feeds.
+
+`GET /views` returns `{views:[{id,name,query,revision,created_at,updated_at}]}`
+in creation order. `POST /views` accepts `{name,query,id?}` and returns the
+view with 201. Supplying the same client UUID, name and raw query again returns
+the existing view with 200; an ID collision returns 409. `PATCH /views/:id`
+requires `{revision,name?,query?}`, increments the revision and returns the
+view; `DELETE /views/:id` requires `{revision}` and returns `{id}`. Stale
+revisions return 409 and foreign or missing views 404. Names are 1–100
+characters after trimming; raw queries are 1–200 characters and are stored,
+not executed or rewritten. Each account can store at most 100 views. Replaying
+a successful patch or delete is not idempotent and must be reconciled by
+reading the current list.
 
 The Reader API provides account-scoped reading preferences through
 `GET /social/api/reader/preferences` and revision-checked partial updates to

@@ -73,6 +73,7 @@ async function discoverSource(raw, { opener, parseFeed }) {
       meta(tagName, attrs) {
         const host = new URL(first.url).hostname.toLowerCase();
         if ((host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com')
+            && /^\/(?:@[^/]+|c\/[^/]+|user\/[^/]+)\/?$/.test(new URL(first.url).pathname)
             && attrs.itemprop === 'channelId' && /^UC[A-Za-z0-9_-]{22}$/.test(attrs.content || '')) {
           candidates.push(`https://www.youtube.com/feeds/videos.xml?channel_id=${attrs.content}`);
         }

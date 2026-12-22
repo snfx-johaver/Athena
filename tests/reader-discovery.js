@@ -27,6 +27,10 @@ async function main() {
   assert.deepEqual(calls, ['https://site.example/start', 'https://site.example/feed.xml']);
   assert.equal((await discoverSource('https://www.reddit.com/r/node', options)).feeds[0].title, 'News');
   assert.equal((await discoverSource('https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv', options)).feeds[0].kind, 'youtube');
+  routes.set('https://www.youtube.com/@creator', { body: '<meta itemprop="channelId" content="UCabcdefghijklmnopqrstuv">' });
+  assert.equal((await discoverSource('https://www.youtube.com/@creator', options)).feeds[0].kind, 'youtube');
+  routes.set('https://www.youtube.com/playlist?list=123', { body: '<meta itemprop="channelId" content="UCabcdefghijklmnopqrstuv">' });
+  await assert.rejects(discoverSource('https://www.youtube.com/playlist?list=123', options), /No accessible/);
   routes.set('https://site.example/json', { body: JSON.stringify({ version: 'https://jsonfeed.org/version/1.1', title: 'JSON', items: [] }) });
   assert.equal((await discoverSource('https://site.example/json', options)).feeds[0].title, 'JSON');
   routes.set('https://site.example/atom', { body: '<feed><title>Atom</title></feed>' });
