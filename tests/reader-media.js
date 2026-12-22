@@ -621,9 +621,158 @@ Hello there
   }
 }
 
+async function headedReaderCases() {
+  const { chromium } = require('playwright-core');
+  const db = new PGlite();
+  await db.exec(`CREATE FUNCTION uuid_generate_v4() RETURNS uuid LANGUAGE SQL AS 'SELECT gen_random_uuid()';
+    CREATE TABLE social_users (id uuid PRIMARY KEY, session_username text NOT NULL);
+    ${socialSchemaSection('READER')}`);
+  await db.query('INSERT INTO social_users (id, session_username) VALUES ($1, $2)', [ALICE, 'alice']);
+  await db.query("INSERT INTO reader_feeds (id, user_id, url, title) VALUES ($1, $2, 'https://podcast.example/feed.xml', 'Fixture show')", [ALICE_FEED, ALICE]);
+  await db.query(`INSERT INTO reader_entries (id, feed_id, entry_key, title, audio_url) VALUES
+    ($1, $2, 'ep-key', 'Fixture episode', 'https://media.example/episode.wav'),
+    ($3, $2, 'next-key', 'Next episode', 'https://media.example/next.wav')`, [ALICE_ENTRY, ALICE_FEED, BOB_ENTRY]);
+  const pool = { query: (...args) => db.query(...args) };
+  const feed = `<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><item><guid>ep-key</guid>
+    <enclosure url="https://media.example/episode.wav" type="audio/wav"/>
+    <podcast:chapters url="https://cdn.example/chapters.json"/><podcast:transcript url="https://cdn.example/transcript.vtt"/>
+    </item></channel></rss>`;
+  const resourceOpener = async url => {
+    const body = url.includes('feed.xml') ? feed : url.includes('chapters.json')
+      ? JSON.stringify({ chapters: [{ startTime: 0, title: 'Start' }, { startTime: 3, title: 'Second' }] })
+      : 'WEBVTT\n\n00:00:02.000 --> 00:00:03.000\nFixture words\n';
+    return { response: new Response(body), close: async () => {} };
+  };
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.session = { username: 'alice' }; next(); });
+  app.use('/social/api/reader/media', createReaderMediaRouter({
+    getPool: () => pool, getUser: async () => ({ id: ALICE }), resourceOpener,
+  }));
+  let queue = [ALICE_ENTRY, BOB_ENTRY], saves = 0;
+  const row = id => ({ id, feed_id: ALICE_FEED, title: id === ALICE_ENTRY ? 'Fixture episode' : 'Next episode',
+    feed_title: 'Fixture show', content: 'Fixture notes', has_image: true, audio_position: 0, audio_revision: 0 });
+  app.get('/social/api/reader/feeds', (_req, res) => res.json({ feeds: [], refresh: { available: true } }));
+  app.get(['/social/api/reader/entries', '/social/api/reader/edition'], (_req, res) => res.json({ entries: [] }));
+  app.get('/social/api/reader/books', (_req, res) => res.json({ books: [] }));
+  app.get('/social/api/reader/podcasts/queue', (_req, res) => res.json({ episodes: queue.map(row) }));
+  app.delete('/social/api/reader/podcasts/queue/:id', (req, res) => {
+    queue = queue.filter(id => id !== req.params.id); res.json({ id: req.params.id });
+  });
+  app.post('/social/api/reader/entries/:id/audio-progress', (req, res) => {
+    saves++; res.json({ audio_position: req.body.position, audio_revision: req.body.revision + 1 });
+  });
+  app.get('/social/api/reader/preferences', (_req, res) => res.json({ revision: 0, preferences: {
+    reading: { columns: 'auto', font: 'serif', fontSize: 18, lineHeight: 1.7, theme: 'site', pageColor: 'default', mode: 'pages' },
+    listen: { trim_silence: false, voice_boost: false, auto_downloads_enabled: false, auto_download_limit: 3, continue_new: false },
+  } }));
+  const samples = 8000 * 8, wav = Buffer.alloc(44 + samples * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(samples * 2, 40);
+  app.get('/social/api/reader/entries/:id/audio', (_req, res) => res.type('audio/wav').send(wav));
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lX8AAAAASUVORK5CYII=', 'base64');
+  let markStarted, markClosed;
+  const slowStarted = new Promise(resolve => { markStarted = resolve; });
+  const slowClosed = new Promise(resolve => { markClosed = resolve; });
+  app.get('/social/api/reader/entries/:id/image', (req, res) => {
+    if (req.params.id !== BOB_ENTRY) return res.type('image/png').send(image);
+    res.type('image/png'); res.write(image.subarray(0, 8));
+    res.on('close', markClosed); markStarted();
+  });
+  app.get('/js/frost/mediaWidgets.js', (_req, res) => res.type('application/javascript').send(
+    'export function createMediaWidget() { return { element: document.createElement("div"), start(){}, stop(){}, clear(){}, refresh(){} }; }'));
+  app.get('/fixture', (_req, res) => res.type('html').send(`<!doctype html><div id="reader"></div>
+    <script>window.SNFXAccountScope = '${SCOPE_ALICE}'</script><script src="/reader-offline/storage.js"></script>
+    <script src="/js/reader-media.js"></script><script src="/js/social-reader-edition.js"></script>
+    <script src="/js/social-reader-flow.js"></script><script src="/js/social-reader.js"></script>
+    <script>SNFXSocialReader.mount(document.querySelector('#reader'))</script>`));
+  app.use(express.static(path.join(__dirname, '../public')));
+  const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', headless: false });
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.fixtureUrls = { created: [], revoked: [] };
+      const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = blob => { const url = create(blob); window.fixtureUrls.created.push(url); return url; };
+      URL.revokeObjectURL = url => { window.fixtureUrls.revoked.push(url); revoke(url); };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
+    await page.waitForSelector(`[data-podcast-play="${ALICE_ENTRY}"]`, { state: 'attached' });
+    await page.evaluate(async ({ alice, bob, id }) => {
+      await window.SNFXReaderOffline.setActive(bob);
+      await window.SNFXReaderOffline.saveMedia(bob, 'image', id, new Blob(['other'], { type: 'image/png' }));
+      await window.SNFXReaderOffline.setActive(alice);
+    }, { alice: SCOPE_ALICE, bob: SCOPE_BOB, id: BOB_ENTRY });
+    await page.locator('[data-view="listen"]').first().click();
+    await page.locator(`[data-podcast-details="${ALICE_ENTRY}"]`).click();
+    await page.locator('[data-show-settings] input[name="speed"]').fill('1.5');
+    await page.locator('[data-show-settings] button[type="submit"]').click();
+    await page.getByText('Show settings saved.').waitFor();
+    assert.equal((await db.query('SELECT speed FROM reader_show_media_settings WHERE feed_id = $1', [ALICE_FEED])).rows[0].speed, 1.5);
+    await page.locator(`[data-podcast-download="${ALICE_ENTRY}"]`).click();
+    await page.getByText(/Episode downloaded: \d+ bytes/).waitFor();
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.mediaUsage(scope), SCOPE_ALICE)).bytes, wav.length);
+    await page.locator(`[data-artwork-download="${ALICE_ENTRY}"]`).click();
+    await page.getByText(/Artwork downloaded: \d+ bytes/).waitFor();
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.mediaUsage(scope), SCOPE_ALICE)).bytes, wav.length + image.length);
+    let blockedAudioRequests = 0;
+    await page.route('**/social/api/reader/entries/*/audio', route => { blockedAudioRequests++; return route.abort(); });
+    await page.locator(`[data-podcast-offline-play="${ALICE_ENTRY}"]`).click();
+    await page.waitForFunction(() => document.querySelector('[data-podcast-player]').currentTime > .1);
+    assert.equal(await page.locator('[data-podcast-player]').evaluate(audio => audio.playbackRate), 1.5);
+    await page.locator(`[data-podcast-delete-download="${ALICE_ENTRY}"]`).click();
+    await page.getByText(`Deleted ${wav.length} bytes of offline audio.`).waitFor();
+    await page.locator(`[data-artwork-delete-download="${ALICE_ENTRY}"]`).click();
+    await page.getByText(`Deleted ${image.length} bytes of offline image.`).waitFor();
+    assert.equal((await page.evaluate(scope => window.SNFXReaderOffline.mediaUsage(scope), SCOPE_ALICE)).bytes, 0);
+    await page.locator('[data-load-chapters]').click();
+    await page.locator('[data-podcast-seek="3"]').click();
+    assert.ok(await page.locator('[data-podcast-player]').evaluate(audio => audio.currentTime >= 3));
+    await page.locator('[data-load-transcript]').click();
+    await page.locator('[data-podcast-seek="2"]').click();
+    assert.ok(await page.locator('[data-podcast-player]').evaluate(audio => audio.currentTime >= 2 && audio.currentTime < 3));
+    await page.locator('[data-sleep]').selectOption('episode');
+    await page.locator('[data-podcast-player]').evaluate(audio => { audio.currentTime = audio.duration - .1; });
+    await page.waitForFunction(() => !document.querySelector('[data-podcast-play="' + 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' + '"]'));
+    assert.equal(queue.length, 1);
+    assert.ok(saves > 0);
+    assert.equal(await page.locator('[data-podcast-player]').evaluate(audio => audio.paused), true);
+    assert.equal(blockedAudioRequests, 0, 'offline playback and episode sleep never request network audio or auto-next');
+    await page.unrouteAll();
+    await page.locator(`[data-podcast-play="${BOB_ENTRY}"]`).click();
+    await page.waitForFunction(() => navigator.mediaSession.metadata?.title === 'Next episode');
+    await page.locator(`[data-artwork-download="${BOB_ENTRY}"]`).click();
+    await slowStarted;
+    await page.evaluate(() => {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: 'Spotify fixture' });
+      document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: false } }));
+    });
+    await Promise.race([slowClosed, new Promise((_, reject) => setTimeout(() => reject(new Error('Download was not aborted on sign out.')), 5000))]);
+    assert.equal(await page.evaluate(() => navigator.mediaSession.metadata.title), 'Spotify fixture');
+    assert.equal(await page.evaluate(async ({ bob, id }) => {
+      await window.SNFXReaderOffline.setActive(bob);
+      return (await window.SNFXReaderOffline.getMedia(bob, 'image', id)).bytes;
+    }, { bob: SCOPE_BOB, id: BOB_ENTRY }), 5, 'sign out does not delete another account’s media');
+    const urls = await page.evaluate(() => window.fixtureUrls);
+    assert.ok(urls.created.length > 0);
+    assert.deepEqual(urls.created, urls.revoked);
+    await context.close();
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+    await db.close();
+  }
+}
+
 async function main() {
   await browserCases();
   await routerCases();
+  if (process.argv.includes('--headed-ui')) await headedReaderCases();
   console.log('Reader media contracts passed');
 }
 

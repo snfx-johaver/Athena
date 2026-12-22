@@ -206,7 +206,17 @@ account-wide preferences store. Shared defaults belong to the revision-checked
 `GET/PATCH /social/api/reader/preferences`; its validated listen/watch
 namespaces are still a core integration dependency.
 
-The additive browser API is `window.SNFXReaderMedia`. It detects Wi-Fi only
+The Listen view uses `window.SNFXReaderMedia` with its existing audio player.
+Show settings, chapters, timed transcripts and notes require the mounted media
+router and queue feed IDs. Global defaults require the listen preferences
+namespace; older servers report these capabilities unavailable. Play and
+downloads are explicit. Downloaded audio can be played from the queue while
+Reader is open, including after its audio network route is unavailable.
+Offline storage lists actual byte usage and allows individual media deletion.
+Automatic downloads run on listening refresh only for shows configured to keep
+the queue; the latest-two policy and continuing new episodes are not automated.
+
+The browser helper detects Wi-Fi only
 when the browser positively reports it, applies the fourteen-day New window,
 streams podcast downloads through the existing account-scoped audio route,
 and saves Reader artwork only through its account-scoped image route. Both
@@ -222,9 +232,8 @@ or claim Watch metadata that the configured tools do not return.
 
 The browser helper is additive, not self-loading: the UI integrator must load
 `/reader-offline/storage.js` before `/js/reader-media.js` and update their
-versioned asset references. Core still owns mounting the API router and adding
-the listen/watch preference namespaces; visible controls remain a UI
-integration task.
+versioned asset references. Core owns mounting the API router and adding
+the listen/watch preference namespaces.
 
 `configureAudio` reuses one Web Audio source per element. Reconfiguration
 replaces its previous controls, and `destroy()` resets any gain boost while
