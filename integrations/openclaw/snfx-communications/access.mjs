@@ -5,6 +5,12 @@ import os from 'node:os';
 export const fail = code => { const error = new Error(code); error.code = code; throw error; };
 export const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const effectHash = value => digest(canonical(value));
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (object(value)) return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+  return value;
+}
 export async function within(work, milliseconds, code) {
   let timer;
   try {

@@ -131,6 +131,10 @@ ledger. Send review hands its immutable draft ID to Frost. Only the existing
 `messaging_send` execution, following subsequent native human allow-once
 approval of the exact channel/target/body, may dispatch. Raw channel/MCP writes,
 uncertain-send retries and gateway/dashboard send shortcuts remain denied.
+The approved send records a durable, single-use ledger receipt bound to that
+exact argument hash and the current agent/session/run/tool-call identity.
+Reusing a receipt for another effect is rejected; the receipt is evidence of
+approval, not authority to retry an uncertain send.
 
 In the default selected-conversation scope, Calls charts describe only the latest
 20 retained records, not account-wide carrier history. Local removal requires a

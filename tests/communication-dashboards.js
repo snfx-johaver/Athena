@@ -18,6 +18,7 @@ const request = { objective: 'Ask about availability', destinationName: 'Synthet
   openingMessage: 'Hello, I am Frost, an AI assistant. May I ask about availability?' };
 function engineFixture(options = {}) {
   const rows = new Map(), versions = new Map(), effects = [];
+  const activeIdentity = options.identity || identity;
   let version = 0, state = 'active';
   const store = {
     async registerIfAbsent(key, value) { if (rows.has(key)) return false; rows.set(key, structuredClone(value)); versions.set(key, ++version); return true; },
@@ -31,9 +32,9 @@ function engineFixture(options = {}) {
     async deleteIfEqual(key, value) { if (rows.get(key) !== value) return false; rows.delete(key); return true; },
   };
   const callId = randomUUID();
-  const engine = createCallEngine({ store, historyAgentId: identity.agentId,
+  const engine = createCallEngine({ store, historyAgentId: activeIdentity.agentId,
     assertHistoryCurrent: options.assertHistoryCurrent,
-    authorizeHistory: async row => { if (row.sessionId !== identity.sessionId) throw new Error('call-session-retired'); },
+    authorizeHistory: async row => { if (row.sessionId !== activeIdentity.sessionId) throw new Error('call-session-retired'); },
     config: { allowedNumbers: [request.telephoneNumber], retentionDays: 7, maxCallsPerHour: 1 },
     readiness: async () => ({ ready: true }), summarize: async () => { throw new Error('No synthetic report'); },
     rpc: async (method, input) => {
@@ -44,7 +45,7 @@ function engineFixture(options = {}) {
         : { found: true, calls: [] };
       if (method === 'voicecall.initiate') return { initiated: true, callId };
       if (method === 'chat.history') return options.history ? options.history(input)
-        : { sessionKey: identity.sessionKey, sessionId: identity.sessionId, hasMore: false, messages: [] };
+        : { sessionKey: activeIdentity.sessionKey, sessionId: activeIdentity.sessionId, hasMore: false, messages: [] };
       throw new Error(`Unexpected synthetic RPC ${method}`);
     } });
   return { engine, rows, effects, store, callId, setState(value) { state = value; } };
@@ -117,6 +118,26 @@ test('administrator retained history paginates across source sessions without wi
     after: '2026-01-01T00:00:00.000Z', before: '2026-01-03T00:00:00.000Z' });
   assert.deepEqual(narrowed.calls.map(row => row.id), [remote.id]);
   assert.equal((await f.engine.retainedHistory({ after: '2026-01-03T00:00:00.000Z', state: 'completed' })).calls.length, 0);
+});
+test('configured NEXUS agent retains Calls history in the administrator Calls widget projection', async () => {
+  const nexus = { agentId: 'nexus', sessionKey: 'agent:nexus:dashboard-fixture', sessionId: randomUUID() };
+  const f = engineFixture({ identity: nexus });
+  await f.engine.prepare(request, nexus);
+  const router = createCommunicationCallsHistoryRouter({ enabled: () => true,
+    connect: async () => ({ methods: ['snfx.calls.history'],
+      async request(method, input) {
+        assert.equal(method, 'snfx.calls.history');
+        const { operation, ...query } = input;
+        assert.equal(operation, 'list');
+        return f.engine.retainedHistory(query);
+      }, async stop() {} }) });
+  const projected = await routeRequest(router, { operation: 'list', limit: 10 });
+  assert.equal(projected.status, 200);
+  assert.equal(projected.body.scope.agentId, 'nexus');
+  assert.equal(projected.body.page.returned, 1);
+  assert.equal(projected.body.calls[0].origin.agentId, 'nexus');
+  assert.equal(projected.body.calls[0].origin.sessionKey, nexus.sessionKey);
+  assert.deepEqual(f.effects, [], 'Showing NEXUS call history does not start or poll a provider call');
 });
 test('administrator detail is read-only and refuses transcript substitution for retired source generations', async () => {
   const f = engineFixture(), brief = await f.engine.prepare(request, identity);

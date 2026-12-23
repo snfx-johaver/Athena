@@ -441,6 +441,47 @@ test('Calls route exposes safe actionable readiness and owning-agent errors', as
     assert.doesNotMatch(result.message, /private-provider-detail/);
   }
 });
+test('Calls widget binds NEXUS conversation operations to the configured native agent', async () => {
+  const conversationId = randomUUID(), sessionId = randomUUID(), sessionKey = 'agent:nexus:calls-widget-fixture';
+  const requests = [];
+  const router = createFrostCallsRouter({
+    enabled: () => true,
+    readConversation: async (owner, id) => {
+      assert.equal(owner, 'owner');
+      assert.equal(id, conversationId);
+      return { mode: 'agent', provider: 'openclaw', native_agent_id: 'nexus',
+        native_session_key: sessionKey, native_session_id: sessionId };
+    },
+    connect: async () => ({
+      methods: ['sessions.describe', 'snfx.calls.execute'],
+      async request(method, params) {
+        if (method === 'sessions.describe') return { session: { key: params.key, sessionId } };
+        requests.push({ method, params });
+        if (params.operation === 'snapshot') return { source: 'frost-calls', operation: 'snapshot', calls: [] };
+        return { source: 'frost-calls', operation: 'prepare', id: randomUUID(),
+          revision: 'a'.repeat(64), request, state: 'prepared', terminal: false };
+      },
+      async stop() {},
+    }),
+    onError() {},
+  });
+  for (const body of [
+    { operation: 'snapshot', conversationId },
+    { operation: 'prepare', conversationId, request },
+  ]) {
+    const result = await new Promise((resolve, reject) => {
+      const res = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; },
+        json(value) { resolve({ status: this.statusCode, body: value }); } };
+      router.handle({ method: 'POST', url: '/', session: { username: 'owner' }, body }, res,
+        error => reject(error || new Error('The Calls route did not respond')));
+    });
+    assert.equal(result.status, 200);
+  }
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(({ method }) => method === 'snfx.calls.execute'));
+  assert.ok(requests.every(({ params }) => params.identity.agentId === 'nexus'
+    && params.identity.sessionKey === sessionKey && params.identity.sessionId === sessionId));
+});
 test('external Calls tool prepares through caller-bound SDK admission and cannot start a call', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');

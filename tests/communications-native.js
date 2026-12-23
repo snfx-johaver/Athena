@@ -433,11 +433,14 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
   const { createMessagingEffects } = await load('send-policy.mjs');
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/016_frost_effect_approval_receipts.sql'), 'utf8'));
   let unavailable = false, sends = 0;
-  const store = createFrostEffectsStore(() => ({ query: (...args) => {
+  const query = (...args) => {
     if (unavailable) throw new Error('isolated store unavailable');
     return db.query(...args);
-  } }));
+  };
+  const pool = { query, connect: async () => ({ query, release() {} }) };
+  const store = createFrostEffectsStore(() => pool);
   const bearer = 'b'.repeat(43), tokenHash = createHash('sha256').update(bearer).digest('hex');
   const bridge = createCommunicationBridge({ repository: { get: async (_scope, key) =>
     key === 'nativeEffects-messaging' ? { tokenHash } : null } });
@@ -447,6 +450,14 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
   try {
     const effects = createMessagingEffects({ baseUrl: `http://127.0.0.1:${server.address().port}`, bearer });
     const f = await fixture(), sender = f.sender({ effects }), { event } = await staged(f, sender);
+    const missingReceipt = await fetch(`http://127.0.0.1:${server.address().port}/api/communication/native/frost-effects`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'begin', actionId: '00000000-0000-4000-8000-000000000099',
+        idempotencyKey: 'missing-approval-receipt', taskId: f.context.runId, toolCallId: 'missing-receipt-call',
+        tool: 'messaging.send', argsHash: 'a'.repeat(64), args: {} }),
+    });
+    assert.equal(missingReceipt.status, 403, 'The independently scoped messaging bridge requires an approval receipt');
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_effects')).rows[0].count, 0);
     sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
     f.sources.prepare = async () => ({ async dispatch(check) {
       check();
@@ -471,10 +482,20 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
     }, async close() {} });
     const acceptedResult = await acceptedSender.send(accepted.context, acceptedDraft.event.params, accepted.context.toolCallId);
     assert.equal(acceptedResult.status, 'unknown');
-    const acceptedRow = await store.get((await db.query("SELECT idempotency_key FROM frost_effects WHERE external_ref='source-only-receipt'")).rows[0].idempotency_key);
+    const effect = (await db.query("SELECT action_id, idempotency_key, task_id, tool_call_id, args_hash FROM frost_effects WHERE external_ref='source-only-receipt'")).rows[0];
+    const acceptedRow = await store.get(effect.idempotency_key);
     assert.equal(acceptedRow.state, 'unknown');
     assert.equal(acceptedRow.task_id, accepted.context.runId);
     assert.equal(acceptedRow.tool_call_id, accepted.context.toolCallId);
+    const savedReceipt = (await db.query('SELECT receipt FROM frost_effect_approval_receipts WHERE action_id=$1', [effect.action_id])).rows[0].receipt;
+    assert.equal(savedReceipt.source, 'openclaw.plugin-approval');
+    assert.equal(savedReceipt.decision, 'allow-once');
+    assert.equal(savedReceipt.actionHash, effect.args_hash);
+    assert.equal(savedReceipt.binding.agentId, accepted.context.agentId);
+    assert.equal(savedReceipt.binding.sessionKey, accepted.context.sessionKey);
+    assert.equal(savedReceipt.binding.sessionId, accepted.context.sessionId);
+    assert.equal(savedReceipt.binding.runId, effect.task_id);
+    assert.equal(savedReceipt.binding.toolCallId, effect.tool_call_id);
     await assert.rejects(acceptedSender.send(accepted.context, acceptedDraft.event.params, accepted.context.toolCallId));
     const next = await fixture();
     next.context.toolCallId = 'unavailable-call';
