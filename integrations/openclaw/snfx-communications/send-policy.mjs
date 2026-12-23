@@ -14,7 +14,7 @@ const exactId = input => {
   return input.draftId;
 };
 
-export function createMessagingSender({ store, getEntry, sources, now = Date.now,
+export function createMessagingSender({ store, effects = null, getEntry, sources, now = Date.now,
   consumeTimeoutMs = 2000, normalizeChannel }) {
   const approvals = new Map();
   function current(context, signal, requireOwner = true) {
@@ -141,16 +141,41 @@ export function createMessagingSender({ store, getEntry, sources, now = Date.now
             || sources.describe(draft.channel, context, live.grant).hash !== draft.sourceHash) fail('message-approval-stale');
       };
       let prepared;
+      const effectArgs = { draftId: id, channel: draft.channel, recipient: draft.recipient, message: draft.message };
+      const effectKeyValue = digest(['messaging.send', draft.channel, draft.recipient, draft.message, id]);
       try {
         prepared = await within(sources.prepare(source, draft, context, activeSignal, check),
           8000, 'message-source-prepare-timeout');
         check();
         await within(store.consumeDraft(id, draft.fingerprint, check, now()), consumeTimeoutMs, 'message-consumption-timeout');
         check();
+        if (effects) {
+          await effects.begin({
+            actionId: id,
+            idempotencyKey: effectKeyValue,
+            taskId: context.sessionKey,
+            tool: 'messaging.send',
+            argsHash: digest(effectArgs),
+            args: effectArgs,
+          });
+          await effects.attempting(effectKeyValue);
+        }
         // This is the tool's own awaited execution boundary, not a best-effort hook.
-        await prepared.dispatch(check);
+        const dispatchReceipt = await prepared.dispatch(check);
+        if (effects) await effects.settle(effectKeyValue, 'succeeded', {
+          externalRef: dispatchReceipt?.messageId || null,
+        });
         return { status: 'dispatched', channel: draft.channel, attemptId: id, receipt: 'source-accepted',
           retryAllowed: false };
+      } catch (error) {
+        if (effects) {
+          if (!['effects-bridge-unconfigured', 'effects-write-unavailable', 'effects-bridge-invalid-receipt'].includes(error.code)) {
+            await effects.settle(effectKeyValue, 'unknown', {
+              lastError: 'Messaging dispatch outcome was not confirmed',
+            }).catch(() => {});
+          }
+        }
+        throw error;
       } finally {
         deadline.abort();
         await prepared?.close();

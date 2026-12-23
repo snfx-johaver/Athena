@@ -3959,6 +3959,11 @@ app.get('/api/communication/accounts', requireAuth, async (req, res) => {
   catch { communicationError({ code: 'account-list-unavailable' }); res.status(503).json({ error: 'Connected accounts could not be loaded.' }); }
 });
 const frostEffectsStore = require('./lib/frostEffects').createFrostEffectsStore(dal.getPool);
+app.use('/api/communication/native/frost-effects', communicationBridge.authorize,
+  require('./lib/frostEffectsHttp').createFrostEffectsHttpRouter({
+    store: frostEffectsStore,
+    onError: communicationError,
+  }));
 const communicationCalendarService = require('./lib/communicationCalendar').createCommunicationCalendarService({
   accounts: communicationAccounts,
   apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),

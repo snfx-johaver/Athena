@@ -9,6 +9,7 @@ const { validateRequest, toBrief, allowDestination } = require('../integrations/
 const { createCallEngine, deliveredMessages, projectReport } = require('../integrations/openclaw/snfx-calls/engine.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const { createFrostCallsRouter, projectCallReceipt } = require('../lib/frostCalls');
+const { reconcileTwilioCall } = require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs');
 
 const identity = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'fixture-session' };
 const request = { objective: 'Ask about appointment availability', destinationName: 'Fixture garage',
@@ -65,7 +66,10 @@ function fixture(options = {}) {
     throw new Error(`Unexpected RPC ${method}`);
   }
   const config = { allowedNumbers: [request.telephoneNumber], maxCallsPerHour: 2, retentionDays: 7 };
-  const build = () => createCallEngine({ store, config, rpc, readiness: async () => ({ ready: !options.notReady }),
+  const reconcileCall = async row => options.reconcileEvidence === false ? null : row.callId
+    ? { confirmed: true, externalRef: row.callId, state: 'succeeded' }
+    : options.reconcileEvidence || null;
+  const build = () => createCallEngine({ store, effects: null, reconcileCall, config, rpc, readiness: async () => ({ ready: !options.notReady }),
     summarize: async () => { summaries++; return { outcome: 'unavailable', summary: 'No appointments were offered.' }; },
     consulting: () => !!options.consulting });
   return { engine: build(), build, store, rows, callId, config, engineRpc: rpc, initiations: () => initiations, summaries: () => summaries,
@@ -116,6 +120,31 @@ test('readiness, ownership, revision, concurrency and hourly limits fail before 
   await assert.rejects(ready.engine.start(c.id, c.revision, identity), /hourly/);
   assert.equal(ready.initiations(), 2);
 });
+test('Twilio reconciliation requires exact SID or a unique number/time match', async () => {
+  const env = { TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_AUTH_TOKEN: 'fixture-auth',
+    TWILIO_FROM_NUMBER: '+15550001234' };
+  const voiceConfig = () => ({ fromNumber: env.TWILIO_FROM_NUMBER,
+    twilio: { accountSid: env.TWILIO_ACCOUNT_SID, authToken: { id: 'TWILIO_AUTH_TOKEN' } } });
+  const sid = 'CA' + 'b'.repeat(32);
+  const exact = await reconcileTwilioCall({
+    row: { callId: sid }, voiceConfig, env,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ sid, status: 'completed' }) }),
+  });
+  assert.deepEqual(exact, { confirmed: true, externalRef: sid, state: 'succeeded' });
+  const ambiguous = await reconcileTwilioCall({
+    row: { dispatchedAt: Date.parse('2026-12-23T12:00:00Z'), request: { telephoneNumber: '+15550009999' } },
+    voiceConfig, env,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ calls: [
+      { sid: 'CA1', status: 'completed', from: '+15550001234', to: '+15550009999', start_time: '2026-12-23T12:01:00Z' },
+      { sid: 'CA2', status: 'completed', from: '+15550001234', to: '+15550009999', start_time: '2026-12-23T12:02:00Z' },
+    ] }) }),
+  });
+  assert.equal(ambiguous, null);
+  const unavailable = await reconcileTwilioCall({
+    row: { callId: sid }, voiceConfig: () => ({}), env: {}, fetchImpl: async () => ({ ok: false }),
+  });
+  assert.equal(unavailable, null);
+});
 test('lost initiation receipt remains unknown across restart and never redials until explicit carrier reconciliation', async () => {
   const f = fixture({ lostReceipt: true });
   const brief = await f.engine.prepare(request, identity);
@@ -127,13 +156,17 @@ test('lost initiation receipt remains unknown across restart and never redials u
   const another = await restarted.prepare(request, identity);
   await assert.rejects(restarted.start(another.id, another.revision, identity), /unresolved/);
   assert.equal(f.initiations(), 1);
-  f.setActive([{ callId: randomUUID() }]);
-  await assert.rejects(restarted.reconcile(brief.id, brief.revision, identity), /End and verify/);
-  f.setActive([]);
-  const settled = await restarted.reconcile(brief.id, brief.revision, identity);
-  assert.equal(settled.phase, 'reconciled'); assert.equal(await f.store.lookup('dial-lock'), undefined);
-  assert.ok(f.rows.get(brief.id).ttlMs > 0, 'settled ownership resumes normal privacy retention');
-  assert.equal(f.initiations(), 1, 'reconciliation never initiates another call');
+  await assert.rejects(restarted.reconcile(brief.id, brief.revision, identity), /unique confirmed Call SID/);
+  assert.equal(await f.store.lookup('dial-lock'), brief.id);
+  assert.equal(f.initiations(), 1, 'unconfirmed reconciliation never initiates another call');
+  const confirmed = fixture({ lostReceipt: true,
+    reconcileEvidence: { confirmed: true, externalRef: f.callId, state: 'succeeded' } });
+  const confirmedBrief = await confirmed.engine.prepare(request, identity);
+  await assert.rejects(confirmed.engine.start(confirmedBrief.id, confirmedBrief.revision, identity), /connection lost/);
+  const settled = await confirmed.build().reconcile(confirmedBrief.id, confirmedBrief.revision, identity);
+  assert.equal(settled.phase, 'reconciled');
+  assert.equal(await confirmed.store.lookup('dial-lock'), undefined);
+  assert.equal(confirmed.initiations(), 1, 'a confirmed reconciliation may settle without redial');
 });
 test('native completion is not booking success; matching stock reports alone supply bounded outcomes', async () => {
   const f = fixture({ noReport: true }); const brief = await f.engine.prepare(request, identity);
@@ -276,6 +309,9 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
   const f = fixture(); let factory;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true,
+    json: async () => ({ source: 'frost-effects', effect: { state: 'attempting' } }) });
   const calls = [];
   let current = true, retiredSession = false, retireDuringRead = false;
   const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
@@ -297,7 +333,7 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
   Object.assign(config.plugins.entries['voice-call'].config, { agentId: identity.agentId, fromNumber: request.telephoneNumber });
   plugin.register({
-    pluginConfig: f.config, logger: { warn() {} },
+    pluginConfig: { ...f.config, effectsBaseUrl: 'https://athena.fixture', effectsBearer: 'b'.repeat(43) },
     on() {}, registerGatewayMethod() {},
     registerTool(value) { factory = value.create; },
     runtime: { config: { current: () => config },
@@ -326,6 +362,7 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   await assert.rejects(tool.execute('fixture', { operation: 'prepare', request }), /retired invocation/);
   current = false;
   await assert.rejects(tool.execute('fixture', { operation: 'prepare', request }), /retired invocation/);
+  globalThis.fetch = originalFetch;
 });
 test('Calls contact picker loads all provider pages, chooses an exact number and only drafts or prefills', async () => {
   const dom = fixtureDom();
