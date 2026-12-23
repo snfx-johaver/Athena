@@ -2061,6 +2061,7 @@ snfx-online/
   docs/
     athena-instance-boundaries.md  Platform/instance classification, implicit-setting migration and rollback limits
     agent-fabric.md           Direct/Agent modes, APIs, persistence and operations
+    frost-reference-architecture.md  Current Frost target architecture
     openclaw-gateway.md       Measured gateway protocol and agent integration
     openclaw-searxng-plugin.md Official plugin activation, validation and rollback
     frost-command-center.md   How the three modes work, and how "off" is enforced
