@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.138.1](https://github.com/snfx-johaver/Athena/compare/v5.138.0...v5.138.1) (2026-12-23)
+
+
+### Documentation
+
+* align Frost architecture with Option B ([3ef8b0f](https://github.com/snfx-johaver/Athena/commit/3ef8b0fca6df4d3ea6f320113c74fe09f09576ac))
+
 ## [5.138.0](https://github.com/snfx-johaver/Athena/compare/v5.137.1...v5.138.0) (2026-12-23)
 
 
