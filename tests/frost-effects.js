@@ -6,7 +6,35 @@ const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { effectKey, createFrostEffectsStore } = require('../lib/frostEffects');
 
+async function checkLegacyUpgrade() {
+  const db = new PGlite();
+  try {
+    await db.exec(`CREATE TABLE frost_effects (
+      action_id UUID PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE,
+      task_id TEXT, tool TEXT NOT NULL, args_hash TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('intended', 'attempting', 'succeeded', 'failed', 'unknown')),
+      external_ref TEXT, receipt_json JSONB, attempt_count INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    );
+    INSERT INTO frost_effects(action_id,idempotency_key,tool,args_hash,state)
+      VALUES ('00000000-0000-4000-8000-000000000099','legacy-upgrade','mail.send','old','unknown');`);
+    const migration = fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8');
+    await db.exec(migration);
+    await db.exec(migration);
+    const result = await db.query("SELECT state,guard_hash FROM frost_effects WHERE idempotency_key='legacy-upgrade'");
+    assert.deepEqual(result.rows, [{ state: 'unknown', guard_hash: null }]);
+    const store = createFrostEffectsStore(() => db);
+    await assert.rejects(store.begin({ taskId: null, actionId: '00000000-0000-4000-8000-000000000098',
+      idempotencyKey: 'new-upgrade', tool: 'mail.send', guardArgs: { body: 'test' } }),
+    { code: 'frost-effect-conflict' });
+  } finally {
+    await db.close();
+  }
+}
+
 async function main() {
+  await checkLegacyUpgrade();
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));
   const pool = { query: (...args) => db.query(...args) };
@@ -80,6 +108,28 @@ async function main() {
   await assert.rejects(store.settle(thirdKey, 'succeeded'), { code: 'frost-effect-conflict' });
   await assert.rejects(store.attempting(thirdKey), { code: 'frost-effect-unknown' });
   assert.equal((await store.get(thirdKey)).state, 'unknown');
+  const pendingArgs = { accountId: 'account', body: 'identical' };
+  const intent = id => ({ actionId: id, taskId: 'owner', tool: 'mail.send', args: pendingArgs,
+    guardArgs: pendingArgs, idempotencyKey: effectKey({ taskId: id, step: 'send', args: pendingArgs }) });
+  const first = intent('00000000-0000-4000-8000-000000000004');
+  const later = intent('00000000-0000-4000-8000-000000000005');
+  const claims = await Promise.allSettled([store.begin(first), secondProcess.begin(later)]);
+  assert.equal(claims.filter(item => item.status === 'fulfilled').length, 1);
+  assert.equal(claims.filter(item => item.status === 'rejected' && item.reason.code === 'frost-effect-unresolved').length, 1);
+  const winner = claims[0].status === 'fulfilled' ? first : later;
+  const loser = winner === first ? later : first;
+  await store.begin(winner);
+  await assert.rejects(store.begin({ ...winner, idempotencyKey: 'changed-key', args: { body: 'changed' },
+    guardArgs: { body: 'changed' } }), { code: 'frost-effect-conflict' });
+  await store.attempting(winner.idempotencyKey);
+  await store.settle(winner.idempotencyKey, 'unknown');
+  await assert.rejects(store.begin(loser), { code: 'frost-effect-unresolved' });
+  await store.reconcile(winner.idempotencyKey, async () => ({ confirmed: true, state: 'succeeded', externalRef: 'confirmed' }));
+  assert.equal((await store.begin(loser)).action_id, loser.actionId, 'Distinct identical actions can follow a confirmed outcome');
+  await store.begin({ actionId: '00000000-0000-4000-8000-000000000006', idempotencyKey: 'legacy',
+    taskId: 'legacy-owner', tool: 'mail.send', args: {} });
+  await assert.rejects(store.begin({ ...intent('00000000-0000-4000-8000-000000000007'), taskId: 'legacy-owner' }),
+    { code: 'frost-effect-conflict' }, 'A pre-guard unresolved row prevents new attempts in its scope');
   console.log('Frost effects ledger: ok');
 }
 

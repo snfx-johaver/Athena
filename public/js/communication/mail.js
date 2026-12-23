@@ -874,7 +874,8 @@ export function createMailView(options = {}) {
           const control = button(label, async () => {
             if (!await confirmAction(`${label} "${invitation.subject}" and notify the organizer?`)) return;
             closePopup(); void run(async check => {
-              await accountRequest({ operation: 'rsvp', messageId: message.id, response, revision: invitation.revision, confirmed: true });
+              await accountRequest({ operation: 'rsvp', messageId: message.id, response, revision: invitation.revision, confirmed: true,
+                actionId: (options.randomUUID || (() => globalThis.crypto.randomUUID()))() });
               if (check()) notice('Meeting response accepted by the provider.');
             });
           }, icon);
