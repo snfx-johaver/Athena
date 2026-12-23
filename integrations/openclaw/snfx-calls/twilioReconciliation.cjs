@@ -54,11 +54,12 @@ function reconcileTwilioCall({ row, voiceConfig, fetchImpl = globalThis.fetch, e
         { headers: { Authorization: authorization }, redirect: 'error', signal: AbortSignal.timeout(10000) }
       );
       const result = await read(response);
-      if (!result || result.next_page_uri !== null) return null;
-      const exact = Array.isArray(result?.calls) ? result.calls.filter(record =>
-        record.from === from && record.to === to
-        && Number.isFinite(Date.parse(record.start_time || ''))
-        && Date.parse(record.start_time) >= Date.parse(after) && Date.parse(record.start_time) <= Date.parse(before)) : [];
+      if (!result || result.next_page_uri !== null || !Array.isArray(result.calls)
+          || result.calls.some(record => typeof record?.from !== 'string' || typeof record?.to !== 'string')) return null;
+      const candidates = result.calls.filter(record => record.from === from && record.to === to);
+      if (candidates.some(record => !Number.isFinite(Date.parse(record.start_time || '')))) return null;
+      const exact = candidates.filter(record =>
+        Date.parse(record.start_time) >= Date.parse(after) && Date.parse(record.start_time) <= Date.parse(before));
       return exact.length === 1 ? evidence(exact[0]) : null;
     } catch {
       return null;

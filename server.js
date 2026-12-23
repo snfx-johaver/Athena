@@ -3962,6 +3962,7 @@ const frostEffectsStore = require('./lib/frostEffects').createFrostEffectsStore(
 app.use('/api/communication/native/frost-effects', communicationBridge.authorize,
   require('./lib/frostEffectsHttp').createFrostEffectsHttpRouter({
     store: frostEffectsStore,
+    reconcileCall: require('./lib/frostEffectsHttp').createFrostCallReconciler(communicationAdministratorGateway),
     onError: communicationError,
   }));
 const communicationCalendarService = require('./lib/communicationCalendar').createCommunicationCalendarService({
@@ -10698,9 +10699,6 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`Athena server running at http://localhost:${PORT}`);
-    frostEffectsStore.recoverAttemptingAsUnknown().catch(error => {
-      console.error('Frost effects crash recovery failed:', error?.message || error);
-    });
     server.once('close', () => weatherSourceCache.close());
     try {
       const activityServer = require('./lib/frost/graphActivity').startActivitySocket({

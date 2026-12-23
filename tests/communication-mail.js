@@ -100,7 +100,7 @@ test('RSVP persists before dispatch and unknown responses cannot be replayed', a
     const input = mailInput('rsvp', { messageId: 'invitation-1', response: 'accept', revision: '"rev"', confirmed: true });
     await assert.rejects(service.execute(input, context), { code: 'mail-write-unconfirmed-do-not-retry' });
     assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
-    await assert.rejects(service.execute(input, context), { code: 'frost-effect-unknown' });
+    await assert.rejects(service.execute(input, context), { code: 'frost-effect-conflict' });
     assert.equal(calls, 1);
   } finally { await db.close(); }
 });

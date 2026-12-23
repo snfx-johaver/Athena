@@ -150,7 +150,7 @@ async function main() {
       const input = { accountId: 'personal', calendarId: 'primary', operation: 'create', confirmed: true, event: change };
       await assert.rejects(service.execute(input), /receipt lost/);
       assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
-      await assert.rejects(service.execute(input), { code: 'frost-effect-unknown' });
+      await assert.rejects(service.execute(input), { code: 'frost-effect-conflict' });
       const result = await service.execute({ ...input, event: { ...change, summary: 'Different appointment' } });
       assert.equal(result.verified, true);
       assert.equal(writes, 2);
@@ -173,7 +173,7 @@ async function main() {
       await assert.rejects(service.execute(input), /readback failed/);
       const row = (await db.query('SELECT state, external_ref FROM frost_effects')).rows[0];
       assert.equal(row.state, 'unknown'); assert.equal(row.external_ref, 'event-1');
-      await assert.rejects(service.execute(input), { code: 'frost-effect-unknown' });
+      await assert.rejects(service.execute(input), { code: 'frost-effect-conflict' });
       assert.equal(writes, 1);
     } finally { await db.close(); }
   });
