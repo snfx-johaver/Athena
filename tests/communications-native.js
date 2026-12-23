@@ -439,9 +439,10 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
     return db.query(...args);
   } }));
   const bearer = 'b'.repeat(43), tokenHash = createHash('sha256').update(bearer).digest('hex');
-  const bridge = createCommunicationBridge({ repository: { get: async () => ({ tokenHash }) } });
+  const bridge = createCommunicationBridge({ repository: { get: async (_scope, key) =>
+    key === 'nativeEffects-messaging' ? { tokenHash } : null } });
   const app = express(); app.use(express.json());
-  app.use('/api/communication/native/frost-effects', bridge.authorize, createFrostEffectsHttpRouter({ store }));
+  app.use('/api/communication/native/frost-effects', bridge.authorizeEffects, createFrostEffectsHttpRouter({ store }));
   const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
   try {
     const effects = createMessagingEffects({ baseUrl: `http://127.0.0.1:${server.address().port}`, bearer });

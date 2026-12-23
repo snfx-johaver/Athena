@@ -28,7 +28,7 @@ export default definePluginEntry({
     const reader = createSignalReader({ store, getEntry, channel: sessionDeliveryChannel,
       origin: sessionDeliveryOrigin, readPage: readSessionTranscriptCatalogPage });
     const effectsBaseUrl = api.pluginConfig?.effectsBaseUrl || process.env.ATHENA_EFFECTS_BASE_URL;
-    const effectsBearer = api.pluginConfig?.effectsBearer || process.env.ATHENA_EFFECTS_BEARER;
+    const effectsBearer = api.pluginConfig?.effectsBearer || process.env.ATHENA_MESSAGING_EFFECTS_BEARER;
     const effects = createMessagingEffects({ baseUrl: effectsBaseUrl, bearer: effectsBearer });
     const send = createMessagingSender({ store, effects, getEntry, normalizeChannel: normalizeChannelId,
       sources: createMessagingSources({ api, getEntry, origin: sessionDeliveryOrigin, isSignalSource,

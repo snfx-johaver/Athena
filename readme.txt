@@ -1727,6 +1727,7 @@ snfx-online/
     frostActions.js           Validates and authorizes actionable board items
     frostActionStore.js       Durable queue, lease and outcome storage for board actions
     frostEffects.js           Effects ledger idempotency, crash recovery and no-blind-retry controls
+    frostEffectsAdmin.js      Owner-only audited manual review of locked effects
     frostEffectsHttp.js       Authenticated HTTP boundary for native plugin writes into PostgreSQL effects ledger
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     frostCutoverFlags.js      Default-off Home Assistant and browser-worker strangler flags

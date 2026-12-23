@@ -41,3 +41,13 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS frost_effects_require_guard ON frost_effects;
 CREATE TRIGGER frost_effects_require_guard BEFORE INSERT ON frost_effects
   FOR EACH ROW EXECUTE FUNCTION frost_effects_require_guard();
+
+CREATE TABLE IF NOT EXISTS frost_effect_resolutions (
+  action_id UUID PRIMARY KEY REFERENCES frost_effects(action_id),
+  previous_state TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('succeeded', 'failed')),
+  owner_id UUID NOT NULL,
+  owner_username TEXT NOT NULL,
+  note TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);

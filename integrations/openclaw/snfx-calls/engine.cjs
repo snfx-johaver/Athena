@@ -71,9 +71,11 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     && row.agentId === identity.agentId;
   async function markUnknown(key, lastError) {
     const effect = await effects.get(key);
-    if (effect?.state === 'unknown') return;
+    if (['succeeded', 'failed'].includes(effect?.state) && effect.manual_resolution === effect.state) return true;
+    if (effect?.state === 'unknown') return false;
     if (effect?.state !== 'attempting') fail('call-ledger-conflict', 'Call ledger state could not be confirmed.', 409);
     await effects.settle(key, 'unknown', { lastError });
+    return false;
   }
   async function settleEvidence(key, evidence) {
     const effect = await effects.get(key);
@@ -89,6 +91,24 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     const observation = await store.observe(id);
     if (!matches(observation.value, identity) || observation.value.phase === 'removed') fail('call-not-found', 'Call not found in this conversation.', 404);
     return observation;
+  }
+  async function releaseManuallyResolvedLock() {
+    if (!effects) return;
+    const id = await store.lookup('dial-lock');
+    if (!id) return;
+    const observation = await store.observe(id);
+    const row = observation.value;
+    if (!row || row.id !== id || !['prepared', 'dispatching', 'started', 'reconciled'].includes(row.phase)) return;
+    const args = { to: row.request.telephoneNumber, mode: 'conversation',
+      message: row.request.openingMessage, brief: toBrief(row.request) };
+    const key = effectKey({ taskId: id, step: 'voicecall.initiate', args });
+    const effect = await effects.get(key);
+    if (effect?.action_id !== id || !['succeeded', 'failed'].includes(effect.state)
+        || effect.manual_resolution !== effect.state) return;
+    if (row.phase !== 'reconciled') await change(id, observation, { ...row, phase: 'reconciled', reconciledAt: now() });
+    if (!await store.deleteIfEqual('dial-lock', id) && await store.lookup('dial-lock') === id) {
+      fail('call-review-conflict', 'The manually resolved call lock could not be released.', 409);
+    }
   }
   async function prepare(input, identity) {
     const request = validateRequest(input);
@@ -118,6 +138,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     const ready = await readiness();
     if (!ready.ready) fail('calls-not-ready', 'Calling is not ready. Resolve the connection checks first.', 503);
     allowDestination(row.request.telephoneNumber, config);
+    await releaseManuallyResolvedLock();
     const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
       message: row.request.openingMessage, brief: toBrief(row.request) };
     const effectKeyValue = effects ? effectKey({
@@ -210,13 +231,16 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     const call = raw?.found === false && row.terminalCall ? row.terminalCall : raw?.call;
     if ((!row.terminalCall && raw?.found !== true) || call?.callId !== row.callId || !STATES.has(call.state)
         || !Number.isFinite(call.startedAt)) {
+      let manuallyResolved = false;
       if (effects) {
         const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
           message: row.request.openingMessage, brief: toBrief(row.request) };
         const key = effectKey({ taskId: row.id, step: 'voicecall.initiate', args: effectArgs });
-        await markUnknown(key, 'Native call status could not confirm the Twilio call outcome');
+        manuallyResolved = await markUnknown(key, 'Native call status could not confirm the Twilio call outcome');
       }
-      return { ...view(row), state: 'unknown', error: 'Native call status is unavailable. No redial is authorized.',
+      return { ...view(row), state: manuallyResolved ? 'reconciled' : 'unknown',
+        error: manuallyResolved ? 'The owner resolved this effect; native call status is unavailable.'
+          : 'Native call status is unavailable. No redial is authorized.',
         transcript: [], transcriptComplete: false };
     }
     if (TERMINAL.has(call.state) && !row.terminalCall) {
@@ -230,9 +254,10 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
         const evidence = await reconcileCall?.(row);
         if (!evidence?.confirmed || !/^CA[0-9a-f]{32}$/i.test(evidence.externalRef || '')
             || !['succeeded', 'failed'].includes(evidence.state)) {
-          await markUnknown(key, 'Twilio call outcome could not be confirmed');
-          return { ...view(row, call), state: 'unknown',
-            error: 'Twilio outcome is unconfirmed. No redial is authorized.', transcript: [], transcriptComplete: false };
+          const manuallyResolved = await markUnknown(key, 'Twilio call outcome could not be confirmed');
+          return { ...view(row, call), state: manuallyResolved ? 'reconciled' : 'unknown',
+            error: manuallyResolved ? 'The owner resolved this effect; Twilio outcome was not independently confirmed.'
+              : 'Twilio outcome is unconfirmed. No redial is authorized.', transcript: [], transcriptComplete: false };
         }
         await settleEvidence(key, evidence);
       }

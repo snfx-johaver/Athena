@@ -7,6 +7,7 @@ export async function mountCommunicationAdmin(host, options) {
   const accounts = doc.createElement('div');
   const emailCache = doc.createElement('div');
   const providers = doc.createElement('div');
+  const effects = doc.createElement('div');
   const legacyTodo = doc.createElement('details');
   const legacyTodoSummary = doc.createElement('summary');
   legacyTodo.className = 'integration-details';
@@ -86,7 +87,7 @@ export async function mountCommunicationAdmin(host, options) {
   status.setAttribute('role', 'status');
   form.append(label, submit, status);
   maintenance.append(summary, explanation, form);
-  host.replaceChildren(accounts, emailCache, providers, legacyTodo, native, maintenance);
+  host.replaceChildren(accounts, emailCache, providers, effects, legacyTodo, native, maintenance);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     submit.disabled = true;
@@ -116,6 +117,10 @@ export async function mountCommunicationAdmin(host, options) {
     const { mountCommunicationProvidersAdmin } = await import('./providersAdmin.js?v=5');
     await mountCommunicationProvidersAdmin(providers, options);
   } catch (error) { providers.textContent = 'Native provider setup could not be loaded: ' + error.message; }
+  try {
+    const { mountEffectsAdmin } = await import('./effectsAdmin.js?v=1');
+    mountEffectsAdmin(effects, options);
+  } catch (error) { effects.textContent = 'Effect review could not be loaded: ' + error.message; }
   if (legacyTodoTemplate) {
     try {
       const { mountMicrosoftTodoAdmin } = await import('../frost/microsoftTodoAdmin.js?v=2');

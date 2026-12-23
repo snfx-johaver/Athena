@@ -94,7 +94,7 @@ export default definePluginEntry({
       namespace: 'call-requests', maxEntries: 500, overflowPolicy: 'reject-new',
     };
     const effectsBaseUrl = api.pluginConfig.effectsBaseUrl || process.env.ATHENA_EFFECTS_BASE_URL;
-    const effectsBearer = api.pluginConfig.effectsBearer || process.env.ATHENA_EFFECTS_BEARER;
+    const effectsBearer = api.pluginConfig.effectsBearer || process.env.ATHENA_CALL_EFFECTS_BEARER;
     const effects = {
       async request(operation, input) {
         if (!/^https?:\/\//.test(effectsBaseUrl || '') || typeof effectsBearer !== 'string' || !effectsBearer) {

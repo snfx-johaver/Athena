@@ -111,6 +111,66 @@ test('concurrent starts admit exactly one dial and later replay reads the receip
   assert.equal(replay.callId, f.callId); assert.equal(f.initiations(), 1);
   assert.equal(await f.store.lookup('dial-lock'), undefined);
 });
+test('a later explicit call releases only a matching owner-resolved native lock', async () => {
+  const f = fixture();
+  const rows = new Map();
+  let dispatches = 0;
+  const effects = {
+    async begin(input) {
+      if (!rows.has(input.idempotencyKey)) rows.set(input.idempotencyKey, { action_id: input.actionId, state: 'intended' });
+    },
+    async attempting(key) {
+      const effect = rows.get(key);
+      if (effect.state !== 'intended') throw new Error('Already attempted');
+      effect.state = 'attempting';
+    },
+    async settle(key, state) { rows.get(key).state = state; },
+    async get(key) { return rows.get(key) || null; },
+  };
+  const engine = createCallEngine({ store: f.store, effects, config: f.config, readiness: async () => ({ ready: true }),
+    rpc: async (method, params) => {
+      if (method === 'voicecall.initiate' && ++dispatches === 1) throw new Error('lost receipt');
+      return f.engineRpc(method, params);
+    } });
+  const first = await engine.prepare(request, identity);
+  await assert.rejects(engine.start(first.id, first.revision, identity), /lost receipt/);
+  const original = [...rows.values()].find(row => row.action_id === first.id);
+  assert.equal(original.state, 'unknown');
+  original.state = 'failed';
+  const second = await engine.prepare(request, identity);
+  await assert.rejects(engine.start(second.id, second.revision, identity), /reserved or unresolved/);
+  assert.equal(await f.store.lookup('dial-lock'), first.id, 'A terminal state without a manual receipt cannot release the lock');
+  original.manual_resolution = 'failed';
+  assert.equal(dispatches, 1, 'Recording the decision must not dispatch');
+  const third = await engine.prepare(request, identity);
+  await engine.start(third.id, third.revision, identity);
+  assert.equal(dispatches, 2, 'Only the separately requested call may dispatch');
+  assert.equal((await f.store.lookup(first.id)).phase, 'reconciled');
+  assert.equal(await f.store.lookup('dial-lock'), third.id);
+});
+test('a manually resolved call stays inspectable without inventing provider confirmation', async () => {
+  const f = fixture();
+  const rows = new Map();
+  const effects = {
+    async begin(input) { rows.set(input.idempotencyKey, { action_id: input.actionId, state: 'intended' }); },
+    async attempting(key) { rows.get(key).state = 'attempting'; },
+    async settle(key, state) { rows.get(key).state = state; },
+    async get(key) { return rows.get(key); },
+  };
+  const engine = createCallEngine({ store: f.store, effects, config: f.config, rpc: f.engineRpc,
+    readiness: async () => ({ ready: true }) });
+  const first = await engine.prepare(request, identity);
+  await engine.start(first.id, first.revision, identity);
+  const original = [...rows.values()].find(row => row.action_id === first.id);
+  original.state = 'failed'; original.manual_resolution = 'failed';
+  const next = await engine.prepare(request, identity);
+  await engine.start(next.id, next.revision, identity);
+  f.setState('completed');
+  const detail = await engine.detail(first.id, identity);
+  assert.equal(detail.state, 'reconciled');
+  assert.match(detail.error, /owner resolved.*not independently confirmed/i);
+  assert.equal(f.initiations(), 2);
+});
 test('readiness, ownership, revision, concurrency and hourly limits fail before outbound effects', async () => {
   const f = fixture({ notReady: true });
   const brief = await f.engine.prepare(request, identity);
@@ -416,7 +476,8 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     return db.query(...args);
   } }));
   const bearer = 'b'.repeat(43), tokenHash = createHash('sha256').update(bearer).digest('hex');
-  const bridge = createCommunicationBridge({ repository: { get: async () => ({ tokenHash }) } });
+  const bridge = createCommunicationBridge({ repository: { get: async (_scope, key) =>
+    key === 'nativeEffects-calls' ? { tokenHash } : null } });
   let evidenceHandler, evidenceAvailable = true;
   const connect = async () => ({
     methods: evidenceAvailable ? ['snfx.calls.effectEvidence'] : [],
@@ -430,7 +491,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     async stop() {},
   });
   const app = express(); app.use(express.json());
-  app.use('/api/communication/native/frost-effects', bridge.authorize, createFrostEffectsHttpRouter({
+  app.use('/api/communication/native/frost-effects', bridge.authorizeEffects, createFrostEffectsHttpRouter({
     store: effects, reconcileCall: createFrostCallReconciler(connect),
   }));
   const server = await new Promise(resolve => {
