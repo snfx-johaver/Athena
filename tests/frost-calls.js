@@ -177,7 +177,7 @@ test('authenticated browser receipts reject extra secret fields at every provide
 });
 test('native RPC failures retain only a stock Twilio error code, not private provider details', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
-    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   for (const [message, expected] of [
     ['Twilio API error: 400 Account not allowed to call +15550001234 provider-private-detail '
       + '(Twilio error 21215: https://www.twilio.com/docs/api/errors/21215)', 'twilio-21215'],
@@ -273,7 +273,7 @@ test('Calls route exposes safe actionable readiness and owning-agent errors', as
 });
 test('external Calls tool prepares through caller-bound SDK admission and cannot start a call', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
-    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
   const f = fixture(); let factory;
   const calls = [];
