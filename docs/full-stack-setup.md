@@ -116,18 +116,20 @@ the exact same configured endpoint; no redirect or provider fallback is used.
 
 ### Option B Frost routing
 
-ATHENA routes every turn through `lib/turnRouter.js` with fixed rules and no
-model call. Greetings, time/date, weather, rain, household reads, calendar
-reads and canonical Keeper recall use templates. Everything else goes to one
-`frost` agent on the local 27B slot 0. Talk, `/api/ai/chat`, realtime
-`runAgentTurn` and native `startNativeTurn` use the same router.
+In the Option B target, ATHENA routes every turn through `lib/turnRouter.js`
+with fixed rules and no model call. Greetings, time/date, weather, rain,
+household reads, calendar reads and canonical Keeper recall use templates.
+Everything else goes to one `frost` agent on the local 27B slot 0. Talk,
+`/api/ai/chat`, realtime `runAgentTurn` and native `startNativeTurn` use the
+same router. The target does not establish that the migration is deployed.
 
 `frost` answers simple turns directly, including tools and widgets. Long or
 multi-step work uses stock `sessions_spawn` to GRID, HEARTH, ATLAS, NEXUS,
 FORGE or KEEPER on slot 1, and results announce back to the originating chat
 or voice session.
+
 Before deployment, use the existing read-only GPU telemetry in an approved
-non-production environment with both selected models loaded and a
+non-production environment with the selected local models and services loaded and a
 representative bounded turn. Record used/total memory and headroom on the
 selected GPU, including the 27B context and other resident consumers. An
 offline fixture or model file size is not a capacity measurement; absent such
