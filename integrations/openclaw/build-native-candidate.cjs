@@ -7,6 +7,8 @@ const path = require('node:path');
 const SELECTORS = ['profile', 'allow', 'alsoAllow', 'deny', 'byProvider', 'toolsBySender'];
 const PERSONAS = ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
 const RETIRED_AGENTS = new Set(['frost-mind', 'frost-voice']);
+const WORKSHOP_PLUGIN_ID = 'skill-workshop';
+const WORKSHOP_MODES = new Set(['off', 'propose', 'auto']);
 function object(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`${label} must be an object`);
@@ -85,6 +87,81 @@ function applyFixedSlots(candidate) {
     entries[id].model = { primary: slots.background, fallbacks: [] };
     entries[id].utilityModel = { primary: slots.background, fallbacks: [] };
   }
+}
+
+function workshopMode(value, label) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !WORKSHOP_MODES.has(value)) {
+    throw new Error(`${label} must be "off", "propose", or "auto"`);
+  }
+  return value;
+}
+
+function workshopPluginList(value, label) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some(id => typeof id !== 'string')) {
+    throw new Error(`${label} must be a plugin-name array`);
+  }
+  return value;
+}
+
+function isWorkshopPlugin(id) {
+  return id.trim().toLowerCase() === WORKSHOP_PLUGIN_ID;
+}
+
+function migrateWorkshopOffToAuto(candidate) {
+  const skills = candidate.skills === undefined ? {} : object(candidate.skills, 'skills');
+  const legacyWorkshop = skills.workshop === undefined ? {} : object(skills.workshop, 'skills.workshop');
+  const legacyAutonomous = legacyWorkshop.autonomous === undefined ? {}
+    : object(legacyWorkshop.autonomous, 'skills.workshop.autonomous');
+  const plugins = candidate.plugins === undefined ? {} : object(candidate.plugins, 'plugins');
+  const entries = plugins.entries === undefined ? {} : object(plugins.entries, 'plugins.entries');
+  const entry = entries[WORKSHOP_PLUGIN_ID] === undefined ? {}
+    : object(entries[WORKSHOP_PLUGIN_ID], `plugins.entries.${WORKSHOP_PLUGIN_ID}`);
+  const config = entry.config === undefined ? {} : object(entry.config, `plugins.entries.${WORKSHOP_PLUGIN_ID}.config`);
+  const autonomous = config.autonomous === undefined ? {}
+    : object(config.autonomous, `plugins.entries.${WORKSHOP_PLUGIN_ID}.config.autonomous`);
+  const pluginMode = workshopMode(autonomous.mode, `plugins.entries.${WORKSHOP_PLUGIN_ID}.config.autonomous.mode`);
+  const legacyMode = workshopMode(legacyAutonomous.mode, 'skills.workshop.autonomous.mode');
+  if (pluginMode !== 'off' && legacyMode !== 'off') return;
+
+  if (plugins.enabled !== undefined && typeof plugins.enabled !== 'boolean') {
+    throw new Error('plugins.enabled must be a boolean before enabling Skill Workshop learning');
+  }
+  if (plugins.enabled === false) {
+    throw new Error('Cannot enable Skill Workshop learning: plugins.enabled is false');
+  }
+  if (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') {
+    throw new Error(`plugins.entries.${WORKSHOP_PLUGIN_ID}.enabled must be a boolean`);
+  }
+  if (entry.enabled === false) {
+    throw new Error(`Cannot enable Skill Workshop learning: plugins.entries.${WORKSHOP_PLUGIN_ID}.enabled is false`);
+  }
+  const deny = workshopPluginList(plugins.deny, 'plugins.deny');
+  if (deny?.some(isWorkshopPlugin)) {
+    throw new Error(`Cannot enable Skill Workshop learning: ${WORKSHOP_PLUGIN_ID} is denied`);
+  }
+  const allow = workshopPluginList(plugins.allow, 'plugins.allow');
+  if (allow?.length && !allow.some(isWorkshopPlugin)) {
+    throw new Error(`Cannot enable Skill Workshop learning: nonempty plugins.allow excludes ${WORKSHOP_PLUGIN_ID}`);
+  }
+
+  candidate.plugins = {
+    ...plugins,
+    entries: {
+      ...entries,
+      [WORKSHOP_PLUGIN_ID]: {
+        ...entry,
+        config: {
+          ...config,
+          autonomous: { ...autonomous, mode: 'auto' },
+        },
+      },
+    },
+  };
+  const meta = candidate.meta === undefined ? {} : object(candidate.meta, 'meta');
+  const migrations = meta.migrations === undefined ? {} : object(meta.migrations, 'meta.migrations');
+  candidate.meta = { ...meta, migrations: { ...migrations, skillWorkshopPlugin: true } };
 }
 
 function rejectRetiredReferences(value, key = '') {
@@ -218,6 +295,7 @@ function buildNativeCandidate(source) {
     agentId: 'frost' };
   candidate.talk = { ...object(candidate.talk || {}, 'talk'), agentId: 'frost' };
   applyFixedSlots(candidate);
+  migrateWorkshopOffToAuto(candidate);
   if (split) rejectRetiredReferences(candidate);
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);

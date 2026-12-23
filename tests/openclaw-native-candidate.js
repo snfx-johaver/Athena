@@ -38,19 +38,64 @@ assert.equal(candidate.skills, undefined, 'candidate does not invent the retired
 for (const mode of ['off', 'propose', 'auto']) {
   const selected = structuredClone(source);
   selected.skills = { load: { extraDirs: ['/private/methods'] } };
+  selected.plugins.allow.push('skill-workshop');
   selected.plugins.entries['skill-workshop'] = {
     enabled: true, config: { autonomous: { mode, channelNotices: false }, maxSkillBytes: 40000 },
   };
+  selected.meta = { owner: 'fixture', migrations: { unrelated: true } };
   const selectedBefore = structuredClone(selected);
   const result = buildNativeCandidate(selected);
   assert.deepEqual(selected, selectedBefore);
   assert.deepEqual(result.skills, selected.skills);
-  assert.deepEqual(result.plugins.entries['skill-workshop'], selected.plugins.entries['skill-workshop']);
+  const expectedWorkshop = structuredClone(selected.plugins.entries['skill-workshop']);
+  if (mode === 'off') expectedWorkshop.config.autonomous.mode = 'auto';
+  assert.deepEqual(result.plugins.entries['skill-workshop'], expectedWorkshop);
   assert.deepEqual(result.plugins.allow, selected.plugins.allow, 'candidate does not authorize plugin access');
+  assert.deepEqual(result.meta, {
+    ...selected.meta,
+    migrations: { ...selected.meta.migrations, ...(mode === 'off' ? { skillWorkshopPlugin: true } : {}) },
+  });
   const legacy = structuredClone(source);
+  legacy.plugins.allow.push('skill-workshop');
   legacy.skills = { workshop: { autonomous: { mode, channelNotices: false } } };
-  assert.deepEqual(buildNativeCandidate(legacy).skills, legacy.skills, 'caller-selected legacy policy remains unchanged');
+  const legacyCandidate = buildNativeCandidate(legacy);
+  assert.deepEqual(legacyCandidate.skills, legacy.skills, 'other legacy skill settings remain unchanged');
+  if (mode === 'off') {
+    assert.equal(legacyCandidate.plugins.entries['skill-workshop'].config.autonomous.mode, 'auto');
+    assert.equal(legacyCandidate.meta.migrations.skillWorkshopPlugin, true);
+  } else {
+    assert.equal(legacyCandidate.plugins.entries['skill-workshop'], undefined);
+    assert.equal(legacyCandidate.meta, undefined, 'propose and auto policies do not trigger migration');
+  }
 }
+const workshopOff = () => {
+  const config = structuredClone(source);
+  config.plugins.allow.push('skill-workshop');
+  config.skills = { workshop: { autonomous: { mode: 'off' } } };
+  return config;
+};
+for (const [label, configure, expectedError] of [
+  ['globally disabled', config => { config.plugins.enabled = false; }, /plugins\.enabled is false/],
+  ['entry disabled', config => {
+    config.plugins.entries['skill-workshop'] = { enabled: false, config: { autonomous: { mode: 'off' } } };
+  }, /entries\.skill-workshop\.enabled is false/],
+  ['denied', config => { config.plugins.deny = ['skill-workshop']; }, /skill-workshop is denied/],
+  ['excluded from allowlist', config => { config.plugins.allow = ['copilot']; }, /plugins\.allow excludes skill-workshop/],
+]) {
+  const blocked = workshopOff();
+  configure(blocked);
+  const blockedBefore = structuredClone(blocked);
+  assert.throws(() => buildNativeCandidate(blocked), expectedError, label);
+  assert.deepEqual(blocked, blockedBefore, `${label} source stays untouched`);
+}
+const invalidWorkshopMode = workshopOff();
+invalidWorkshopMode.plugins.entries['skill-workshop'] = {
+  config: { autonomous: { mode: 'experimental' } },
+};
+assert.throws(() => buildNativeCandidate(invalidWorkshopMode), /"off", "propose", or "auto"/);
+const invalidWorkshopPolicy = workshopOff();
+invalidWorkshopPolicy.plugins.deny = 'skill-workshop';
+assert.throws(() => buildNativeCandidate(invalidWorkshopPolicy), /plugins\.deny must be a plugin-name array/);
 assert.deepEqual(candidate.agents.defaults.models, source.agents.defaults.models);
 assert.equal(Object.hasOwn(candidate.agents.entries.frost, 'default'), false);
 assert.equal(Object.hasOwn(candidate.agents.entries.grid, 'default'), false);

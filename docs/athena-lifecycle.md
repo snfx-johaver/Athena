@@ -267,7 +267,13 @@ the three method files remain on-demand. There is no additional policy
 authority: OpenClaw owns native execution and Athena owns transport/presentation.
 Native configuration uses the candidate helper's full tools profile,
 tools-mode discovery and Workshop `auto` mode for fresh installs. Existing
-candidate configurations retain their selected learning policy.
+candidate generation changes an explicit Workshop `off` mode in either the
+legacy `skills.workshop` path or plugin config to plugin `auto`, and records
+the stock `meta.migrations.skillWorkshopPlugin` marker. It preserves unrelated
+plugin settings and never changes plugin enablement or allow/deny lists; it
+fails closed if Workshop is disabled or blocked, or the relevant policy is
+malformed. Explicit `propose` remains unchanged. This applies only to the
+generated candidate, not live native configuration.
 Existing native files are never
 replaced: any nonempty install target is rejected, including a retry.
 
