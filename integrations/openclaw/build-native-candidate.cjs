@@ -58,7 +58,7 @@ function buildNativeCandidate(source) {
   candidate.talk = { ...object(candidate.talk || {}, 'talk'), agentId: 'frost' };
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);
-    delete entry.default; // explicit ownership rejects legacy default markers; main is the native default id
+    delete entry.default; // explicit ownership rejects legacy default markers
     if (entry.tools !== undefined) object(entry.tools, `agents.entries.${id}.tools`);
   }
   candidate.tools = object(candidate.tools || {}, 'tools');

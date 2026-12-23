@@ -1614,7 +1614,7 @@ OpenClaw source's `tool-search-runtime.ts`, `tool-search.ts` and
 
 ## Primary Frost native candidate (no live cutover)
 
-Frost is the identity/guidance of OpenClaw native `main`, not another agent
+Frost is the canonical OpenClaw native `frost` identity, not another agent
 service, planner, router or orchestration layer. `build-native-candidate.cjs`
 is offline configuration tooling: it creates a separate private candidate,
 never installs, restarts, applies configuration, copies prompts or executes
@@ -1634,16 +1634,17 @@ The output must not already exist. The pure API is
 It leaves input untouched, is idempotent, and preserves parent-provided fresh
 workspace/agentDir pointers. The measured schema is OpenClaw 2026.9.8
 build17c8d17: `agents.entries` is an object keyed by agent ID, **not**
-`agents.list`. `main` must already exist.
+`agents.list`. A `frost` entry must exist, or a legacy `main` entry is renamed
+to `frost`; providing both is rejected.
 
-The candidate preserves all identities, model/provider definitions (including
+The candidate preserves other identities and model/provider definitions (including
 existing native provider and GitHub Copilot runtime mappings), auth profiles, MCP
 connections, Signal/WhatsApp channels, plugin configuration/credentials and
 native transport settings. It preserves native tool profiles,
 allow/alsoAllow/deny/provider/sender controls and subagent allowlists. Without
 a configured profile it defaults to native `tools.profile: "full"`; enabled
 plugins do not automatically acquire optional-tool grants. It makes
-`main` the native default agent id (legacy `default` markers are removed because
+`frost` the native system and Talk agent id (legacy `default` markers are removed because
 installed OpenClaw rejects them under explicit ownership) and retains
 `agents.ownership: "explicit"`. It does not create wildcard worker grants.
 Workers are exceptional, not a prerequisite for crossing a domain boundary.
