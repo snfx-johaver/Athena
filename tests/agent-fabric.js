@@ -1085,6 +1085,63 @@ function memoryRepository() {
       'approved', 'alice', { actionId: envelope.approvalId })).status, 409);
   });
 
+  await check('native questions require the owning current Frost task and an explicitly confirmed answer', async () => {
+    let active = true, answer = { ok: true, questionSubmitted: true }, calls = 0;
+    const task = { id: 'fixture-task', owner: 'alice', runtime_id: 'openclaw', status: 'running',
+      repository_context: { nativeAgent: { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
+        agentId: 'frost', sessionKey: 'agent:frost:fixture', runId: 'run-fixture' } } };
+    const repository = { async getTask(_id, owner) { return owner === 'alice' ? task : null; },
+      async isLatestNativeConversationTask() { return active; } };
+    const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {
+      async reconcileNativeTurn(_task, _context, action) {
+        calls++;
+        assert.equal(action.kind, 'question-answer');
+        return answer;
+      },
+    }]]) });
+    const question = { id: 'ask-fixture', fingerprint: 'fingerprint', answers: { choice: 'Deny' } };
+    assert.equal((await service.answerNativeQuestion(task.id, 'bob', question)).status, 404);
+    active = false;
+    assert.equal((await service.answerNativeQuestion(task.id, 'alice', question)).status, 409);
+    active = true;
+    task.status = 'completed';
+    assert.equal((await service.answerNativeQuestion(task.id, 'alice', question)).status, 409);
+    task.status = 'running';
+    task.repository_context.nativeAgent.agentId = 'nexus';
+    assert.equal((await service.answerNativeQuestion(task.id, 'alice', question)).status, 409);
+    task.repository_context.nativeAgent.agentId = 'frost';
+    assert.equal(calls, 0);
+    answer = { ok: false };
+    assert.equal((await service.answerNativeQuestion(task.id, 'alice', question)).code, 'native_question_unconfirmed');
+    answer = { ok: true, questionSubmitted: true };
+    assert.deepEqual(await service.answerNativeQuestion(task.id, 'alice', question),
+      { ok: true, questionSubmitted: true });
+    assert.equal(calls, 2);
+  });
+  await check('question answer route keeps the authenticated actor and never claims an unconfirmed submission', async () => {
+    const { createAgentRouter } = require('../lib/agentRouter');
+    const calls = [];
+    let reply = { ok: false, status: 409, code: 'native_question_unconfirmed', error: 'unconfirmed' };
+    const router = createAgentRouter({ service: { async answerNativeQuestion(...args) {
+      calls.push(args);
+      return reply;
+    } }, repository: {}, audit() {} });
+    const call = body => new Promise((resolve, reject) => {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+        json(payload) { resolve({ status: this.statusCode, ...payload }); } };
+      router.handle({ method: 'POST', url: '/tasks/00000000-0000-4000-8000-000000000001/questions/ask-fixture/answer',
+        session: { username: 'alice' }, body }, res, error => reject(error || new Error('no response')));
+    });
+    assert.equal((await call({ fingerprint: 'x', answers: {}, owner: 'bob' })).status, 400);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(await call({ fingerprint: 'x', answers: { choice: 'Deny' } }),
+      { status: 409, error: 'unconfirmed', code: 'native_question_unconfirmed' });
+    assert.equal(calls[0][1], 'alice');
+    assert.deepEqual(calls[0][2], { id: 'ask-fixture', fingerprint: 'x', answers: { choice: 'Deny' } });
+    reply = { ok: true, questionSubmitted: true };
+    assert.deepEqual(await call({ fingerprint: 'x', answers: { choice: 'Allow' } }),
+      { status: 200, questionSubmitted: true });
+  });
   await check('approval route answers a submitted native decision and an unconfirmed one without throwing or claiming success', async () => {
     const { createAgentRouter } = require('../lib/agentRouter');
     const crypto = require('crypto');
