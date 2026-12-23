@@ -29,6 +29,18 @@ const PLUGINS = {
   'snfx-market-data': ['index.mjs', 'openclaw.plugin.json', 'package.json'],
 };
 
+function fixedSlotModels(model) {
+  const slash = model.indexOf('/');
+  if (slash <= 0 || slash === model.length - 1) {
+    throw new Error('FROST_MODEL must name an explicit native provider/model');
+  }
+  const provider = model.slice(0, slash);
+  return {
+    live: `${provider}/frost-live`,
+    background: `${provider}/frost-bg`,
+  };
+}
+
 function sourceBytes(root, relative) {
   const file = path.resolve(root, relative);
   if (!file.startsWith(`${path.resolve(root)}${path.sep}`)
@@ -56,6 +68,7 @@ function runtimeSources(root = ROOT) {
 }
 
 function nativeAgentEntries(model) {
+  const slots = fixedSlotModels(model);
   const entries = {};
   for (const id of AGENT_IDS) {
     const contract = AGENT_CONTRACTS[id];
@@ -74,10 +87,16 @@ function nativeAgentEntries(model) {
         agentDir: `/home/node/.openclaw/agents/${id}/agent`,
       }),
       ...(id === 'forge' ? { model: { primary: FORGE_MODEL, fallbacks: [] } } : {}),
+      ...(id !== 'frost' && id !== 'forge'
+        ? { model: { primary: slots.background, fallbacks: [] },
+            utilityModel: { primary: slots.background, fallbacks: [] } }
+        : id === 'frost'
+          ? { model: { primary: slots.live, fallbacks: [] },
+              utilityModel: { primary: slots.live, fallbacks: [] } }
+          : {}),
     };
     entries[id] = entry;
   }
-  entries.frost.model = { primary: model, fallbacks: [] };
   return entries;
 }
 
@@ -114,15 +133,24 @@ function prepareFrost(root, { model, password }) {
     fs.writeFileSync(path.join(directory, 'AGENTS.md'), personaWorkspace(AGENT_CONTRACTS[id], id),
       { flag: 'wx', mode: 0o600 });
   }
+  const slots = fixedSlotModels(model);
   const config = buildNativeCandidate({
     meta: { migrations: { skillWorkshopPlugin: true } },
     gateway: { mode: 'local', bind: 'lan', port: 18789, auth: { mode: 'password', password } },
     agents: {
       defaults: {
         workspace: '/home/node/.openclaw/workspace',
-        model: { primary: model, fallbacks: [] },
+        model: { primary: slots.live, fallbacks: [] },
+        utilityModel: { primary: slots.live, fallbacks: [] },
         systemAgent: { agentId: 'frost' },
-        subagents: { maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true },
+        subagents: {
+          maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true,
+          model: { primary: slots.background, fallbacks: [] },
+        },
+        models: {
+          [slots.live]: { params: { extraBody: { id_slot: 0 } } },
+          [slots.background]: { params: { extraBody: { id_slot: 1 } } },
+        },
       },
       entries: nativeAgentEntries(model),
     },

@@ -40,6 +40,53 @@ function preservedPolicyPaths(source) {
   return paths.sort();
 }
 
+function fixedSlots(primary) {
+  if (typeof primary !== 'string'
+      || !/^llama\/(?:qwen3\.8[-:]27b|frost-live|frost-bg)(?:[-_:].*)?$/i.test(primary)) {
+    return null;
+  }
+  return { live: 'llama/frost-live', background: 'llama/frost-bg' };
+}
+
+function applyFixedSlots(candidate) {
+  const agents = object(candidate.agents, 'agents');
+  const entries = object(agents.entries, 'agents.entries');
+  const defaults = object(agents.defaults, 'agents.defaults');
+  const frost = entries.frost;
+  if (!frost) return;
+  const selected = frost.model?.primary || defaults.model?.primary;
+  const slots = fixedSlots(selected);
+  if (!slots) return;
+  defaults.model = { primary: slots.live, fallbacks: [] };
+  defaults.utilityModel = { primary: slots.live, fallbacks: [] };
+  defaults.subagents = {
+    ...object(defaults.subagents || {}, 'agents.defaults.subagents'),
+    model: { primary: slots.background, fallbacks: [] },
+  };
+  defaults.models ||= {};
+  defaults.models[slots.live] = {
+    ...object(defaults.models[slots.live] || {}, `agents.defaults.models.${slots.live}`),
+    params: {
+      ...object(defaults.models[slots.live]?.params || {}, `agents.defaults.models.${slots.live}.params`),
+      extraBody: { id_slot: 0 },
+    },
+  };
+  defaults.models[slots.background] = {
+    ...object(defaults.models[slots.background] || {}, `agents.defaults.models.${slots.background}`),
+    params: {
+      ...object(defaults.models[slots.background]?.params || {}, `agents.defaults.models.${slots.background}.params`),
+      extraBody: { id_slot: 1 },
+    },
+  };
+  frost.model = { primary: slots.live, fallbacks: [] };
+  frost.utilityModel = { primary: slots.live, fallbacks: [] };
+  for (const id of PERSONAS) {
+    if (id === 'forge' || !entries[id]) continue;
+    entries[id].model = { primary: slots.background, fallbacks: [] };
+    entries[id].utilityModel = { primary: slots.background, fallbacks: [] };
+  }
+}
+
 function rejectRetiredReferences(value, key = '') {
   if (typeof value === 'string') {
     if (key !== 'workspace' && key !== 'agentDir'
@@ -170,6 +217,7 @@ function buildNativeCandidate(source) {
   agents.defaults.systemAgent = { ...object(agents.defaults.systemAgent || {}, 'agents.defaults.systemAgent'),
     agentId: 'frost' };
   candidate.talk = { ...object(candidate.talk || {}, 'talk'), agentId: 'frost' };
+  applyFixedSlots(candidate);
   if (split) rejectRetiredReferences(candidate);
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);
