@@ -147,6 +147,7 @@ export async function qualifyHost(nativeRoot, signalEntry) {
       const sender = createMessagingSender({ store: scenario === 'consume-fails'
         ? { ...store, consumeDraft: async () => { throw new Error('synthetic durable failure'); } }
         : scenario === 'consume-stalls' ? { ...store, consumeDraft: () => new Promise(() => {}) } : store,
+      effects: { async begin() {}, async attempting() {}, async settle() {} },
       getEntry, consumeTimeoutMs: 20, normalizeChannel: normalizeChannelId,
       sources: { describe: () => ({ hash: 'synthetic-source' }),
         prepare: async () => ({ async dispatch(check) { check(); io++; }, async close() {} }) } });

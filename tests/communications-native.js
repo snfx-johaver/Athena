@@ -53,11 +53,12 @@ async function fixture() {
     readPage: async input => { pages.push(input); return readPage(input); }, now: () => clock });
   const sources = { describe: () => ({ hash: sourceHash }),
     prepare: async () => ({ async dispatch(check) { check(); sent++; }, async close() {} }) };
+  const effects = { async begin() {}, async attempting() {}, async settle() {} };
   return { entries, getEntry, store, grant, context, reader, pages, sources, config,
     setPage(value) { readPage = value; }, invalidate() { current = false; },
     advance(ms) { clock += ms; }, corrupt(value) { state = value; }, saves: () => saves,
     sent: () => sent, changeSource() { sourceHash = 'fixture-source-v2'; },
-    sender: options => createMessagingSender({ store, getEntry, sources, now: () => clock, ...options }),
+    sender: options => createMessagingSender({ store, getEntry, sources, effects, now: () => clock, ...options }),
   };
 }
 test('bounded Signal reader returns only authorized projected text and honest missing coverage', async () => {
@@ -380,6 +381,34 @@ test('messaging persists before transport and retains an unconfirmed source rece
   assert.equal(calls[2][2], 'unknown');
   assert.equal(calls[2][3].externalRef, 'provider-message-1');
 });
+test('approved messaging without a ledger fails before consuming the draft or sending', async () => {
+  const f = await fixture(), sender = f.sender({ effects: null }), { draft, event } = await staged(f, sender);
+  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /message-effects-ledger-required/);
+  assert.equal(f.store.status().attemptCount, 0);
+  assert.ok(f.store.read().drafts[draft.draftId]);
+  assert.equal(f.sent(), 0);
+});
+test('success-shaped invalid ledger receipts cannot authorize message dispatch', async () => {
+  const { createMessagingEffects } = await load('send-policy.mjs');
+  for (const invalidOperation of ['begin', 'attempting']) {
+    const f = await fixture();
+    const effects = createMessagingEffects({ baseUrl: 'https://ledger.fixture', bearer: 'fixture',
+      fetchImpl: async (_url, options) => {
+        const input = JSON.parse(options.body);
+        const effect = input.operation === invalidOperation ? null : {
+          action_id: input.actionId, idempotency_key: input.idempotencyKey, tool: input.tool,
+          state: 'intended', args_hash: input.argsHash, task_id: input.taskId,
+          tool_call_id: input.toolCallId, approval_receipt: input.approvalReceipt,
+        };
+        return { ok: true, json: async () => ({ source: 'frost-effects', effect }) };
+      } });
+    const sender = f.sender({ effects }), { event } = await staged(f, sender);
+    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /effects-bridge-invalid-receipt/);
+    assert.equal(f.sent(), 0);
+  }
+});
 test('messaging tool binds the stock per-call turn and rejects changed or replayed invocations', async () => {
   const { bindMessagingSendTool } = await load('send-policy.mjs');
   const f = await fixture(), base = { ...f.context };
@@ -691,7 +720,7 @@ test('supported Signal adapter retains exact source account/direct target and fi
     sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
     if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
     else await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), error =>
-      error.message === 'message-outcome-unknown-approval-consumed-do-not-retry');
+      error.code === 'message-outcome-unknown-approval-consumed-do-not-retry');
     assert.equal(io, mode === 'stale-at-handoff' ? 0 : 1);
     assert.equal(f.store.status().attemptCount, 1);
     assert.equal(sender.evaluate(event, f.context).block, true);
