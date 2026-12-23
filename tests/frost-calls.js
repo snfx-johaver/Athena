@@ -12,6 +12,13 @@ const { createFrostCallsRouter, projectCallReceipt } = require('../lib/frostCall
 const { reconcileTwilioCall } = require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs');
 
 const identity = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'fixture-session' };
+const turnId = '00000000-0000-4000-8000-000000000123';
+function bindStart(tool, toolCallId, input, overrides = {}) {
+  const prepared = tool.prepareBeforeToolCallParams(input, {
+    toolCallId, hookContext: { ...identity, runId: turnId, ...overrides },
+  });
+  return tool.finalizeBeforeToolCallParams(prepared, prepared);
+}
 const request = { objective: 'Ask about appointment availability', destinationName: 'Fixture garage',
   telephoneNumber: '+15550001234', category: 'availability',
   openingMessage: 'Hello, I am Frost, an AI assistant. May I ask about appointments?' };
@@ -472,10 +479,12 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       runtime: { config: { current: () => config }, state: { openKeyedStoreV2: () => f.store } } });
     const tool = factory({ ...identity, assertInvocationCurrent() {} });
     const brief = (await tool.execute('prepare', { operation: 'prepare', request })).structuredContent;
-    await tool.execute('start', { operation: 'start', id: brief.id, revision: brief.revision });
+    await tool.execute('start', bindStart(tool, 'start', { operation: 'start', id: brief.id, revision: brief.revision }));
     const nativeStatus = { provider: 'twilio', direction: 'outbound', providerCallId: sid };
     f.setStatusOverrides(nativeStatus);
     assert.equal(dispatches, 1);
+    const invocationRow = (await db.query('SELECT task_id, tool_call_id FROM frost_effects')).rows[0];
+    assert.deepEqual(invocationRow, { task_id: turnId, tool_call_id: 'start' });
     assert.equal(await f.store.lookup('dial-lock'), brief.id);
     const activeKey = (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key;
     const falseTerminal = await originalFetch(url + '/api/communication/native/frost-effects', {
@@ -537,8 +546,13 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     });
     assert.equal(response.status, 403);
     const second = (await tool.execute('prepare-2', { operation: 'prepare', request })).structuredContent;
+    await assert.rejects(tool.execute('start', bindStart(tool, 'start',
+      { operation: 'start', id: second.id, revision: second.revision })));
+    assert.equal(dispatches, 1, 'The same native turn/tool-call pair cannot dispatch a second brief');
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_effects')).rows[0].count, 1);
     unavailable = true;
-    await assert.rejects(tool.execute('start-2', { operation: 'start', id: second.id, revision: second.revision }));
+    await assert.rejects(tool.execute('start-2', bindStart(tool, 'start-2',
+      { operation: 'start', id: second.id, revision: second.revision })));
     assert.equal(dispatches, 1, 'Database failure blocks provider dispatch');
     unavailable = false;
     await effects.begin({ actionId: randomUUID(), idempotencyKey: 'mail-private', taskId: 'owner', tool: 'mail.send', args: {}, guardArgs: {} });

@@ -83,6 +83,10 @@ async function main() {
   await store.begin(invocation);
   await assert.rejects(store.begin({ ...invocation, actionId: '00000000-0000-4000-8000-000000000009',
     idempotencyKey: 'different-key' }), { code: 'frost-effect-conflict' });
+  const distinct = { ...invocation, actionId: '00000000-0000-4000-8000-000000000010',
+    idempotencyKey: 'other-invocation-key', toolCallId: 'call-2' };
+  assert.equal((await store.begin(distinct)).tool_call_id, 'call-2',
+    'Different tool calls in the same turn remain distinct actions');
   await assert.rejects(store.begin({ ...invocation, taskId: null }), /valid turn and tool call/);
   await store.settle(key, 'unknown');
   await assert.rejects(store.attempting(key), { code: 'frost-effect-unknown' });
