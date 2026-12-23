@@ -17,12 +17,21 @@ Read this before you measure anything in this repo. It is short on purpose.
 
 ## Frost Chat and Agent boundaries
 
-- Chat and voice turns are routed per turn by ATHENA (`lib/turnRouter.js`, rule-based, no model): fast-path intents (greeting, time/date, weather, rain, household reads, calendar reads, canonical Keeper recall) are answered by templates without a model; tool, household action, calendar reasoning, mail, Keeper write/synthesis, web and multi-step turns go to `frost-mind`; all other turns go to `frost-voice`.
-- `frost-voice` is local `qwen3-4b-instruct-2507`, thinking off, with NO tools and NO `sessions_spawn`. If it errors or has no first token within 6 s, ATHENA re-sends the turn to `frost-mind` once. Talk binds to `frost-voice`; every ingress path (`/api/ai/chat`, realtime, native tasks) goes through the same router and fast paths. Preserve shared Tool Search. Each turn gets a fresh context and only the last six plain dialogue turns, never earlier tool results.
-- `frost-mind` uses Keeper context, plans, spawns only GRID/HEARTH/ATLAS/NEXUS/FORGE/KEEPER and combines structured results. Lasting/security actions require `ask_user` approval in the app. Actual native child results return to the originating chat/voice session and are spoken at the next same-Chat pause; acceptance or bridge text is not a result.
-- Keeper memory: Joris is the only reviewer of turn proposals, bound to his owner account. `frost-mind` and dreaming may only propose; agents never approve on his behalf.
-- The manual global `local|frontier` switch sets all agents; FORGE always uses frontier and the graph worker always stays local. No automatic frontier fallback or per-task queue/model-choice question.
-- Agent web research still fetches the source, cites its actual final URL and ends with `Source: <URL>`. A policy allow-count is not proof of actual model-visible inventory.
+**Precedence (owner decision, 23-12-2026).** Only two sources define Frost's architecture: this file and the Option B content of `docs/frost-reference-architecture.md`. That document's "proposed alternative / non-authoritative" wording is superseded by this decision. Every other Markdown file that describes the frost-voice / frost-mind split, a separate voice model, Talk bound to frost-voice, or a global local/frontier switch is **legacy**: it is not a requirement, it does not block work, and it is rewritten or removed during the config track. Where legacy text conflicts with this file, this file wins.
+
+**Option B is the binding target architecture.** The frost-voice / frost-mind split is retired. Sessions implement the migration through the config track (PR 1 → 2 → 4 → 6 → 8) and must not treat the split as a required boundary.
+
+Target (Option B):
+- ATHENA routes each turn by fixed rules (`lib/turnRouter.js`, no model): fast path (greeting, time/date, weather, rain, household reads, calendar reads, canonical Keeper recall) answers from templates; everything else goes to one agent, `frost` (qwen3.8-27b, slot 0 live). Talk binds to `frost`. Every ingress uses the same router.
+- `frost` answers simple turns directly, tools and widgets included, voice too. Long or multi-step work is spawned (`sessions_spawn`) to GRID/HEARTH/ATLAS/NEXUS/FORGE/KEEPER on slot 1; results announce back to the originating chat/voice session.
+- NEXUS owns messaging (WhatsApp/Signal) and calls (Twilio) as two separate tools. Outbound sends and calls need Joris's `ask_user` approval, recorded in the effects ledger as a receipt.
+- Lasting/security actions require `ask_user` approval in the app. Uncertain effects are `unknown` and never retried automatically.
+- Keeper memory: Joris is the only reviewer of proposals; agents only propose.
+- Model choice: per-session local/frontier switch; FORGE always frontier; graph worker always local. No global switch, no automatic frontier fallback.
+- Skill Workshop: stock plugin, auto-learn on, procedures only; facts go to Keeper.
+- Agent web research fetches the source, cites the final URL and ends with `Source: <URL>`.
+
+Current runtime (until PR 1 merges): the deployed router and `integrations/openclaw/native-guidance/AGENTS.md` still use the frost-voice / frost-mind split. Keep them consistent with the running code; PR 1 changes code, config, tests and native guidance together.
 
 ## Deployment and onboarding
 
