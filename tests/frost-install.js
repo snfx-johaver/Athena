@@ -37,8 +37,13 @@ try {
   assert.doesNotMatch(JSON.stringify(compose), /docker\.sock|privileged|noSandbox|cap_add|host\.docker/);
   const configPath = path.join(root, 'native', 'state', 'openclaw.json');
   const config = json(configPath);
-  assert.equal(config.agents.defaults.model.primary, 'fixture/model');
+  assert.equal(config.agents.defaults.model.primary, 'fixture/frost-live');
+  assert.equal(config.agents.defaults.utilityModel.primary, 'fixture/frost-live');
   assert.deepEqual(config.agents.defaults.model.fallbacks, []);
+  assert.deepEqual(config.agents.defaults.subagents.model,
+    { primary: 'fixture/frost-bg', fallbacks: [] });
+  assert.deepEqual(config.agents.defaults.models['fixture/frost-live'].params.extraBody, { id_slot: 0 });
+  assert.deepEqual(config.agents.defaults.models['fixture/frost-bg'].params.extraBody, { id_slot: 1 });
   assert.equal(config.agents.defaults.systemAgent.agentId, 'frost');
   assert.equal(config.talk.agentId, 'frost');
   assert.deepEqual(Object.keys(config.agents.entries), ['frost', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
@@ -47,7 +52,13 @@ try {
   });
   assert.deepEqual(config.agents.defaults.subagents, {
     maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true,
+    model: { primary: 'fixture/frost-bg', fallbacks: [] },
   });
+  assert.deepEqual(config.agents.entries.frost.model, { primary: 'fixture/frost-live', fallbacks: [] });
+  for (const id of ['grid', 'hearth', 'atlas', 'nexus', 'keeper']) {
+    assert.deepEqual(config.agents.entries[id].model, { primary: 'fixture/frost-bg', fallbacks: [] }, id);
+    assert.deepEqual(config.agents.entries[id].utilityModel, { primary: 'fixture/frost-bg', fallbacks: [] }, id);
+  }
   assert.deepEqual(config.agents.entries.forge.model, { primary: 'github-copilot/gpt-6.2-sol', fallbacks: [] });
   assert.deepEqual(config.agents.entries.frost.tools.fs, { workspaceOnly: true });
   assert(config.agents.entries.frost.tools.allow.includes('homeassistant__ha_get_state'));
