@@ -16,6 +16,7 @@ Server exports from `lib/communicationContacts.js`:
 const service = createContactsService({
   accounts, // shared communicationAccounts instance
   journal: createContactsJournal(absolutePrivatePersistentDirectory),
+  effects, // shared PostgreSQL Frost effects store
 });
 const router = createContactsRouter({
   service,
@@ -95,6 +96,13 @@ treated as absent. Preserve records across process restarts and deployments.
 The append-only journal prevents retrying a request after network/abort/crash
 uncertainty; it is not a background retry queue. There is deliberately no
 automatic cleanup or recovery mutation.
+
+The production service also claims the shared PostgreSQL effects ledger before
+provider writes. Create/update/delete use their existing `requestId`; transfer
+uses its prepared `planId`. Existing provider revision/readback checks settle a
+confirmed action. Ambiguous writes leave an unresolved lock; neither the local
+journal receipt nor a new request ID authorizes another provider write. The
+owner-resolution UI is tracked separately in #934.
 
 ### Operations
 

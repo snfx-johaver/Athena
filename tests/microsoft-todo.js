@@ -864,6 +864,46 @@ test('shared To Do stops disconnected accounts and never confirms ignored writes
   controller.abort();
   await assert.rejects(service.execute({ accountId: sharedAccountId, operation: 'snapshot' }, controller.signal), /abort/i);
 });
+test('shared To Do writes persist an action before dispatch and hold unknown list mutations', async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { randomUUID } = require('node:crypto');
+  const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const db = new PGlite();
+  try {
+    await db.exec(read('migrate/015_frost_effects.sql'));
+    const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
+    const f = fixture();
+    let activeActionId;
+    const service = createCommunicationTodoService({
+      accounts: sharedAccounts(), fetchImpl: async (target, init) => {
+        if (init.method !== 'GET') {
+          assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id = $1', [activeActionId])).rows[0].state,
+            'attempting', 'The effect must be persisted before provider dispatch');
+        }
+        return f.fetchImpl(target, init);
+      }, effects,
+    });
+    const completed = { accountId: sharedAccountId, operation: 'create', listId: 'list-one',
+      requestId: randomUUID(), changes: { title: 'Ledger task' } };
+    activeActionId = completed.requestId;
+    assert.equal((await service.execute(completed)).accepted, true);
+    assert.equal((await db.query('SELECT state, tool FROM frost_effects WHERE action_id = $1', [completed.requestId]))
+      .rows[0].state, 'succeeded');
+    assert.equal((await db.query('SELECT tool FROM frost_effects WHERE action_id = $1', [completed.requestId]))
+      .rows[0].tool, 'todo.mutate');
+
+    f.controls.ignoreWrite = true;
+    const uncertain = { ...completed, requestId: randomUUID(), changes: { title: 'Unknown task' } };
+    activeActionId = uncertain.requestId;
+    await assert.rejects(service.execute(uncertain), /todo-write-sent-refresh-required/);
+    assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id = $1', [uncertain.requestId]))
+      .rows[0].state, 'unknown');
+    const posts = f.calls.filter(call => call.init.method === 'POST').length;
+    await assert.rejects(service.execute({ ...uncertain, requestId: randomUUID() }), { code: 'frost-effect-unresolved' });
+    assert.equal(f.calls.filter(call => call.init.method === 'POST').length, posts);
+    await assert.rejects(service.execute({ ...completed, requestId: undefined }), { code: 'todo-action-required' });
+  } finally { await db.close(); }
+});
 test('shared To Do serializes revisions and revalidates account availability immediately before provider writes', async () => {
   const f = fixture();
   const accounts = sharedAccounts();

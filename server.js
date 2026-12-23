@@ -3972,11 +3972,14 @@ const communicationCalendarService = require('./lib/communicationCalendar').crea
   apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),
   effects: frostEffectsStore,
 });
-const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({ accounts: communicationAccounts });
+const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({
+  accounts: communicationAccounts, effects: frostEffectsStore,
+});
 const communicationContactsJournal = require('./lib/communicationContacts').createContactsJournal(path.join(DATA_DIR, 'communication-contacts'));
 const communicationContactsService = require('./lib/communicationContacts').createContactsService({
   accounts: communicationAccounts,
   journal: communicationContactsJournal,
+  effects: frostEffectsStore,
 });
 const communicationCorpusRepository = require('./lib/communicationCorpusRepository').createCommunicationCorpusRepository(dal.getPool());
 const signalCorpusSupervisor = require('./lib/communicationMessagingSupervisor.cjs').createSignalCorpusSupervisor({
