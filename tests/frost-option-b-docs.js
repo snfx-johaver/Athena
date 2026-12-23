@@ -7,7 +7,15 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const allow = new Set([
   'docs/decisions/2026-12-20-athena-turn-routing.md',
+  // PR 1 replaces live guidance and updates this transitional allowlist.
+  'AGENTS.md',
+  'integrations/openclaw/native-guidance/AGENTS.md',
+  'integrations/openclaw/native-guidance/FROST.md',
+  'integrations/openclaw/native-guidance/frost-toolsuse.md',
+  'integrations/openclaw/frost-core/guidance/FROST.md',
 ]);
+
+const splitRequirement = /(?:\btalk\s+binds?\s+to\s+`?frost-voice\b|\b(?:all\s+other|other|conversational|chat\s+and\s+voice)\s+turns?\s+(?:go|goes|route|are routed)\s+to\s+`?frost-voice\b|\bfrost-voice\b.{0,80}\b(?:uses|is\s+tool-free|has\s+no\s+tools|must|is\s+required)\b)/i;
 
 function walk(directory) {
   const files = [];
@@ -20,18 +28,15 @@ function walk(directory) {
   return files;
 }
 
-for (const directory of [
-  path.join(root, 'docs'),
-  path.join(root, 'scripts', 'repro'),
-]) {
-  for (const full of walk(directory)) {
+assert.match('Talk binds to\n`frost-voice`', splitRequirement);
+assert.match('frost-voice uses the 4B model', splitRequirement);
+assert.doesNotMatch('The frost-voice / frost-mind split is retired.', splitRequirement);
+
+for (const full of walk(root)) {
   const relative = path.relative(root, full).split(path.sep).join('/');
   if (allow.has(relative)) continue;
   const text = fs.readFileSync(full, 'utf8');
-  assert.doesNotMatch(text,
-    /(?:Talk\s+binds?\s+to\s+`?frost-voice|Every other conversational turn goes to\s+`?frost-voice|goes to\s+`?frost-mind|frost-voice uses local)/i,
-    `${relative}: split-era binding guidance remains`);
-  }
+  assert.doesNotMatch(text, splitRequirement, `${relative}: split-era binding guidance remains`);
 }
 
 console.log('frost-option-b-docs: PASS');

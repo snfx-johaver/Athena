@@ -2,8 +2,8 @@
 
 This probe runs a separate loopback Gateway and workspace with stock OpenClaw
 2026.12.5. It does not load Athena's publisher, modify the installed Gateway,
-or enable greeting routing in the release. It sends `Hallo` through `chat.send`
-to `frost`, with its 27B primary.
+or enable greeting routing in the release. It reproduces a historical split-model
+configuration; it does not qualify Option B routing.
 
 Run only in an isolated runtime with access to the intended local model servers.
 The probe makes a real 4B positive-control request and up to six real greeting
@@ -82,9 +82,5 @@ retains Tool Search. The probe instruments a temporary plugin copy, not the
 installed runtime.
 
 This is not a production configuration recommendation or a real inference,
-slot-ownership, voice-delegation, ATHENA route, or latency test.
-> Superseded 20 Dec 2026 by ATHENA per-turn routing (see [AGENTS.md](../../../AGENTS.md)). The statement below records the former voice-delegation assumption.
-
-The shared 4B model is also used by `frost-voice`; disabling its tool capability
-globally would threaten its required delegation. No exclusive slot is
-established by the mock's `id_slot` value.
+slot-ownership, ATHENA route, or latency test. No exclusive slot is established
+by the mock's `id_slot` value.

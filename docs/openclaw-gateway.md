@@ -1,6 +1,871 @@
-# OpenClaw Gateway
+# OpenClaw gateway
 
-See [Frost Reference Architecture](frost-reference-architecture.md) for the
-binding Option B routing and agent architecture. Keep OpenClaw stock and
-independently updateable; configure it through supported native configuration,
-plugins and MCP, not Athena core patches.
+## Original-turn continuation (stock 2026.12.5)
+
+ATHENA keeps the original `chat.send` session and run identity when a requester
+yields. It does not submit another turn or display a specialist's reply.
+The stock history projection exposes producer-confirmed `subagent_completion`
+cards: each names the exact child run/session pair, while `__openclaw.runId`
+names the requester execution receiving that completion. The adapter matches
+these to accepted `sessions_spawn` results in the same physical session,
+including successive completion batches and further requester delegation.
+
+A completion card is not an answer. All observed children must have returned,
+and `agent.wait` must retain the requester's visible final reply and matching
+physical-session terminal receipt. Only then is that answer delivered under the
+original ATHENA turn ID. Requester text is buffered until this decision to keep
+an interim delegation bridge from becoming another spoken answer. No OpenClaw
+core patch, inferred run-ID naming scheme or model call is involved.
+
+The trusted outcome keeps `runId` as the original turn and records
+`continuationRunId`, `evidenceSource: "stock-requester-completion"` and
+`delegation: { status: "settled", attribution: "native-completion", children }`.
+Child outcomes remain explicit; a completed requester reply does not certify
+physical effects. Missing, truncated, mismatched or expired observations leave
+the task awaiting reconciliation, never complete and never automatically
+resubmitted. Recovery reads the same retained history/receipts, including when
+the original yielded run's volatile wait entry has expired.
+
+## Frost routing target
+
+The binding target is [Option B](frost-reference-architecture.md): ATHENA's
+fixed-rule router answers supported fast paths directly; all other turns use
+one `frost` agent, including Talk. Long work uses stock subagents and announces
+back to the originating session. Configuration, code and native guidance must
+move together; this target does not establish that the migration is deployed.
+
+## Historical gateway and Hermes protocol notes
+
+Written so the next session does not repeat the discovery. Everything below was
+probed against the live services; where a claim is inferred rather than measured
+it says so. **Re-verify before relying on any of it** — versions move.
+
+Measured 2026-09-05 against OpenClaw `2026.7.1` and Hermes `0.20.6`.
+
+No addresses, ports or credentials appear in this file. Host and port live in
+`OPENCLAW_GATEWAY_URL` / `HERMES_BASE_URL`; secrets live in the environment and
+nowhere else.
+
+---
+
+## Dutch and English speech output
+
+The recorded transcription endpoint returns `language: "nl"` or `"en"` from
+the STT result (including Whisper's full language names). Missing or unsupported
+detection is returned as `null`, not guessed from the answer text. Voice turns
+retain this language on their timing context; the chat microphone also passes
+its detected language to the voice controller. Both paths snapshot it for native,
+streaming and buffered speech so later turns cannot change queued chunks.
+The realtime Talk adapter likewise carries the transcript language into its
+turn's synthesis options. Both XTTS request paths send that language instead
+of a fixed English value.
+
+`POST /api/ai/tts` accepts a Dutch or English `language`; an explicit unknown
+value fails with HTTP 400. Omitted language preserves English for existing
+non-transcription callers. This changes speech pronunciation only, not agent
+routing or factual-answer authority. Realtime streams with an enabled-language
+allowlist reject transcripts without verifiable language; legacy unrestricted
+streams retain English when no language metadata is supplied.
+Actual bilingual audio acceptance belongs
+to the S7 live run; offline smoke does not establish perceptual voice quality.
+
+## Removing a saved Hermes credential
+
+The existing session-authenticated, CSRF-protected
+`PUT /api/admin/integrations` accepts an explicit removal request:
+
+```json
+{"hermesEnabled": false, "hermesUrl": "", "clearHermesApiKey": true}
+```
+
+An omitted, empty or masked `hermesApiKey` still preserves the saved secret.
+Only boolean `clearHermesApiKey: true` requests deletion; it wins over a key
+supplied in the same request. The save removes Hermes from the encrypted
+PostgreSQL secret map atomically with the settings update, preserves all other
+credentials and records `hermesApiKeyCleared: true`. This marker prevents an
+environment fallback (including a previous in-process value) from restoring the
+key, including after a restart. Saving a new non-masked key explicitly
+reconfigures the credential and clears that marker.
+
+Check the save response and authenticated integrations readback: Hermes must
+be disabled, the URL empty and the masked key absent. This API does not erase
+historical backups, external environment files or the legacy JSON import.
+Once PostgreSQL settings exist, that import is not merged back on restart.
+Preserve backups and unrelated legacy data; do not treat a legacy file as the
+canonical settings store or print credentials during verification.
+
+## Native GitHub Copilot account controls (OpenClaw 2026.9.8)
+
+SNFX Admin's GitHub Copilot subscription account controls use the built-in
+`github-copilot` provider, not the separate Copilot work-agent/SDK harness.
+Existing credentials are checked without automatically starting another login.
+Account state is credential health, not proof that a selected model can answer.
+Choose **Connect / change GitHub account**, authorize only the code you requested
+at `https://github.com/login/device`, and check the GitHub account before approving.
+Changing accounts follows OpenClaw's own replacement prompts; SNFX does not delete
+the old account before sign-in succeeds. **Disconnect saved account** removes only
+the selected removable profile from the selected agent, not the subscription.
+
+The server mount is `/api/admin/openclaw/copilot`:
+
+| Method | Path | Body / result |
+| --- | --- | --- |
+| GET | `/status` | Credential status, projected profile IDs/names, discovered device-login choices, capabilities and guidance |
+| POST | `/login` | `{choiceId}` from fresh status; returns `{requestId,done,status}` |
+| POST | `/login/:id/next` | `{}` to poll or `{answer:{stepId,value?}}` to answer the displayed prompt |
+| POST | `/login/:id/cancel` | `{}`; closes native input and reports the confirmed outcome |
+| POST | `/logout` | `{profileIds:[selectedId]}`; verifies current removal capability |
+
+All routes require Admin authentication and a browser session; mutations require
+the existing CSRF token. Sign-in requests belong to the browser session that
+started them. Only one login/account mutation can run at a time. A single paired
+Gateway connection stays open through the wizard because native login is bound
+to the originating client. `wizard.next` can wait for device authorization: HTTP
+returns `pending:true` after 20 seconds without starting a duplicate RPC. The
+local deadline is ten minutes; cancellation, timeout, completion and shutdown
+close the connection. If cancellation cannot be confirmed, check native Models
+settings for any saved changes instead of assuming nothing changed.
+
+`lib/openclawCopilotAuth.js` exports `connectGateway`,
+`createCopilotAuthManager` and `createCopilotAuthRouter`. The server must supply
+its runtime env/data directory, the same agent ID used by Frost, Admin auth and
+CSRF middleware, a safe error-code logger, and call `manager.stop()` on shutdown.
+Before destroying an authenticated Admin session, call
+`manager.cancelOwner(req.sessionID)` to close any sign-in it owns.
+The shared device store must implement `createDeviceStore(dataDir,
+{allowCreate:false})`; missing pairing must not generate a replacement identity.
+The existing device needs `operator.read` for status and `operator.admin` for
+login/logout. A read-only device gets status but disabled mutation controls.
+The native provider advertises login choices via `models.authStatus`; SNFX never
+invents choice IDs, models, credentials or OAuth endpoints.
+
+Source contracts were inspected at upstream tag `v2026.9.8`:
+`models.authStatus`, `models.authLogin`, `models.authLogout`, `wizard.next`,
+`wizard.cancel`, and the protocol's `HelloOkSchema`. Sensitive/text/multiselect
+steps and non-public-GitHub verification destinations require the native UI.
+The configured HTTP Control UI link (no embedded credentials/query/hash) and
+provider documentation remain available for unsupported flows. The supported
+terminal alternative on the OpenClaw host is
+`openclaw models auth login-github-copilot`; no desktop credential transfer is
+used. No separate chat sidecar is needed.
+
+Offline controls: `node tests/openclaw-copilot-auth.js` uses mocked Gateway
+responses, local HTTP auth/CSRF controls and an isolated Admin DOM harness.
+Deployment still needs actual paired-scope, login and selected-model checks;
+these tests do not authorize a real GitHub account.
+
+## Rebuilding host execution approvals
+
+`node scripts/rebuild-exec-policy.js <resolved-config.json>` generates a policy
+on stdout and a configuration digest plus decision review on stderr. It does
+not write native state or execute commands. Supply the current canonical
+configuration with resolved agent/tool sections; unresolved includes and
+unsupported explicit execution settings are refused.
+
+The rebuild is deterministic, not a repair of a particular malformed row.
+Defaults and agents without an exact `exec` tool grant deny execution. An
+explicit grant permits requesting a human approval for each command
+(`security: allowlist`, `ask: always`); approval unavailability denies execution,
+automatic skill approval is disabled, and no standing command or MCP grants
+are copied from the damaged policy. Tool denials and restrictive global
+allowlists take precedence. Group denials are conservatively treated as
+execution denials and require review if they are intended to permit exec.
+
+Review the generated decisions against fresh effective runtime configuration.
+Apply only through the qualified canonical `exec.approvals.set` writer using
+the fresh snapshot's `baseHash`, preserving socket configuration through that
+writer. Verify the stored schema and effective policy for every configured
+agent after applying. Never write SQLite directly, retry a stale CAS blindly,
+or regard generation as deployment. Re-run this procedure when agent/tool
+configuration changes; it deliberately does not enable execution for new
+agents implicitly. Native execution policy is separate from plugin/device
+approvals and does not grant a camera, messaging, or other plugin write.
+
+## Conversational cancellation and admission (2026.10.6 contracts)
+
+Current `openclaw-chat-v1` turns use exact-run `chat.abort`. Older native agent
+tasks without that transport marker use advertised `sessions.abort` with their
+existing key, agent and run ID. A `no-active-run` result is not proof of
+cancellation, and neither acknowledgement proves physical effects have stopped.
+
+When `agent.wait`'s transient outcome has expired, recovery can use two stable
+`sessions.describe` snapshots only if the native session retains the exact
+cancelled run: `status:killed`, `abortedLastRun:true`, the same physical session
+and nonempty model or lifecycle revision, a positive terminal timestamp, and no active run IDs.
+Conflicting wait outcomes, replaced sessions, newer runs and missing evidence
+remain unconfirmed. This proves root lifecycle cancellation, not descendant or
+device quiescence. Legacy recovery additionally requires a cancellation-requested
+task with one persisted application run and no capability scope.
+
+Admission reads and reconciles an existing active conversation task before
+inserting another turn. An unsettled task returns `native_conversation_busy`
+and its task ID rather than a misleading capacity message; the PostgreSQL
+single-active-conversation constraint remains the final concurrency guard.
+Recovery never resends the original request or automatically cancels another run.
+
+## Deferred tool discovery (2026.10.6 contracts)
+
+With native tool search enabled, concrete tools may be callable only through
+`tool_search`, `tool_describe` and `tool_call`. A direct invocation of a deferred
+tool name can legitimately return "Tool not found"; a search result is not a
+permission grant or execution receipt.
+
+The version-pinned image patch adds recovery guidance to an unknown direct-name
+admission error only when that turn declares all three discovery controls and
+has no direct deferred-tool resolver. The error remains an error and the rejected
+call executes nothing; it suggests search, schema inspection and
+`tool_call({id, args})`, without automatic dispatch or retry. Directory-mode
+resolution, missing-control surfaces, aborted calls, declared tools and argument
+validation remain unchanged. This improves recovery diagnostics, not proof that
+the model will recover. Offline installed-source controls can be run with
+`node tests/openclaw-runtime-patches.js --native-admission <installed-agent-core-module>`.
+The installer validates the unique admission/resolver anchors before writing any
+patched module and refuses unsupported or already patched sources.
+
+The qualified image patch prioritizes a visible MCP tool's exact operation name
+over incidental mentions in other tool descriptions. Existing exact native IDs
+and names keep precedence. Multiple matching servers remain separate results;
+callers still describe and invoke the returned exact ID. Visibility, approval
+enforcement, argument schemas and execution lookup are unchanged. Non-exact
+queries retain native lexical ranking. This is an offline-qualified discovery
+fix, not proof that a model follows the deferred-call protocol or that effects
+have succeeded; deployment and controlled model/tool acceptance remain separate.
+
+## 1. Why a probe on this host needs a control
+
+The single most expensive thing to learn here: **OpenClaw's HTTP surface is a
+catch-all.** It serves a single-page app and answers `200` for essentially any
+path. Measured, from one run:
+
+| path                     | code | bytes | body md5 (12) |
+| ------------------------ | ---- | ----- | ------------- |
+| `/health`                | 200  | 27    | `a3d6a52a2aca` |
+| `/v1/models`             | 200  | 14406 | `015f12987cc2` |
+| `/rpc`                   | 200  | 14406 | `015f12987cc2` |
+| `/gateway`               | 200  | 14406 | `015f12987cc2` |
+| `/zzz-frost-control-1`   | 200  | 14406 | `015f12987cc2` |
+| `/api/ps`                | 404  | 9     | — |
+
+The invented path is the control, and it is the whole point: it returns the same
+14406-byte body as `/v1/models`, so **a 200 from this host is not evidence that
+an endpoint exists.** Only `/health` returns JSON (`{"ok":true,"status":"live"}`).
+`POST /v1/chat/completions` is 404 even with a valid bearer token.
+
+The same caution applies to WebSocket upgrades: a `101` is returned on many
+paths, so `101` alone proves nothing either (see §3).
+
+**Rule for this host: every existence claim needs an invented-path control.**
+
+## 2. The transport is a WebSocket control plane
+
+The gateway process runs with `--auth password --password-file …`. The
+authoritative description is the container's own
+`/app/docs/gateway/protocol.md`:
+
+- WebSocket, text frames, JSON payloads
+- the first frame **must** be a `connect` request
+- pre-handshake frames are capped at 64 KiB
+- frame shapes: `{type:"req",id,method,params}`, `{type:"res",id,ok,payload|error}`,
+  `{type:"event",event,payload}`
+
+Sequence:
+
+1. gateway sends `{"type":"event","event":"connect.challenge","payload":{nonce,ts}}`
+2. client sends `{"type":"req","id":…,"method":"connect","params":{…}}`
+3. gateway replies `{"type":"res",id,ok:true,payload:{type:"hello-ok",…}}`
+
+## 3. The path does not discriminate; the password does
+
+`/__openclaw__/ws` appears as a literal in the bundle and in an explicit
+`pathname !== "/__openclaw__/ws"` guard, so it looks like the answer. **Measured,
+it is the wrong path for this client** — connecting there is refused (close
+`1006`, no challenge frame).
+
+Every other path completes a full authenticated handshake, *including one
+invented for the test*:
+
+| ws path                       | result |
+| ----------------------------- | ------ |
+| `/`                           | `hello-ok`, protocol 4, 2026.7.1 |
+| `/ws`, `/rpc`, `/gateway`     | `hello-ok`, protocol 4, 2026.7.1 |
+| `/zzz-frost-invented-control` | `hello-ok`, protocol 4, 2026.7.1 |
+| `/__openclaw__/ws`            | refused, close 1006 |
+
+Because the invented path also succeeds, **path is not the discriminator.**
+Auth is, and it discriminates sharply — this is the control set that matters:
+
+| `connect.params.auth`            | result |
+| -------------------------------- | ------ |
+| `{password: <correct>}`           | `ok:true`, `hello-ok` |
+| `{password: <wrong>}`             | `unauthorized: gateway password mismatch` |
+| `{}`                              | `NOT_PAIRED`, `device identity required` |
+| `{token: <OPENCLAW_GATEWAY_TOKEN>}` | `unauthorized: gateway password **missing**` |
+
+That last row is the trap. The gateway's environment carries a 64-character
+`OPENCLAW_GATEWAY_TOKEN` which looks exactly like the credential you want and is
+not: started with `--auth password`, the server reads `auth.password` only, and
+a token is rejected as a *missing* password rather than a wrong one. The
+credential is the 20-character gateway password file.
+
+We connect to `/` and treat a completed handshake as the liveness signal.
+Reaching a socket means nothing; `hello-ok` means something.
+
+### connect params that actually validate
+
+The schema rejects plausible values and the error names the field but not the
+permitted set, which costs time. Measured:
+
+- `client.id` — `cli` and `gateway-client` validate; `web`, `vscode`, `node`, `app` do not
+- `client.mode` — `backend` and `node` validate; **`operator` and `user` do not**
+- `role: "operator"` is fine — role and mode are different fields
+
+## 4. What is readable, and what is not
+
+**Password auth grants no scopes.** Requesting `operator.read`, `operator.write`
+or `operator.admin` changes nothing: `hello-ok.auth.scopes` comes back `[]` and
+`status`, `ps`, `agents.list` and `session.list` all fail `missing scope`. Full
+scopes need device pairing — a deliberate future step, not something to fake
+around.
+
+Note when probing methods: an invented method name also returns `missing scope`,
+because the scope check runs before method dispatch. So `missing scope` does not
+confirm a method exists.
+
+Two sources survive, and both are genuine:
+
+- the **`health` RPC**, which is scope-free
+- the **`hello-ok.snapshot`** handed over at handshake
+
+Between them they yield: server version, protocol, uptime, event-loop health,
+loaded plugins and plugin errors, agent ids/names/session counts, presence
+records, and `updateAvailable`.
+
+⚠️ **The raw payload is sensitive.** It contains agent heartbeat *prompts*,
+session keys, absolute container filesystem paths, and the gateway's own LAN IP
+in every presence record. `lib/openclawGateway.js` reduces it with an
+**allowlist**, not a denylist, so a field added by a future OpenClaw release
+cannot leak by default.
+
+## 5. Hermes
+
+Hermes really is an OpenAI-compatible HTTP API, and it is **not** a catch-all —
+the 404 control proves the instrument discriminates:
+
+| request | result |
+| ------- | ------ |
+| `GET /health` (no auth) | `200 {"status":"ok","platform":"hermes-agent","version":"0.20.6"}` |
+| `GET /v1/models` + valid key | `200 {"object":"list","data":[{"id":"hermes-agent",…}]}` |
+| `GET /v1/models` + wrong key | `401 gateway_auth_failed` |
+| `GET /v1/zzz-frost-invented` + valid key | `404` |
+
+Auth is `Authorization: Bearer <API_SERVER_KEY>`; the key is a 64-character
+value in the Hermes container environment.
+
+**We probe `/v1/models`, not `/health`.** `/health` answers 200 regardless of
+the credential, so a probe aimed at it reports a healthy Hermes while every real
+call fails 401 — green surface, broken service. `/v1/models` exercises the same
+auth path the real calls take, so it can separate *down* from *up but rejecting
+us*, and those two states have different fixes.
+
+A 200 alone is still not trusted: the body must have the OpenAI list shape
+(`data` array), otherwise we are talking to something that is not Hermes.
+
+## 6. Server-side integration in this repo
+
+| file | role |
+| ---- | ---- |
+| `lib/openclawGateway.js` | WS handshake probe + allowlist summariser |
+| `lib/openclawAgent.js` | paired `operator.read` + `operator.write` client + real `agent` turns |
+| `lib/agentRuntimeAdapters.js` | normalized OpenClaw task adapter and explicit Copilot unsupported operations |
+| `lib/agentFabric.js` | durable task lifecycle, normalized events, cancellation and approval boundary |
+| `lib/jobs/agentDispatch.js` | separate BullMQ dispatch queue and worker |
+| `migrate/agentFabricRepository.js` | PostgreSQL task/run/event/artifact/approval repository |
+| `lib/hermesAgent.js` | authenticated Hermes probe |
+| `server.js` | `GET /api/frost/gateway/status` and guarded chat provider routing |
+| `tests/openclaw-gateway-status.js` | status regression suite (fail-safe, honesty, non-leakage) |
+| `tests/openclaw-agent-chat.js` | paired-agent, terminal-result, and activity-label regression suite |
+| `docs/openclaw-searxng-plugin.md` | official SearXNG provider install/config contract and runtime verification |
+
+Direct OpenClaw chat opens an unbuffered SSE response before dispatch and sends
+comment heartbeats every four seconds while awaiting the bounded Gateway turn.
+These comments are transport liveness, not model output or completion. Once
+headers are committed, failures are explicit SSE error events with the original
+reason/provider and a `status: 424` diagnostic; clients must consume the stream
+rather than treating HTTP 200 as a successful answer. Result timings and the
+selected agent label arrive as SSE metadata instead of late response headers.
+Disconnects still cancel the Gateway run, and heartbeats do not extend its budget.
+
+For an explicitly authorized post-deploy first-three-turn sample, use
+`scripts/measure-first-three-chat-turns.sh` with an existing private
+`ATHENA_SESSION_COOKIE_FILE` and the selected `ATHENA_CHAT_BASE_URL`.
+It sends greeting, clock and office-temperature probes sequentially. The
+stream validator discards answer content and emits only terminal metadata;
+each turn must contain exactly one `snfx.terminalOutcome: "success"` followed
+by `[DONE]`. Failed, missing, duplicate or malformed terminals and transport
+errors stop the sample without retrying. Older endpoints without this marker
+fail closed. This is not a standalone timing benchmark: correlate the sample
+with server timing records, preserve their clock origins and retain unavailable
+provider timings as null. Do not claim post-deploy metrics until the sample
+has actually run.
+
+For native interactive Chat submitted through `/api/frost/tasks`, the server
+logs `[Frost] native chat timing` once for each of the first three newly
+admitted turns per process. Positions follow confirmed dispatcher admission,
+not request arrival; rejected, replayed, recovered and background tasks do
+not consume positions. Task ID and reserved native run ID correlate this record
+with native run logs. It contains no message, session, host or authentication
+content. All `*AtMs` values are monotonic milliseconds since entry to task
+creation: `queuedAtMs` is task persistence, `admittedAtMs` is dispatcher
+admission, `executionStartedAtMs` is dispatch execution, `adapterStartedAtMs`
+is the adapter call, `nativeRequestAtMs` is immediately before `chat.send`,
+`returnedAtMs` is adapter return or exception, and `firstAnswerAtMs` is the
+first owned answer delta or, if none, a nonempty owned adapter result.
+`firstAnswerSource` distinguishes those observations; neither proves browser
+delivery. Dispatch may start or finish before admission confirmation. Missing
+events remain null, including when a queued turn is cancelled or cancellation
+is unconfirmed. `finishedAtMs` records summary settlement, not necessarily
+native completion.
+
+Owned native results include the existing bounded `nativeTimings` snapshot when
+available. `modelMetrics` is `not_applicable` for a verified local template,
+`partial` when the runtime reports combined provider processing, and otherwise
+`unavailable`. The combined value is the latest qualifying final generation's
+prompt evaluation plus evaluation; the stock native contract does not expose
+separate prompt/evaluation or load/prefill/first-token durations. No cache miss
+or multi-generation total is inferred. These observations are not evidence of
+a before/after cache-optimization result.
+
+Agent Fabric runs persist completed OpenClaw text as result artifacts. When
+`OPENCLAW_AGENT_APPROVAL_EVENTS=true`, the task connection also requests
+`operator.approvals`, accepts only documented approval events tied to its
+session/run, and sends approve/reject decisions back through the matching
+Gateway approval RPC before updating PostgreSQL. Parent-child handoffs are
+created from validated SNFX task relationships rather than inferred from
+unbound Gateway events.
+
+Background and delegated reports select only a visible terminal receipt bound
+to the admitted native run and physical session. After the chat final, ATHENA
+makes at most three read-only observations, separated by 25 ms, when terminal
+publication is pending. Every observation retains the before/after revision
+fences and pins both revisions across observations. Any physical-session or
+revision change, foreign receipt or suppressed reply fails closed without replaying
+`chat.send` or consulting chat history. Exhausted/unverifiable observations are
+`native_outcome_unavailable`, with the reason and observation count retained in
+`task.native_projection`. `native_empty_reply` requires an explicitly empty,
+visible reply on a correctly bound terminal receipt.
+
+### Local Talk speech on the SNFX deployment
+
+The OpenClaw deployment can use its bundled `tts-local-cli` speech provider
+without adding a cloud speech credential. The tracked
+`integrations/openclaw/snfx-xtts.mjs` adapter reads text from stdin, calls the
+existing OpenAI-compatible XTTS adapter, verifies that the response is bounded
+audio, and writes WAV bytes to stdout.
+
+The deployment keeps the adapter in OpenClaw's persistent state directory and
+sets `talk.provider` to `tts-local-cli`, with the private XTTS URL supplied in
+the provider command environment. `talk.catalog` must identify
+`tts-local-cli` as both active and configured, and `talk.speak` must return a
+non-empty `audio/wav` payload before the integration is considered ready.
+
+This enables the native Talk loop (device speech recognition, Gateway agent
+conversation, and local XTTS playback).
+
+SNFX browser Talk is now a separate authenticated provider-WebSocket relay at
+`/api/ai/openclaw/realtime`. It keeps local Whisper and XTTS behind the server,
+executes the model turn through the paired OpenClaw Gateway client, and exposes
+only transcript/audio events to the browser. It is intentionally described as
+an **SNFX-owned WebSocket relay**, not as cloud WebRTC: no OpenAI, Google or
+Deepgram realtime credential is installed.
+
+The browser retains endpointing authority using the same configured
+post-speech silence window as the established HTTP path. The relay is
+half-duplex: microphone frames pause while assistant audio plays, preventing
+the local transcript provider from hearing XTTS output as a new command.
+
+### Command Centre ownership
+
+Scout continues publishing the existing work-side boards through
+`POST /api/frost/boards` with the same token, field names, URLs and stable agent
+keys. The tracked `integrations/openclaw/snfx-board-publisher/` plugin adds a
+second producer for the four existing `*-life` keys. It publishes on the typed
+OpenClaw `agent_end` hook and treats anything other than one confirmed upsert as
+a visible failure.
+
+For a no-publication native check, call `presentation_publish_board` with its
+normal canonical board and executive fields plus `validate_only: true`.
+The existing token-authenticated `POST /api/frost/boards` accepts the same
+boolean on the `{ boards: [...] }` envelope. Both paths perform the normal
+pre-publication checks, including ECHO receipt preparation when supplied, then
+return `validated` results with `accepted: 0` and `published: 0`. They do not
+upsert boards, index content, finish ECHO receipts or persist publication audit
+records. A validation log line is emitted; success does not claim that a later
+write or indexing operation will succeed. Omit the flag for ordinary publication.
+
+### Fail-safe contract
+
+The site must behave exactly as it does today when the NAS is unreachable —
+which is the normal case for any deploy not on that LAN. Therefore:
+
+- no status probe runs at startup; the first probe happens on request
+- every probe is bounded by a timeout and **resolves, never rejects**
+- unreachable is *reported*, not thrown
+- results are cached briefly (15s ok / 5s fail) and single-flighted, so a dead
+  host cannot add its timeout to every request
+- **unconfigured means disabled** — no URL is compiled into the repo
+
+### `GET /api/frost/gateway/status`
+
+Session-authenticated (the payload names internal services and versions;
+an unauthenticated version report is free reconnaissance). Deliberately *not*
+part of the public settings payload.
+
+```json
+{
+  "openclaw": {
+    "reachable": true,
+    "version": "2026.7.1",
+    "protocol": 4,
+    "uptimeMs": 93246135,
+    "healthy": true,
+    "pluginsLoaded": 7,
+    "pluginErrors": 0,
+    "eventLoopDegraded": false,
+    "agents": [{ "id": "main", "name": "Frost", "isDefault": true, "sessionCount": 5 }],
+    "connectedNodes": 1,
+    "latestVersion": "2026.9.1",
+    "updateAvailable": true,
+    "latencyMs": 41,
+    "cached": false,
+    "checkedAt": "2026-09-05T01:30:00.000Z"
+  },
+  "hermes": { "reachable": true, "models": ["hermes-agent"], "latencyMs": 12, "checkedAt": "…" }
+}
+```
+
+When an upstream is down the object is **only** a reason — no invented version,
+no placeholder uptime:
+
+```json
+{ "openclaw": { "reachable": false, "reason": "unreachable", "checkedAt": "…" } }
+```
+
+Reason codes are a closed set, so the UI can branch without parsing prose:
+`not_configured`, `missing_password` / `missing_api_key`, `unreachable`,
+`timeout`, `auth_failed`, `unexpected_response`.
+
+The gateway's own error text is never propagated to the client.
+
+### Configuration
+
+All optional. Omit `OPENCLAW_GATEWAY_URL` / `HERMES_BASE_URL` and the probes are
+disabled, which is the default.
+
+| variable | meaning |
+| -------- | ------- |
+| `OPENCLAW_GATEWAY_URL` | `ws://<host>:<port>/` — absent disables the probe |
+| `OPENCLAW_GATEWAY_PASSWORD` | gateway password (**not** `OPENCLAW_GATEWAY_TOKEN`) |
+| `OPENCLAW_GATEWAY_TIMEOUT_MS` | default 4000 |
+| `OPENCLAW_AGENT_TIMEOUT_MS` | agent-turn budget, default 120000 |
+| `OPENCLAW_BROWSER_TALK_ENABLED` | `true` enables the authenticated SNFX browser relay |
+| `SNFX_BOARD_INGEST_URL` | OpenClaw plugin destination ending in `/api/frost/boards` |
+| `SNFX_FROST_INGEST_TOKEN` | OpenClaw plugin bearer token; never committed |
+| `HERMES_BASE_URL` | `http://<host>:<port>` — absent disables the probe |
+| `HERMES_API_KEY` | Hermes `API_SERVER_KEY` |
+| `HERMES_TIMEOUT_MS` | default 4000 |
+
+The same values are also editable in the existing authenticated admin
+integrations panel. Secrets follow the existing convention used for LocalAI,
+OpenAI and Anthropic: `GET /api/admin/integrations` returns a mask only, blank
+or already-masked `PUT` values preserve the stored secret, and plaintext secrets
+are accepted only from an authenticated CSRF-protected save.
+
+`data/settings.json` is the higher-precedence source, and it is applied to the
+process environment at **startup** as well as on save — `syncGatewayRuntimeEnv`
+in `server.js`, over `applyGatewayRuntimeEnv` in
+`lib/gatewayIntegrationSettings.js`. Up to and including tag `v5.29.13` it was
+applied on the save path only, so a container restart left a correctly-
+configured admin panel driving a client that read nothing: measured live as
+`{ reachable: false, reason: 'not_configured' }` against a settings file holding
+a valid URL and password, while the identical code with those values exported
+into the environment returned `reachable: true`. Hermes failed the same way for
+the same reason and was repaired by the same change — `lib/hermesAgent.js` reads
+`process.env` through an identical `readConfig(env = process.env)`, and was
+measured `not_configured` on a populated settings file with `HERMES_API_KEY`
+empty in the environment. The first tagged release carrying the fix is
+`v5.29.14`; note that the merge commit itself still self-reports `5.29.13` in
+`package.json`, because the release bump followed it, so a build taken from
+merged main can legitimately call itself 5.29.13 while tag `v5.29.13` does not
+contain the fix.
+
+The environment remains the fallback for every key, so a deployment configured
+purely by `.env` is unaffected — including one whose `settings.json` has never
+been through the integrations panel, which carries neither `openclawEnabled` nor
+`hermesEnabled` and must not be read as a deliberate OFF. `HERMES_ENABLED` is
+the more dangerous of the two, because `hermesAgent` treats anything but the
+literal string `'false'` as enabled, so an unasked-for `'false'` written at boot
+would disable a working Hermes. Pinned by `tests/gateway-settings-wiring.js`.
+
+The gateway token is intentionally not a saved setting. A live control using
+the running container's environment showed the password completes `hello-ok`,
+while the token fails both when placed in `auth.password` and when sent as
+`auth.token`. If a future OpenClaw release changes that contract, add the token
+as a second masked secret then, with a fresh must-fail control.
+
+### Probing from outside the server process
+
+`readConfig` in `lib/openclawGateway.js` and `lib/hermesAgent.js` read
+`process.env`, and the only thing that fills it from `data/settings.json` is
+`syncGatewayRuntimeEnv` on the server's **startup** path. A probe that runs in
+its own process never executes that, so it reports `not_configured` whether or
+not the deployment is sound:
+
+```sh
+docker exec <container> node -e 'require("/app/lib/hermesAgent.js").getHermesStatus()'
+#   reason = not_configured   <- says nothing about the running server
+```
+
+`docker exec … env` misleads in the same direction: it shows the environment the
+container *started* with, not the one the server mutated at boot. Both were
+measured returning `not_configured` on a container whose own server process had
+the gateway and Hermes reachable at that same moment. An invalid measurement,
+not a negative result — and it is shaped exactly like a real fault, which is why
+it cost an afternoon once already.
+
+Any out-of-process consumer — a health producer, a cron probe, a one-off
+diagnostic — must apply the translation itself before it reads anything:
+
+```js
+const { applyGatewayRuntimeEnv } = require('/app/lib/gatewayIntegrationSettings.js');
+const settings = JSON.parse(fs.readFileSync('/app/data/settings.json', 'utf8'));
+applyGatewayRuntimeEnv(settings.integrations || {}, process.env);
+// only now is getGatewayStatus() / getHermesStatus() measuring the deployment
+```
+
+Omitting it is silent, and the `.env` fallback hides it: a consumer that relies
+on the environment keeps working until someone removes the duplicated values,
+then degrades to a well-formed negative. That is the failure this file exists to
+warn about.
+
+## 7. Chat routing status
+
+For installations that allow direct-provider turns, the Frost chat provider
+selector can choose:
+
+- `hermes` — server-side proxy to Hermes' OpenAI-compatible
+  `/v1/chat/completions`, using the masked admin/API key configuration.
+- `openclaw` — a signed, paired device requests `operator.read` and
+  `operator.write`, calls
+  `agent` for the default `main`/Frost agent, waits for the exact run through
+  `agent.wait`, and reads the persisted assistant result through `chat.history`.
+
+When Athena's `cloudProvider` is `openclaw`, that route is exclusive: Athena's
+chat API rejects Local/Ollama, OpenAI, Anthropic and Hermes provider requests,
+and legacy voice selections resolve to OpenClaw. The old provider settings and
+credentials are retained, not erased; local models remain usable through
+OpenClaw's own provider configuration.
+
+The first OpenClaw chat attempt creates `data/openclaw-device.json` with a
+private Ed25519 identity and returns `424` with
+`reason: "device_pairing_required"` plus the pending request id. Review that
+request on the gateway host and approve only that exact id:
+
+```sh
+openclaw devices approve <requestId>
+```
+
+The next connection receives a scoped device token, persisted separately in
+`data/openclaw-device-auth.json`. Both files are runtime secrets in the
+bind-mounted data directory; neither belongs in source control or an image.
+
+The branch never silently falls back to LocalAI. Pairing, scope, timeout,
+terminal-run, history, and empty-output failures remain explicit 424 responses.
+Successful output is converted to the same OpenAI-compatible SSE shape the
+browser already consumes.
+
+The server also sends `X-SNFX-AI-Label`. The activity rail reads this
+authoritative value, so an OpenClaw turn is labelled `OpenClaw / Frost` rather
+than the request body's stale local model name.
+
+## 8. Not done tonight
+
+- **UniFi.** OpenClaw's environment carries UniFi network credentials. Noted as
+  existing; deliberately not built on.
+
+## 9. Voice (TTS/STT) is independent of the chat provider
+
+Cutting over `cloudProvider` to `openclaw` (or any non-`local` provider) does
+**not** change which voice or speech-to-text engine serves the user. Chat
+provider and voice pipeline are two separate settings:
+
+- `integrations.cloudProvider` — which backend answers a chat turn
+  (`local` / `openai` / `anthropic` / `hermes` / `openclaw`).
+- `integrations.ttsProvider` — which engine synthesises speech
+  (unset/`''` or `coqui` → self-hosted XTTS/Kokoro; `openai` → OpenAI TTS;
+  `auto` → mirror `cloudProvider`, i.e. the pre-decoupling behaviour).
+- `integrations.sttProvider` — which engine transcribes speech
+  (unset/`''` or `local` → self-hosted Whisper; `openai` → OpenAI Whisper;
+  `auto` → mirror `cloudProvider`).
+
+**The default (absent key, i.e. every settings.json that predates this
+feature) resolves to the self-hosted voice/STT, never `'auto'`.** This was a
+deliberate choice: `'auto'` would faithfully reproduce the old coupling, where
+picking a cloud chat provider silently took away a self-hosted custom voice.
+`'auto'` remains available as an explicit opt-in for anyone who actually wants
+that mirroring.
+
+Resolution lives in `resolveEffectiveTtsRoute()` / `resolveEffectiveSttRoute()`
+in `lib/ttsProvider.js`, called from `server.js`'s `getTtsRoute()` /
+`getSttRoute()`, which `/api/ai/tts` and `/api/ai/transcribe` use instead of
+reading `getCloudProvider()` directly. `/api/ai/chat`'s own provider dispatch
+is untouched. See `tests/tts-provider-health.js` §"voice/chat provider
+decoupling" for the regression coverage, including the exact case this exists
+to prevent: an OpenClaw (or OpenAI) chat cutover must not cost the configured
+custom voice.
+
+## 10. Runtime chat provider switching (picker vs. admin default)
+
+`integrations.cloudProvider` in the admin panel is **only the default for a
+browser that has never chosen its own provider.** Every configured provider
+(`local`/`openai`/`anthropic`/`hermes`/`openclaw`) stays live in parallel —
+switching the admin default does not disable or reconfigure the others.
+
+- **`GET /api/ai/config`** returns `configuredProviders`: the subset of the
+  five fixed IDs that are *currently usable* (real key/URL/enablement present),
+  computed by `isChatProviderUsable()` in `server.js`. It never reveals *what*
+  is configured (keys, URLs) — only *whether*, so the frontend picker can grey
+  out an option without leaking credential state.
+- **The chat picker** (`.frost-provider-select` in `public/js/app.js`)
+  persists the user's explicit choice to `localStorage`
+  (`frost:chatProvider`) and it survives a page reload. The admin default is
+  only consulted (a) on a browser that has never picked, or (b) as a
+  same-load fallback when the stored pick is no longer in
+  `configuredProviders` — that fallback is intentionally **not** written back
+  to `localStorage`, so the original preference re-applies automatically once
+  that provider is configured again (e.g. OpenClaw re-paired) without the user
+  re-picking it.
+- **`POST /api/ai/chat`** accepts an optional `provider` field in the request
+  body — the picker's current choice. It is treated as untrusted client input
+  exactly like `localStorage` itself:
+  - not one of the five fixed IDs → `400 { error: 'Invalid provider' }`
+  - a real ID but not currently usable → `424 { error, provider, reason:
+    'not_configured' }`
+  - absent entirely → falls back to the admin default (`getCloudProvider()`),
+    unchanged from before this feature.
+  There is **no silent fallback to a different provider** at any point in this
+  chain — an honest error is always returned to the caller instead.
+- **`X-SNFX-AI-Label`** is now set on every one of the five provider branches
+  (`local`, `openai`, `anthropic`, `hermes`, `openclaw`). Before this feature,
+  only `local` and `openclaw` set it; `openai`/`anthropic`/`hermes` silently
+  fell back to the request body's `model` field on the activity rail, which
+  becomes actively misleading once a user can switch providers mid-session.
+
+See `tests/openclaw-gateway-status.js` §"Runtime provider switching" for the
+regression coverage: allowlist validation, the honest 424 (never a fallback),
+universal `X-SNFX-AI-Label` coverage, and that `configuredProviders` never
+leaks secrets.
+## 11. OpenClaw Talk Agent for spoken turns
+
+`integrations.voiceChatProvider` also accepts `openclaw-talk`. This is a third,
+spoken-only route beside the local model and the existing `openclaw` completed
+agent turn:
+
+- `openclaw` keeps the existing `agent` → `agent.wait` → `chat.history` flow.
+- `openclaw-talk` uses `chat.send` and consumes live `chat` delta events.
+- Typed chat does not accept `openclaw-talk` and its provider picker is
+  unchanged.
+
+This matches OpenClaw's native Talk ownership model for a browser that owns
+capture and playback: Frost records the microphone, Faster-Whisper produces the
+final transcript, OpenClaw owns the agent conversation, and Frost feeds the
+streamed answer through its existing sentence chunker and XTTS/Kokoro TTS path.
+No provider audio or Gateway credential is exposed to the browser.
+
+While Frost is speaking or processing a voice turn, HTTP microphone
+interruptions require at least 500 ms of above-threshold captured audio.
+The existing audio worklet supplies 80 ms frames independently of UI timers;
+delayed main-thread delivery does not erase speech evidence. Quiet audio
+exceeding 150 ms resets the onset. Quiet frames do not count as speech.
+Browsers without audio worklets retain the eleven-poll timer detector and
+report its use explicitly in the console.
+The recorder retains the onset audio so this delay does not trim the first
+word. This is a noise-burst guard, not speaker identification: sustained
+background speech can still interrupt. Very short interjections during an
+answer may not interrupt; short answers recorded while Frost is listening
+remain unchanged. The realtime path uses its own three 4096-sample frames
+(about 512 ms), not the HTTP poll count.
+
+Talk sessions use a separate `snfx-talk-*` session key so an experimental Talk
+turn cannot queue behind or steer a completed-turn `snfx-web-*` agent run. A
+closed HTTP client sends `chat.abort` for the exact Talk run. Pairing, missing
+scope, timeout, agent failure, and empty output remain explicit failures; there
+is no silent fallback to Local.
+
+Each Talk turn adds a compact voice-delivery contract to the transcript before
+`chat.send`: Frost answers bottom-line-first in at most two short sentences,
+keeps the established calm British-butler tone, summarizes tool results instead
+of reading raw Home Assistant entities, and asks one brief clarification when a
+speech near-homophone would materially change the request. Persistent identity
+still belongs in OpenClaw's workspace `SOUL.md` and `AGENTS.md`; this bridge
+adds only the constraints that are specific to spoken delivery. The contract
+wraps the existing permission-checked Frost board, task, and site grounding
+rather than replacing it, and it explicitly does not grant tools or override
+OpenClaw approval, privacy, or security policy.
+
+Talk uses `OPENCLAW_TALK_TIMEOUT_MS` when set (capped at 120000 ms); otherwise it
+keeps the configured OpenClaw agent-turn budget (`OPENCLAW_AGENT_TIMEOUT_MS`,
+default 120000 ms). It deliberately does not inherit the much shorter Gateway
+connection/probe timeout (`integrations.openclawTimeoutMs`, default 4000 ms).
+Model selection remains owned by OpenClaw's agent configuration.
+
+## MCP catalogue credential containment
+
+OpenClaw's upstream CLI currently builds machine output from resolved transport
+descriptions:
+
+1. `src/cli/mcp-cli.ts` `buildMcpStatusEntries()` assigns
+   `resolved.description` to the JSON `launch` property.
+2. The same file's `readMcpProbeResult()` assigns each catalogue server's
+   `launchSummary` to another JSON `launch` property.
+3. `openclaw mcp status --json` and `openclaw mcp probe --json` serialize those
+   objects through `defaultRuntime.writeJson(...)`.
+
+That chain is owned by OpenClaw, not this repository. A resolved HTTP
+description can contain the complete endpoint, including a private
+Home Assistant MCP path capability. Argument-level token redaction does not
+fix this class of leak, and partial URL redaction is not an acceptable
+boundary: userinfo, path, query, fragment, headers, environment values,
+redirects, or nested diagnostics can each carry credentials.
+
+The source-controlled containment is
+`integrations/openclaw/safe-mcp-catalogue.js`. It is the only automation file
+allowed to invoke raw MCP status/probe JSON. Raw bytes remain transient inside
+that process, are size-bounded, and are never included in thrown errors. The
+process emits only a closed projection validated with additional properties
+forbidden. Each enabled server is probed separately so a tool can be associated
+with an opaque server ID and checked against the direct/proxy policy without
+publishing its endpoint.
+
+The exact upstream remediation is to replace both CLI JSON DTOs with one
+machine-safe allowlisted catalogue type that never contains a resolved launch
+description or raw diagnostic. It should expose only schema/version/time,
+opaque identity and safe display metadata, configured/enabled/reachable,
+transport/auth/approval enums, bounded timeout/parallel values, capability
+booleans/counts, safe tool metadata, and closed coarse error codes. The
+upstream type and its nested tool/schema types must reject additional
+properties, and regression tests must plant credentials in URLs, userinfo,
+paths, queries, fragments, headers, env, stdio arguments, redirects,
+diagnostics, exceptions, bodies, and arbitrary nested values. Both
+`status --json` and `probe --json` need whole-serialization secret scans and
+must-fail mutations that reintroduce `launch`, config spreading, or endpoint
+interpolation.
+
+Local containment cannot make the installed OpenClaw CLI safe for an operator
+who runs either raw JSON command directly. It also cannot recover descriptions
+or input schemas that the current probe JSON does not provide; those fields
+remain absent rather than guessed. Static-header authentication is reported as
+`unknown` because current status JSON does not expose a safe class distinct
+from endpoint/config detail. Direct/proxy acceptance depends on the
+source-controlled policy and per-server tool ownership; unclassified servers
+fail closed as unverifiable. No installed OpenClaw distribution file is
+modified or hot-patched by this repository.
