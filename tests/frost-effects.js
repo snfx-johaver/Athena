@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { effectKey, createFrostEffectsStore } = require('../lib/frostEffects');
+const { createFrostTodoReconciler } = require('../lib/frostEffectsHttp');
 
 async function checkLegacyUpgrade() {
   const db = new PGlite();
@@ -22,6 +23,9 @@ async function checkLegacyUpgrade() {
     const migration = fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8');
     await db.exec(migration);
     await db.exec(migration);
+    const todoGuard = fs.readFileSync(path.join(__dirname, '..', 'migrate', '016_frost_todo_effect_guard.sql'), 'utf8');
+    await db.exec(todoGuard);
+    await db.exec(todoGuard);
     const result = await db.query("SELECT state,guard_hash FROM frost_effects WHERE idempotency_key='legacy-upgrade'");
     assert.deepEqual(result.rows, [{ state: 'unknown', guard_hash: null }]);
     const store = createFrostEffectsStore(() => db);
@@ -40,11 +44,19 @@ async function checkLegacyUpgrade() {
       ['00000000-0000-4000-8000-000000000097', `legacy-${tool}`, 'older-process', tool, 'old']);
       legacyDispatches++;
     }
-    for (const tool of ['mail.send', 'mail.rsvp', 'calendar.create', 'calendar.update', 'calendar.delete']) {
+    for (const tool of ['mail.send', 'mail.rsvp', 'calendar.create', 'calendar.update', 'calendar.delete', 'microsoft.todo.native']) {
       await assert.rejects(legacyWriter(tool), { code: '23514' },
         'An older ledger writer must fail before dispatch');
     }
     assert.equal(legacyDispatches, 0);
+    const nativeTodo = { actionId: '00000000-0000-4000-8000-000000000111',
+      idempotencyKey: 'native-todo-guard-one', taskId: 'todo-native:list-one:task-one',
+      tool: 'microsoft.todo.native', guardArgs: { listId: 'list-one', resourceId: 'task-one' } };
+    await store.begin(nativeTodo);
+    await store.attempting(nativeTodo.idempotencyKey);
+    await assert.rejects(store.begin({ ...nativeTodo, actionId: '00000000-0000-4000-8000-000000000112',
+      idempotencyKey: 'native-todo-guard-two' }), { code: 'frost-effect-unresolved' },
+    'An unresolved native mutation locks the same parent task');
     await db.query("UPDATE frost_effects SET args_hash='retained' WHERE idempotency_key='legacy-upgrade'");
     assert.equal((await db.query("SELECT state FROM frost_effects WHERE idempotency_key='legacy-upgrade'")).rows[0].state,
       'unknown', 'Existing unresolved records remain available for reconciliation');
@@ -137,6 +149,25 @@ async function checkOwnerReview() {
 
 async function main() {
   await checkLegacyUpgrade();
+  const todoRow = { action_id: '00000000-0000-4000-8000-000000000121', idempotency_key: 'todo-action',
+    task_id: 'todo-native:list-one:task-one', tool: 'microsoft.todo.native' };
+  const todoEvidence = { source: 'microsoft-todo', actionId: todoRow.action_id,
+    idempotencyKey: todoRow.idempotency_key, taskId: todoRow.task_id, externalRef: 'task-one',
+    state: 'succeeded', confirmed: true };
+  let gatewayStops = 0;
+  const reconcileTodo = createFrostTodoReconciler(async () => ({
+    methods: ['snfx.todo.effectEvidence'],
+    async request(method, input) {
+      assert.equal(method, 'snfx.todo.effectEvidence');
+      assert.deepEqual(input, { actionId: todoRow.action_id, idempotencyKey: todoRow.idempotency_key });
+      return todoEvidence;
+    },
+    async stop() { gatewayStops++; },
+  }));
+  assert.deepEqual(await reconcileTodo(todoRow), todoEvidence);
+  assert.equal(gatewayStops, 1);
+  assert.equal(await reconcileTodo({ ...todoRow, task_id: 'wrong-task' }), null,
+    'Provider evidence cannot settle an effect for a different task');
   await checkOwnerReview();
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));

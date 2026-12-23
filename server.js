@@ -3965,6 +3965,7 @@ app.use('/api/communication/native/frost-effects', communicationBridge.authorize
   require('./lib/frostEffectsHttp').createFrostEffectsHttpRouter({
     store: frostEffectsStore,
     reconcileCall: require('./lib/frostEffectsHttp').createFrostCallReconciler(communicationAdministratorGateway),
+    reconcileTodo: require('./lib/frostEffectsHttp').createFrostTodoReconciler(communicationAdministratorGateway),
     onError: communicationError,
   }));
 const communicationCalendarService = require('./lib/communicationCalendar').createCommunicationCalendarService({

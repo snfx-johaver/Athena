@@ -118,7 +118,7 @@ export async function mountCommunicationAdmin(host, options) {
     await mountCommunicationProvidersAdmin(providers, options);
   } catch (error) { providers.textContent = 'Native provider setup could not be loaded: ' + error.message; }
   try {
-    const { mountEffectsAdmin } = await import('./effectsAdmin.js?v=1');
+    const { mountEffectsAdmin } = await import('./effectsAdmin.js?v=2');
     mountEffectsAdmin(effects, options);
   } catch (error) { effects.textContent = 'Effect review could not be loaded: ' + error.message; }
   if (legacyTodoTemplate) {
