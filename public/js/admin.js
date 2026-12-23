@@ -4747,7 +4747,6 @@
     void loadNativeInventorySettings();
     void refreshForgeHealth();
     integrationsLoaded = false;
-    document.getElementById('save-follow-up-btn').disabled = true;
     await refreshFrostRuntime();
     const statusEl = document.getElementById('integrations-status');
     statusEl.textContent = 'Loading saved integration settings...';
@@ -4897,52 +4896,8 @@
       statusEl.className = 'status-msg error';
     } finally {
       applyFrostIntegrationMode(frostNativeMode);
-      document.getElementById('save-follow-up-btn').disabled = !integrationsLoaded;
     }
   }
-
-  function collectFollowUpSettings() {
-    return {
-      voiceFollowUpEnabled: document.getElementById('int-voice-follow-up-enabled').checked,
-      voiceFollowUpSeconds: document.getElementById('int-voice-follow-up-seconds').value.trim(),
-    };
-  }
-
-  async function saveFollowUpSettings() {
-    const button = document.getElementById('save-follow-up-btn');
-    const status = document.getElementById('follow-up-status');
-    if (!integrationsLoaded) {
-      status.textContent = 'Load saved integrations before saving follow-up listening; nothing was written.';
-      status.className = 'status-msg error';
-      return;
-    }
-    const settings = collectFollowUpSettings();
-    button.disabled = true;
-    status.textContent = 'Saving follow-up listening...';
-    status.className = 'status-msg';
-    try {
-      const response = await fetch('/api/admin/integrations', {
-        method: 'PUT', headers: headers(), body: JSON.stringify(settings),
-      });
-      const receipt = await response.json();
-      if (!response.ok || receipt.success !== true) throw new Error(receipt.error || 'Follow-up listening was not saved');
-      const readback = await fetch('/api/admin/integrations', { headers: headers(), cache: 'no-store' });
-      if (!readback.ok) throw new Error('Settings saved, but readback failed (HTTP ' + readback.status + ')');
-      const saved = await readback.json();
-      for (const [key, value] of Object.entries(settings)) {
-        const actual = typeof value === 'boolean' ? saved[key] : String(saved[key] ?? '');
-        const expected = typeof value === 'string' && value !== ''
-          ? String(Number(value)) : value;
-        if (actual !== expected) throw new Error('Saved follow-up listening did not match: ' + key);
-      }
-      status.textContent = 'Follow-up listening saved. Reload an open chat to apply it. Wake experience is unchanged.';
-      status.className = 'status-msg success';
-    } catch (error) {
-      status.textContent = error.message;
-      status.className = 'status-msg error';
-    } finally { button.disabled = !integrationsLoaded; }
-  }
-  document.getElementById('save-follow-up-btn').addEventListener('click', saveFollowUpSettings);
 
   // The badge deliberately does not say "connected" or "OK". Nothing here has
   // been probed at the moment this renders — these are configuration fields, and
@@ -5546,7 +5501,8 @@
       // counts as a number cannot smuggle a value past the range check or
       // mangle one into something the operator did not type.
       voiceSilenceAfterSpeechMs: document.getElementById('int-voice-silence-after-speech').value.trim(),
-      ...collectFollowUpSettings(),
+      voiceFollowUpEnabled: document.getElementById('int-voice-follow-up-enabled').checked,
+      voiceFollowUpSeconds: document.getElementById('int-voice-follow-up-seconds').value.trim(),
       sttStreaming: document.getElementById('int-stt-streaming').checked,
       spotifyBrowserClientId: document.getElementById('int-spotify-browser-client-id').value.trim(),
       localaiUrl: document.getElementById('int-localai-url').value.trim(),
