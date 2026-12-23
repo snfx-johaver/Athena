@@ -47,6 +47,22 @@ The supplied reference is a proposed alternative/reference containing several
 one-model or combined-agent statements. The user requested it as a target, but
 it is preserved here as a proposal, not as current authority.
 
+### Supplied update
+
+The 23-12-2026 source update adds these proposed Option B details:
+
+- NEXUS owns task, calendar, mail, messaging and phone-call work.
+- The Twilio call integration is scoped to NEXUS and is not a general Frost
+  tool.
+- Call guidance is loaded by NEXUS for the call itself.
+- Stock per-agent allow-lists replace a broad or learned tool-access proposal.
+- The skills proposal becomes create/refine/version reusable procedures, with
+  evaluation-gated proposals and no facts stored as learned skills.
+
+These are proposed target details, not evidence that the integration or policy
+is deployed. Instance-specific infrastructure, accounts and host details are
+not reproduced here.
+
 The irreconcilable fidelity issue is specific:
 
 - The supplied reference describes a one-agent Frost design with one primary
