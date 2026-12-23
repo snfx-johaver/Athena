@@ -9,7 +9,12 @@ webhook or audio proxy runs in Athena.
 
 The companion requires the private Athena effects bridge URL and bearer in
 `effectsBaseUrl` and `effectsBearer` (or `ATHENA_EFFECTS_BASE_URL` and
-`ATHENA_EFFECTS_BEARER` in the Gateway's private environment). Without a
+`ATHENA_CALL_EFFECTS_BEARER` in the Gateway's private environment). Generate
+the calls credential separately in Admin → Communication → Effect ledger and
+scoped credentials; use the messaging credential only for the messaging
+plugin. The general Communication bridge credential cannot access the ledger.
+After upgrading, configure both scoped credentials before using their plugins;
+there is no fallback to the old shared bearer. Without a
 confirmed PostgreSQL attempt, it refuses to dial. A call retains its admission
 lock until a terminal Twilio result is uniquely verified; unavailable,
 nonterminal or incomplete provider evidence leaves the outcome unknown.
@@ -19,11 +24,19 @@ Gateway's administrator-scoped `snfx.calls.effectEvidence` method; the
 Gateway looks up the retained native call UUID using stock `voicecall.status`,
 requires an outbound Twilio `providerCallId`, and queries Twilio for that exact
 Call SID using its own private configuration. It does not infer a SID from a
-phone number and time. The shared bridge bearer cannot supply a terminal call
+phone number and time. The calls-scoped bridge bearer cannot supply a terminal call
 receipt. If the native UUID, scoped Gateway connection or provider evidence is
-unavailable, the call stays locked. Startup does not
-automatically recover attempting rows: without an ownership protocol, an
-attempt may still be active in another process.
+unavailable, the call stays locked. Startup does not automatically recover
+attempting rows: an attempt may still be active in another process.
+
+The configured owner can inspect locked effects in the same Admin panel and
+record a done or failed decision with a note. Owner access uses the existing
+private `KEEPER_REVIEW_OWNER_USER_ID` account binding and current credential
+version. The owner must first verify provider state and that execution has
+stopped. The decision is stored with an audit record and never sends or retries
+the effect. A later, separately requested call may release the old native
+admission lock only after reading that matching manual decision from the ledger;
+this does not redial the resolved call.
 
 The `frost_call` model tool can prepare or inspect calls but cannot start them.
 The widget's direct start uses the prepared call UUID as its action identity;

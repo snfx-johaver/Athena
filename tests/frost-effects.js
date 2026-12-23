@@ -53,8 +53,91 @@ async function checkLegacyUpgrade() {
   }
 }
 
+async function checkOwnerReview() {
+  const express = require('express');
+  const { createFrostEffectsAdminRouter } = require('../lib/frostEffectsAdmin');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
+  const pool = { query: (...args) => db.query(...args),
+    connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+  const store = createFrostEffectsStore(() => pool);
+  const id = '00000000-0000-4000-8000-000000000102';
+  await store.begin({ actionId: id, idempotencyKey: 'owner-review', taskId: 'turn', tool: 'messaging.send' });
+  await store.attempting('owner-review');
+  await store.settle('owner-review', 'unknown');
+  let actor = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
+  let owner = actor.userId;
+  const app = express(); app.use(express.json());
+  app.use('/admin', (req, _res, next) => { req.session = actor; next(); },
+    createFrostEffectsAdminRouter({ getPool: () => pool, ownerPrincipal: () => owner }));
+  const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+  const url = `http://127.0.0.1:${server.address().port}/admin`;
+  const post = input => fetch(`${url}/${id}/resolve`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+  try {
+    actor = { ...actor, userId: 'admin:00000000-0000-4000-8000-000000000999' };
+    assert.equal((await fetch(url)).status, 403);
+    actor = { ...actor, userId: owner, credentialVersion: 2 };
+    assert.equal((await fetch(url)).status, 403, 'A stale owner session cannot review');
+    actor.credentialVersion = 3;
+    owner = '';
+    assert.equal((await fetch(url)).status, 503, 'Missing owner binding fails closed');
+    owner = actor.userId;
+    const listing = await (await fetch(url)).json();
+    assert.equal(listing.effects.length, 1);
+    const row = listing.effects[0];
+    const input = { state: row.state, version: row.version, decision: 'failed',
+      note: 'Checked provider status', confirmation: 'I VERIFIED THIS EFFECT IS NOT RUNNING' };
+    assert.equal((await post({ ...input, confirmation: 'yes' })).status, 400);
+    assert.equal((await post({ ...input, note: '   ' })).status, 400);
+    assert.equal((await post({ ...input, version: '2000-01-01T00:00:00Z' })).status, 409);
+    actor.credentialVersion = 2;
+    assert.equal((await post(input)).status, 403);
+    actor.credentialVersion = 3;
+    await db.exec('DROP TABLE audit_log');
+    assert.equal((await post(input)).status, 503, 'Audit failure rolls back the decision');
+    assert.equal((await store.get('owner-review')).state, 'unknown');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effect_resolutions')).rows[0].n, 0);
+    await db.exec('CREATE TABLE audit_log (username text, action text, details jsonb, ip text)');
+    assert.equal((await post(input)).status, 200);
+    assert.equal((await store.get('owner-review')).state, 'failed');
+    assert.equal((await post(input)).status, 409, 'A decision cannot be replayed');
+    await assert.rejects(store.attempting('owner-review'), { code: 'frost-effect-already-attempted' });
+    const audit = (await db.query('SELECT action,details FROM audit_log')).rows[0];
+    assert.equal(audit.action, 'frost.effect.resolve');
+    assert.equal(audit.details.note, 'Checked provider status');
+    const resolution = (await db.query('SELECT previous_state,decision,note FROM frost_effect_resolutions')).rows[0];
+    assert.deepEqual(resolution, { previous_state: 'unknown', decision: 'failed', note: 'Checked provider status' });
+    assert.equal((await (await fetch(url)).json()).effects.length, 0);
+    await store.begin({ actionId: '00000000-0000-4000-8000-000000000103',
+      idempotencyKey: 'review-intended', taskId: 'turn-2', tool: 'messaging.send' });
+    const intended = (await (await fetch(url)).json()).effects[0];
+    const done = await fetch(`${url}/${intended.action_id}/resolve`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: intended.state,
+        version: intended.version, decision: 'succeeded', note: 'Verified completion separately',
+        confirmation: 'I VERIFIED THIS EFFECT IS NOT RUNNING' }) });
+    assert.equal(done.status, 200);
+    await assert.rejects(store.attempting('review-intended'), { code: 'frost-effect-already-attempted' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effect_resolutions')).rows[0].n, 2);
+    await db.query(`INSERT INTO frost_effects(action_id,idempotency_key,tool,args_hash,state)
+      SELECT gen_random_uuid(), 'page-' || n, 'messaging.send', 'fixture', 'unknown'
+      FROM generate_series(1,101) AS n`);
+    const firstPage = await (await fetch(url)).json();
+    const secondPage = await (await fetch(url + '?offset=100')).json();
+    assert.equal(firstPage.effects.length, 100);
+    assert.equal(firstPage.hasMore, true);
+    assert.equal(secondPage.effects.length, 1);
+    assert.equal(secondPage.hasMore, false);
+    assert.equal((await fetch(url + '?offset=1')).status, 400);
+  } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
+}
+
 async function main() {
   await checkLegacyUpgrade();
+  await checkOwnerReview();
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));
   const pool = { query: (...args) => db.query(...args) };
