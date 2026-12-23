@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.136.3](https://github.com/snfx-johaver/Athena/compare/v5.136.2...v5.136.3) (2026-12-23)
+
+
+### Fixed
+
+* align fresh OpenClaw image with live version ([#932](https://github.com/snfx-johaver/Athena/issues/932)) ([30418e0](https://github.com/snfx-johaver/Athena/commit/30418e0d1a44162511c2c5cd131e65cbf8bf0ac0))
+
 ## [5.136.2](https://github.com/snfx-johaver/Athena/compare/v5.136.1...v5.136.2) (2026-12-23)
 
 
