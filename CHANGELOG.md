@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.136.5](https://github.com/snfx-johaver/Athena/compare/v5.136.4...v5.136.5) (2026-12-23)
+
+
+### Fixed
+
+* **admin:** align wake and retired settings ([#935](https://github.com/snfx-johaver/Athena/issues/935)) ([ef80ac1](https://github.com/snfx-johaver/Athena/commit/ef80ac13fc62dd468044c478170a2f2f0e0f03c4))
+
 ## [5.136.4](https://github.com/snfx-johaver/Athena/compare/v5.136.3...v5.136.4) (2026-12-23)
 
 
