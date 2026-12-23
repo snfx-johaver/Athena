@@ -334,60 +334,6 @@ async function main() {
   await settingsGet({}, { json: value => { result = value; }, status: () => { throw new Error('Unexpected GET failure'); } });
   assert.equal(writes, 1, 'A subsequent GET must not rewrite preserved settings');
 
-  const handlerStart = source.indexOf("  document.getElementById('save-background-tasks-btn').addEventListener");
-  const handlerEnd = source.indexOf('\n  // ---- INFRASTRUCTURE / SYSTEMS LINK EDITOR ----', handlerStart);
-  assert.ok(handlerStart >= 0 && handlerEnd > handlerStart);
-  const handlers = new Map();
-  const controlElements = new Map();
-  const control = id => {
-    if (!controlElements.has(id)) controlElements.set(id, {
-      value: '', checked: false, textContent: '', className: '',
-      addEventListener(event, handler) {
-        assert.equal(event, 'click');
-        if (!handlers.has(id)) handlers.set(id, []);
-        handlers.get(id).push(handler);
-      },
-    });
-    return controlElements.get(id);
-  };
-  const requests = [];
-  let preference = 'local';
-  let background = true;
-  let readbackPreference = () => preference;
-  const routingContext = vm.createContext({
-    document: { getElementById: control }, headers: () => ({}),
-    fetch: async (url, options = {}) => {
-      requests.push({ url, method: options.method || 'GET' });
-      if (options.method === 'PUT') {
-        const frost = JSON.parse(options.body).frost;
-        if (Object.hasOwn(frost, 'runtimeMode')) preference = frost.runtimeMode;
-        if (Object.hasOwn(frost, 'backgroundTasks')) background = frost.backgroundTasks;
-        return { ok: true, json: async () => ({ success: true }) };
-      }
-      if (url === '/api/admin/settings') return { ok: true, json: async () => ({ frost: { runtimeMode: readbackPreference() } }) };
-      if (url === '/api/ai/config') return { ok: true, json: async () => ({ backgroundTasksEnabled: background }) };
-      throw new Error('Unexpected URL: ' + url);
-    },
-  });
-  vm.runInContext(source.slice(handlerStart, handlerEnd), routingContext);
-  assert.equal(handlers.get('save-runtime-routing-mode-btn')?.length, 1, 'Routing handler is registered on initialization');
-  control('set-runtime-routing-mode').value = 'frontier';
-  await handlers.get('save-runtime-routing-mode-btn')[0]();
-  assert.equal(preference, 'frontier');
-  assert.match(control('runtime-routing-mode-status').textContent, /Model routing is unchanged/);
-  assert.deepEqual(requests.map(request => request.url), ['/api/admin/settings', '/api/admin/settings']);
-  control('set-background-tasks').checked = false;
-  await handlers.get('save-background-tasks-btn')[0]();
-  await handlers.get('save-background-tasks-btn')[0]();
-  assert.equal(handlers.get('save-runtime-routing-mode-btn').length, 1, 'Background saves must not register routing handlers');
-  readbackPreference = () => 'local';
-  await handlers.get('save-runtime-routing-mode-btn')[0]();
-  assert.match(control('runtime-routing-mode-status').textContent, /did not match readback/);
-  control('set-runtime-routing-mode').value = '';
-  const previousRequests = requests.length;
-  await handlers.get('save-runtime-routing-mode-btn')[0]();
-  assert.equal(requests.length, previousRequests, 'An unset preference cannot be saved');
-  assert.match(control('runtime-routing-mode-status').textContent, /Choose a preference/);
   console.log('Frost Admin runtime evidence, loaded-form gating, retained settings and planted failure controls passed.');
 }
 

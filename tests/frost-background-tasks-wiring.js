@@ -129,21 +129,17 @@ test('ATHENA reports prerecorded acknowledgement playback', () => {
   assert.match(voice, /_audioEvent\(timing, 'ack', 'playback-ended', 'ack'\)/);
 });
 
-test('background tasks stay boolean and the routing preference is not presented as effective', () => {
+test('background tasks stay boolean without a global routing preference', () => {
   assert.match(server, /backgroundTasksEnabled:\s*isBackgroundTasksEnabled\(settings\)/);
   assert.match(server, /typeof req\.body\.frost\.backgroundTasks !== 'boolean'/);
   assert.doesNotMatch(server, /runtimeMode:\s*settings\.frost\?\.runtimeMode/);
-  assert.match(server, /frost\.runtimeMode must be local or frontier/);
-  assert.match(server, /updated\.frost\.runtimeMode = req\.body\.frost\.runtimeMode/);
+  assert.doesNotMatch(server, /updated\.frost\.runtimeMode/);
   assert.match(adminHtml, /Background Tasks/);
   assert.match(adminHtml, /id="set-background-tasks"/);
-  assert.match(adminHtml, /id="set-runtime-routing-mode"/);
-  assert.match(adminHtml, /Saved preference only\. It does not change model routing/);
-  assert.doesNotMatch(adminHtml, /per-session model routing|per-session switch/i);
+  assert.doesNotMatch(adminHtml, /id="(?:set|save)-runtime-routing-mode/);
   assert.match(adminJs, /body: JSON\.stringify\(\{ frost: \{ backgroundTasks: enabled \} \}\)/);
-  assert.match(adminJs, /body: JSON\.stringify\(\{ frost: \{ runtimeMode \} \}\)/);
+  assert.doesNotMatch(adminJs, /set-runtime-routing-mode|save-runtime-routing-mode/);
   assert.match(adminJs, /config\.backgroundTasksEnabled !== enabled/);
-  assert.match(adminJs, /settings\.frost\?\.runtimeMode !== runtimeMode/);
 });
 
 test('native tasks and FORGE retain their existing endpoints', () => {

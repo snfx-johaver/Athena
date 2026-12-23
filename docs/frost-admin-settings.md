@@ -13,7 +13,7 @@ retired, migrated or read through the owning service.
 | TTS, STT, speech credentials and silence tuning | ATHENA | `settings.integrations` | Speech routes and Admin | Keep independent of chat model/runtime selection |
 | Wake/microphone defaults and background tasks | ATHENA | `settings.defaults` and `settings.frost` | Frost startup and task dispatch | One owner per default; no duplicate runtime selector |
 | Models and chat providers | OpenClaw | Gateway native config | Native turns and model catalogue | Admin reads status; provider accounts and model maintenance stay native |
-| Local / Frontier preference | ATHENA | `settings.frost.runtimeMode` | Admin only | Stored preference only; no verified routing consumer. It does not change models or implement the required global switch |
+| Conversation model selection | OpenClaw | Native session model override | Conversation model picker and native turns | Preserve the existing per-session selection and Auto behavior; no separate global Admin preference |
 | Talk agent and realtime voice binding | OpenClaw | Gateway `talk.agentId` and stock agent config | Realtime voice routes | ATHENA enforces the measured binding; it does not hold a second model choice |
 | Tool Search and MCP tools | OpenClaw | Gateway tools/MCP config | Native tool admission and Admin status | Admin does not persist a parallel tool allowlist |
 | Skills workshop and learned skills | OpenClaw | Stock Workshop plugin config/workspace | Native skill registry and Admin status | Create, refine and version reusable procedures; proposals stay eval-gated; facts go to Keeper; ATHENA does not copy skill data |

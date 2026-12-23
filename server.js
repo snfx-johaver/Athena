@@ -6600,19 +6600,11 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
       if (error) return res.status(400).json({ error });
     }
   }
-  if (Object.hasOwn(req.body, 'frost')) {
-    if (!req.body.frost || typeof req.body.frost !== 'object' || Array.isArray(req.body.frost)
-      || Object.keys(req.body.frost).some(key => !['backgroundTasks', 'runtimeMode'].includes(key))) {
-      return res.status(400).json({ error: 'Unsupported Frost execution setting' });
-    }
-    if (Object.hasOwn(req.body.frost, 'backgroundTasks')
-      && typeof req.body.frost.backgroundTasks !== 'boolean') {
-      return res.status(400).json({ error: 'frost.backgroundTasks must be a boolean setting' });
-    }
-    if (Object.hasOwn(req.body.frost, 'runtimeMode')
-      && !['local', 'frontier'].includes(req.body.frost.runtimeMode)) {
-      return res.status(400).json({ error: 'frost.runtimeMode must be local or frontier' });
-    }
+  if (Object.hasOwn(req.body, 'frost')
+      && (!req.body.frost || typeof req.body.frost !== 'object' || Array.isArray(req.body.frost)
+        || Object.keys(req.body.frost).some(key => key !== 'backgroundTasks')
+        || typeof req.body.frost.backgroundTasks !== 'boolean')) {
+    return res.status(400).json({ error: 'frost.backgroundTasks must be a boolean setting' });
   }
   if (Object.hasOwn(req.body, 'voiceTextRetentionDays')) {
     try {
@@ -6647,13 +6639,7 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
     if (key in req.body && !['siteTimeZone', 'siteTimeFormat'].includes(key)) updated[key] = req.body[key];
   }
   if (Object.hasOwn(req.body, 'frost')) {
-    updated.frost = { ...(current.frost || {}) };
-    if (Object.hasOwn(req.body.frost, 'backgroundTasks')) {
-      updated.frost.backgroundTasks = req.body.frost.backgroundTasks;
-    }
-    if (Object.hasOwn(req.body.frost, 'runtimeMode')) {
-      updated.frost.runtimeMode = req.body.frost.runtimeMode;
-    }
+    updated.frost = { ...(current.frost || {}), backgroundTasks: req.body.frost.backgroundTasks };
   }
   // Sanitize string fields
   if ('siteName' in req.body) updated.siteName = String(req.body.siteName || '').slice(0, 100);
