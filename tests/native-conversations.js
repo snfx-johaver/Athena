@@ -334,9 +334,12 @@ async function backend() {
       category: 'frost-code', worktree: { id: 'code-tree', repoRoot: '/fixture/repo' },
       workspaceDir: '/fixture/repo', lifecycleRevision: 'code-revision',
     });
+    await assert.rejects(service.patch('alice', firstLoad.id, { archived: true }),
+      error => error.status === 409 && /worktree could not be confirmed/.test(error.message));
     rows.push(codeRow);
     const codeDirectory = await service.list('alice');
-    const codeConversation = codeDirectory.conversations.find(c => c.experience === 'code');
+    const codeConversation = codeDirectory.conversations.find(c => c.experience === 'code'
+      && c.project?.sourceName === 'repo');
     assert(codeConversation, 'Code sessions remain discoverable as native conversations');
     codeDiff = { files: [{ path: 'src/unfinished.js' }], truncated: false };
     await assert.rejects(service.patch('alice', codeConversation.id, { archived: true }),
