@@ -11,6 +11,7 @@ const { createDockerDriver } = require('../scripts/athena-host');
 const { runtimeSources, NATIVE_IMAGE, GUIDANCE, PLUGINS } = require('../scripts/frost-install.cjs');
 const { keeperNativeSources } = require('../integrations/openclaw/package-keeper-native');
 const { agents: AGENT_CONTRACTS } = require('../integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json');
+const { configureFrostExperiences } = require('../integrations/openclaw/configure-frost-experiences.cjs');
 
 const repository = path.resolve(__dirname, '..');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-frost-install-'));
@@ -51,6 +52,12 @@ try {
   assert.deepEqual(config.agents.defaults.subagents, {
     maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true,
   });
+  const experienced = configureFrostExperiences(config);
+  for (const id of Object.keys(config.agents.entries)) {
+    const expected = [...new Set([...AGENT_CONTRACTS[id].tools.openclaw, 'skill_workshop'])];
+    assert.deepEqual(config.agents.entries[id].tools.allow, expected, id);
+    assert.deepEqual(experienced.agents.entries[id].tools.allow, expected, id);
+  }
   assert.deepEqual(config.agents.entries.frost.model, { primary: 'fixture/model', fallbacks: [] });
   for (const id of ['grid', 'hearth', 'atlas', 'nexus', 'keeper']) {
     assert.equal(config.agents.entries[id].model, undefined, id);

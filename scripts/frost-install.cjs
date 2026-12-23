@@ -7,7 +7,8 @@ const { packageBoardPublisher } = require('../integrations/openclaw/package-boar
 const { PLUGIN_FILES: KEEPER_PLUGIN_FILES, keeperNativeSources } = require('../integrations/openclaw/package-keeper-native');
 const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
 const { agents: AGENT_CONTRACTS } = require('../integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json');
-const { configureFrostToolSearch } = require('../integrations/openclaw/configure-frost-experiences.cjs');
+const { configureFrostToolSearch, configureFrostWorkshopTools } =
+  require('../integrations/openclaw/configure-frost-experiences.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const NATIVE_IMAGE = 'ghcr.io/openclaw/openclaw:2026.12.5-browser@sha256:5cdcda49254f75780549e2f5e93323a926190ec44e3a181e55c278bad7fc58c0';
@@ -115,7 +116,7 @@ function prepareFrost(root, { model, password }) {
     fs.writeFileSync(path.join(directory, 'AGENTS.md'), personaWorkspace(AGENT_CONTRACTS[id], id),
       { flag: 'wx', mode: 0o600 });
   }
-  const config = configureFrostToolSearch(buildNativeCandidate({
+  const config = configureFrostWorkshopTools(configureFrostToolSearch(buildNativeCandidate({
     meta: { migrations: { skillWorkshopPlugin: true } },
     gateway: { mode: 'local', bind: 'lan', port: 18789, auth: { mode: 'password', password } },
     agents: {
@@ -142,7 +143,7 @@ function prepareFrost(root, { model, password }) {
         },
       },
     },
-  }));
+  })));
   fs.writeFileSync(path.join(nativeRoot, 'openclaw.json'), JSON.stringify(config, null, 2) + '\n',
     { flag: 'wx', mode: 0o600 });
   const inventory = [];

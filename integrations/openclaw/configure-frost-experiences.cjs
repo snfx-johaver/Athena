@@ -7,6 +7,38 @@ const FROST_TOOL_SEARCH_EXCLUDES = [
   { source: 'openclaw', name: 'presentation_present_widget' },
   { source: 'openclaw', name: 'sessions_*' },
 ];
+const WORKSHOP_AGENTS = ['frost', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
+
+function configureFrostWorkshopTools(source) {
+  const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
+  const resolved = value => !value || typeof value !== 'object'
+    || !Object.hasOwn(value, '$include') && Object.values(value).every(resolved);
+  if (!record(source) || !resolved(source) || !record(source.agents?.entries)) {
+    throw new Error('Require resolved native agents.entries for Workshop tool admission.');
+  }
+  const config = structuredClone(source);
+  for (const id of WORKSHOP_AGENTS) {
+    if (!Object.hasOwn(config.agents.entries, id)) continue;
+    const agent = config.agents.entries[id];
+    if (!record(agent) || agent.tools !== undefined && !record(agent.tools)) {
+      throw new Error(`Require object-valued tools for agent ${id}.`);
+    }
+    const tools = agent.tools ||= {};
+    for (const key of ['allow', 'alsoAllow']) {
+      if (tools[key] !== undefined && (!Array.isArray(tools[key])
+          || tools[key].some(value => typeof value !== 'string'))) {
+        throw new Error(`Require a string array for ${id} tools.${key}.`);
+      }
+    }
+    if (tools.allow !== undefined && tools.alsoAllow !== undefined) {
+      throw new Error(`Agent ${id} cannot set both tools.allow and tools.alsoAllow.`);
+    }
+    if (tools.allow?.length === 0) continue;
+    const key = tools.allow !== undefined ? 'allow' : 'alsoAllow';
+    tools[key] = [...new Set([...(tools[key] || []), 'skill_workshop'])];
+  }
+  return config;
+}
 
 function configureFrostToolSearch(source) {
   const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -60,7 +92,7 @@ function configureFrostExperiences(source, { skillsPromptChars = 7000, transcrip
   const resolved = value => !value || typeof value !== 'object'
     || !Object.hasOwn(value, '$include') && Object.values(value).every(resolved);
   if (!resolved(source)) throw new Error('Resolve native configuration includes before applying experience defaults.');
-  const config = configureFrostToolSearch(source);
+  const config = configureFrostWorkshopTools(configureFrostToolSearch(source));
   const frost = config.agents.entries.frost;
   const forge = config.agents.entries.forge;
   const forgeModel = typeof forge.model === 'string' ? forge.model : forge.model?.primary;
@@ -104,4 +136,7 @@ if (require.main === module) {
   process.stdout.write(JSON.stringify(configureFrostExperiences(input), null, 2) + '\n');
 }
 
-module.exports = { configureFrostExperiences, configureFrostToolSearch, FROST_TOOL_SEARCH_EXCLUDES };
+module.exports = {
+  configureFrostExperiences, configureFrostToolSearch, configureFrostWorkshopTools,
+  FROST_TOOL_SEARCH_EXCLUDES,
+};

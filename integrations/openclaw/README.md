@@ -304,24 +304,35 @@ worker contract and OpenClaw's authenticated `gh` skill; Athena does not write
 to GitHub or create a native workspace for Deliver.
 
 `configure-frost-experiences.cjs` transforms a **resolved private configuration**
-without copying instance values into source. It preserves Frost model selection,
-memory/Dreaming, grants, denials and approval policy, requires Forge's explicit
-frontier model without fallbacks, and confines Code Mode to Forge. Its bounded defaults are:
+without copying instance values into source. Apart from the targeted Workshop
+tool selection below, it preserves Frost model selection, memory/Dreaming,
+grants, denials and approval policy, requires Forge's explicit frontier model
+without fallbacks, and confines Code Mode to Forge. Its bounded defaults are:
 Frost skills catalogue 7,000 characters, stock transcript compaction at
 96 KiB, four preserved turns/4,096 recent tokens and a 6,000-character summary.
 The stock compact formatter retained all 43 inspected skills at this catalogue
 budget (6,009 rendered characters); this is not a universal catalogue guarantee.
 Existing tighter bounds remain tighter.
 
-The helper enables existing native tools-mode discovery with a three-result
+The helper enables existing native tools-mode discovery with a five-result
 default, stock Forge Code Mode catalogue access with 32 KiB result bounds,
-and Frost/Forge `tools.fs.workspaceOnly`. Native Code Mode is lazy tool
+and per-agent `tools.fs.workspaceOnly`. Native Code Mode is lazy tool
 presentation, not the Athena Code experience or a second coding agent: normal
 tools remain available through the native catalogue, without loading every
-schema into ordinary chat. It does not authorize tools
-or replace native execution approvals. Quick worktrees and native configuration
+schema into ordinary chat. It does not replace native execution approvals.
+Quick worktrees and native configuration
 remain in the normal persistent OpenClaw state volume. The browser does not
 perform file reads or writes for Quick.
+
+The candidate and fresh-installer configuration also select only
+`skill_workshop` for the configured `frost`, `grid`, `hearth`, `atlas`, `nexus`,
+`forge` and `keeper` entries. Existing `tools.allow` lists gain that exact tool;
+otherwise it is added to `tools.alsoAllow`. An empty `tools.allow` is left
+unchanged because adding one name would restrict an otherwise open policy.
+Absent agents are not created.
+Global, provider, sender, inherited and explicit deny policies remain intact,
+and sandboxed sessions cannot use this host-side tool. Selection is not proof of
+effective access: inspect each agent with the installed stock Doctor diagnostic.
 
 Inspect the installed schema, review the private candidate and apply supported
 fields through stock `openclaw config set` with conditional revision/value
