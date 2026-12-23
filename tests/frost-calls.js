@@ -591,7 +591,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   });
   const url = `http://127.0.0.1:${server.address().port}`;
   const originalFetch = globalThis.fetch, sid = 'CA' + 'b'.repeat(32);
-  let twilioStatus = 'in-progress', twilioReads = 0, dispatches = 0, factory, execute;
+  let twilioStatus = 'in-progress', twilioReads = 0, dispatches = 0, factory, execute, nativeEngine;
   const f = fixture();
   const voice = { fromNumber: '+15550005678', twilio: { accountSid: 'AC' + 'a'.repeat(32), authToken: 'fixture' } };
   globalThis.fetch = async (target, options) => {
@@ -619,7 +619,8 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation', 'effectKeys', source)(
       value => value, async (method, params) => ({ ok: true, payload: await call(method, null, params) }),
       async () => ({ provider: {} }), () => false, require('../integrations/openclaw/snfx-calls/request.cjs'),
-      { createCallEngine }, call, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'),
+      { createCallEngine(options) { nativeEngine = createCallEngine(options); return nativeEngine; } },
+      call, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'),
       require('../integrations/openclaw/snfx-calls/effect-key.cjs'));
     const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
     Object.assign(config.plugins.entries['voice-call'].config, voice, { agentId: identity.agentId });
@@ -639,9 +640,12 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
         hasCurrentClientAuthority: () => true, respond(ok, payload, error) { result = { ok, payload, error }; } });
       return result;
     };
-    const started = await start(brief);
-    assert.equal(started.ok, true);
-    assert.deepEqual(started.payload.ledger, { actionId: brief.id,
+    const deniedStart = await start(brief);
+    assert.equal(deniedStart.ok, false);
+    assert.equal(deniedStart.error.message, 'call-approval-receipt-required');
+    assert.equal(dispatches, 0, 'Operator write authority alone cannot dial');
+    const started = await nativeEngine.start(brief.id, brief.revision, identity);
+    assert.deepEqual(started.ledger, { actionId: brief.id,
       idempotencyKey: (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key,
       state: 'attempting', externalRef: null, manualResolution: null });
     const nativeStatus = { provider: 'twilio', direction: 'outbound', providerCallId: sid };
@@ -671,9 +675,8 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     assert.equal(unknownSnapshot.ledger.state, 'unknown');
     assert.equal(unknownSnapshot.ledger.externalRef, null);
     assert.equal(unknownSnapshot.error, undefined, 'An active native call remains visible without inventing a Twilio SID');
-    const retryReceipt = await start(brief);
-    assert.equal(retryReceipt.ok, true);
-    assert.equal(retryReceipt.payload.ledger.state, 'unknown');
+    const retryReceipt = await nativeEngine.start(brief.id, brief.revision, identity);
+    assert.equal(retryReceipt.ledger.state, 'unknown');
     assert.equal(dispatches, 1, 'An unknown effect cannot be resent');
     const key = (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key;
     const forged = await originalFetch(url + '/api/communication/native/frost-effects', {
@@ -722,11 +725,11 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     });
     assert.equal(response.status, 403);
     const second = (await tool.execute('prepare-2', { operation: 'prepare', request })).structuredContent;
-    await start(brief);
+    await nativeEngine.start(brief.id, brief.revision, identity);
     assert.equal(dispatches, 1, 'Repeating a prepared-call UUID cannot dispatch twice');
     assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_effects')).rows[0].count, 1);
     unavailable = true;
-    assert.equal((await start(second)).ok, false);
+    await assert.rejects(nativeEngine.start(second.id, second.revision, identity));
     assert.equal(dispatches, 1, 'Database failure blocks provider dispatch');
     unavailable = false;
     await effects.begin({ actionId: randomUUID(), idempotencyKey: 'mail-private', taskId: 'owner', tool: 'mail.send', args: {}, guardArgs: {} });

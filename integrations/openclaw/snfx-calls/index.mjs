@@ -260,6 +260,9 @@ export default definePluginEntry({
             || !['prepare', 'start', 'snapshot', 'detail', 'end', 'steer', 'reconcile', 'remove-local'].includes(params.operation)) {
           requests.fail('invalid-call-operation', 'Choose a supported call operation.');
         }
+        if (params.operation === 'start') {
+          requests.fail('call-approval-receipt-required', 'Call starts are unavailable until an app approval receipt can be verified.');
+        }
         await checkIdentity(params.identity || {});
         assertCurrent();
         const engine = createEngine(rpc, assertCurrent);
@@ -268,8 +271,7 @@ export default definePluginEntry({
         if (operation === 'remove-local' && params.confirmLocalRemoval !== true) requests.fail('call-removal-confirmation-required', 'Confirm removal of these local Athena records only.');
         const result = operation === 'remove-local' ? await engine.removeLocal(params.records, identity)
           : operation === 'prepare' ? await engine.prepare(params.request, identity)
-          : operation === 'start' ? await engine.start(params.id, params.revision, identity)
-            : operation === 'end' ? await engine.end(params.id, identity)
+          : operation === 'end' ? await engine.end(params.id, identity)
               : operation === 'steer' ? await engine.steer(params.id, params.message, identity)
                 : operation === 'reconcile' ? await engine.reconcile(params.id, params.revision, identity)
                   : operation === 'detail' ? await engine.detail(params.id, identity) : await engine.snapshot(identity);
