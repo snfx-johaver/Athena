@@ -221,7 +221,11 @@ async function fixture(t, options = {}) {
     },
     async setMany(entries) {
       if (options.failSave) throw new Error('Atomic fixture write rejected');
-      entries.forEach(entry => values.set(entry.key, structuredClone(entry.value)));
+      entries.forEach(entry => {
+        const value = structuredClone(entry.value);
+        if (options.dropTriggerWrite && entry.key === 'settings') value.integrations.voiceTriggerMode = '';
+        values.set(entry.key, value);
+      });
     },
   };
   const app = express();
@@ -408,6 +412,8 @@ test('authenticated settings save/readback is atomic and preserves unrelated ide
   const rejected = await fixture(t, { failSave: true });
   assert.equal((await rejected.save(config)).status, 500);
   assert.equal(rejected.values.has('wakeProfiles'), false);
+  const mismatched = await fixture(t, { dropTriggerWrite: true });
+  assert.equal((await mismatched.save(config, { triggerMode: 'wake-word-model' })).status, 500);
 });
 
 test('models upload durably, cannot be forged or deleted while active, and can be removed after switching back', async t => {
@@ -1099,8 +1105,64 @@ test('wake playback stays within thirty seconds with bounded timer delay and kee
   assert.equal(explicitCap.playedSeconds, 5.136);
 });
 
+test('wake trigger can be saved beside its control and survives a reload', async t => {
+  const f = await fixture(t);
+  let activeFixture = f;
+  function element(tag) {
+    return {
+      tag, children: [], attributes: {}, listeners: {}, value: '', textContent: '',
+      append(...children) { this.children.push(...children); },
+      replaceChildren(...children) { this.children = children; },
+      get lastChild() { return this.children.at(-1); },
+      setAttribute(name, value) { this.attributes[name] = value; },
+      addEventListener(name, handler) { this.listeners[name] = handler; },
+    };
+  }
+  const root = element('div'), top = element('div'), status = element('div');
+  const trigger = element('select'), silence = element('input');
+  const controls = {
+    'wake-configurator': root, 'wake-save-top': top, 'wake-config-status': status,
+    'int-voice-trigger-mode': trigger, 'int-prelistener-silence': silence,
+  };
+  function descendants(parent) { return [parent, ...parent.children.flatMap(descendants)]; }
+  const window = { FrostWakeProfiles: profiles, snfxAdminCsrfToken: 'fixture' };
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'wake-configurator.js'), 'utf8');
+  vm.runInNewContext(source.replace('  void initialize();', '  window.initialize = initialize;'), {
+    window, document: {
+      createElement: element,
+      getElementById: id => controls[id] || descendants(root).find(child => child.id === id),
+    },
+    fetch: async (url, options) => {
+      const result = await activeFixture.request(url.replace('/api/instance/voice', ''), options);
+      return { ok: result.status >= 200 && result.status < 300, status: result.status, json: async () => result.data };
+    },
+  });
+  await window.initialize();
+  assert.equal(trigger.disabled, false);
+  trigger.value = 'wake-word-model';
+  silence.value = '700';
+  const save = top.children[0];
+  assert.equal(save.children[1].textContent, 'Save wake experience');
+  await save.listeners.click();
+  assert.match(status.textContent, /Saved and read back/);
+  assert.equal(top.children[0].disabled, false);
+  trigger.value = '';
+  silence.value = '';
+  await window.initialize();
+  assert.equal(trigger.value, 'wake-word-model');
+  assert.equal(silence.value, '700');
+  activeFixture = await fixture(t, { dropTriggerWrite: true });
+  await window.initialize();
+  trigger.value = 'wake-word-model';
+  await top.children[0].listeners.click();
+  assert.match(status.textContent, /unavailable; no success was recorded/);
+  assert.equal(status.className, 'status-msg error');
+  assert.equal(top.children[0].disabled, false);
+});
+
 test('briefing editor adds and removes individual repositories, normalizes pasted URLs and reports access errors inline', async () => {
   const root = element('div');
+  const top = element('div');
   function descendants(parent) { return [parent, ...parent.children.flatMap(descendants)]; }
   function element(tag) {
     return {
@@ -1126,7 +1188,8 @@ test('briefing editor adds and removes individual repositories, normalizes paste
     '  window.editor = { state, render };'), {
     window, document: {
       createElement: element,
-      getElementById: id => id === 'wake-configurator' ? root : descendants(root).find(child => child.id === id),
+      getElementById: id => id === 'wake-configurator' ? root
+        : id === 'wake-save-top' ? top : descendants(root).find(child => child.id === id),
     },
     fetch: async (url, options) => {
       calls++;

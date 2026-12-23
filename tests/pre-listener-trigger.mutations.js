@@ -34,6 +34,7 @@ const FILES = {
   frost: path.join(ROOT, 'public', 'js', 'frost', 'Frost.js'),
   adminHtml: path.join(ROOT, 'public', 'admin', 'index.html'),
   adminJs: path.join(ROOT, 'public', 'js', 'admin.js'),
+  wakeConfigJs: path.join(ROOT, 'public', 'js', 'wake-configurator.js'),
   server: path.join(ROOT, 'server.js'),
 };
 
@@ -203,13 +204,13 @@ const mutants = [
 
   ['let the admin control advertise bounds the server would refuse',
     'adminHtml',
-    'id="int-prelistener-silence" class="input" placeholder="600" min="200" max="1500"',
-    'id="int-prelistener-silence" class="input" placeholder="600" min="0" max="9000"'],
+    'id="int-prelistener-silence" class="input" placeholder="600" min="200" max="1500" step="50" disabled',
+    'id="int-prelistener-silence" class="input" placeholder="600" min="0" max="9000" step="50" disabled'],
 
   ['save the pre-listener window under a key nothing reads',
-    'adminJs',
-    "      voicePreListenerSilenceMs: document.getElementById('int-prelistener-silence')",
-    "      preListenerSilence: document.getElementById('int-prelistener-silence')"],
+    'wakeConfigJs',
+    "            preListenerSilenceMs: document.getElementById('int-prelistener-silence')",
+    "            preListenerSilence: document.getElementById('int-prelistener-silence')"],
 
   // --- the module graph --------------------------------------------------
   ['let two importers disagree about the config version',

@@ -2271,7 +2271,7 @@
             <p class="block-desc">Your phrase, the right moment, a personal reply. Phrase-specific cards use speech confirmation; the trained model uses one selected reply card.</p>
             <div class="form-group">
               <label for="int-voice-trigger-mode">Wake trigger</label>
-              <select id="int-voice-trigger-mode" class="input">
+              <select id="int-voice-trigger-mode" class="input" disabled>
                 <option value="">Default — speech, then confirm by transcript</option>
                 <option value="speech-then-confirm">Speech, then confirm by transcript</option>
                 <option value="wake-word-model">Wake word model (selected below)</option>
@@ -2281,9 +2281,11 @@
             </div>
             <div class="form-group">
               <label for="int-prelistener-silence">Pre-listener endpoint (ms)</label>
-              <input type="number" id="int-prelistener-silence" class="input" placeholder="600" min="200" max="1500" step="50" />
+              <input type="number" id="int-prelistener-silence" class="input" placeholder="600" min="200" max="1500" step="50" disabled />
               <small class="form-hint">How long the pre-listener waits after speech stops before it sends what it heard for transcription. <strong>Leave empty for the default of 600 ms.</strong> This is separate from Turn-Taking: a pre-listener waits for a wake phrase, while a conversation turn waits for a sentence. Allowed range is <strong>200–1500 ms</strong> and a value outside it is refused rather than quietly adjusted. Only applies when the trigger is set to speech-then-confirm.</small>
             </div>
+            <div id="wake-save-top"></div>
+            <div id="wake-config-status" class="status-msg" role="status" aria-live="polite"></div>
             <div class="form-group">
               <label><input type="checkbox" id="int-voice-follow-up-enabled" /> Follow-up listening</label>
               <small class="form-hint">After speech playback ends, listen for a reply without another wake phrase.</small>
@@ -2293,11 +2295,10 @@
               <input type="number" id="int-voice-follow-up-seconds" class="input" placeholder="8" min="1" max="30" step="1" />
               <small class="form-hint">Leave empty for 8 seconds. Allowed range: 1–30 seconds.</small>
             </div>
-            <button type="button" class="btn btn-primary" id="save-follow-up-btn" disabled>Save follow-up listening</button>
-            <p class="form-hint">Saves follow-up listening and its window only. Save wake experience below owns the trigger, pre-listener endpoint and phrase cards.</p>
+            <button type="button" class="btn btn-primary" id="save-follow-up-btn" data-keep-label disabled>Save follow-up listening</button>
+            <p class="form-hint">Saves follow-up listening and its window only. Save wake experience owns the trigger, pre-listener endpoint and phrase cards.</p>
             <div id="follow-up-status" class="status-msg" role="status" aria-live="polite"></div>
             <div id="wake-configurator" class="wake-configurator"></div>
-            <div id="wake-config-status" class="status-msg" role="status" aria-live="polite"></div>
           </div>
           <div class="content-block">
             <h3>Playback Defaults</h3>
@@ -2671,7 +2672,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=5"></script>
   <script src="/js/frost/forgeBoard.js?v=2"></script>
-  <script src="/js/admin.js?v=193"></script>
+  <script src="/js/admin.js?v=194"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
   <script src="/js/keeper-review.js?v=1"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=5"></script>
@@ -2679,7 +2680,7 @@
   <script src="/js/admin-boards.js?v=3"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
   <script src="/js/instance-admin.js?v=11"></script>
-  <script src="/js/wake-configurator.js?v=7"></script>
+  <script src="/js/wake-configurator.js?v=8"></script>
   <script src="/js/instance-presentation.js?v=9"></script>
 
   <dialog id="template-modal" class="frost-dialog template-picker-dialog" aria-labelledby="template-picker-title">

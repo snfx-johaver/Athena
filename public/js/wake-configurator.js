@@ -5,7 +5,7 @@
   if (!root) return;
   const api = window.FrostWakeProfiles;
   const base = '/api/instance/voice';
-  const state = { config: null, models: [], savedModelId: 'builtin', previewId: '', hour: new Date().getHours(), exampleIssues: 3 };
+  const state = { config: null, models: [], savedModelId: 'builtin', previewId: '', hour: new Date().getHours(), exampleIssues: 3, saving: false };
   const icons = {
     wave: '<path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',
@@ -371,8 +371,10 @@
     cards.append(actions, node('p', 'wake-caption', 'Tokens: {name}, {assistant}, {timeOfDay}, {issueCount}, {repositories}, {hours}. Specific times and available issue briefings take priority; equally suitable replies vary randomly. Delete all replies to open without speaking.'));
     layout.append(cards, renderPreview());
     root.append(layout, renderGithub());
-    const save = button('Save wake experience', 'wave', async () => {
-      save.disabled = true;
+    async function saveExperience() {
+      if (state.saving) return;
+      state.saving = true;
+      state.saveButtons.forEach(control => { control.disabled = true; });
       try {
         const config = api.normalize(state.config);
         if (config.modelId !== 'builtin') {
@@ -391,9 +393,17 @@
         state.savedModelId = result.config.modelId;
         render();
         message('Saved and read back. Reload open assistant tabs to use this wake experience.');
-      } catch (error) { message(error.message, true); } finally { save.disabled = false; }
-    }, 'btn-primary');
-    root.append(save);
+      } catch (error) { message(error.message, true); } finally {
+        state.saving = false;
+        state.saveButtons.forEach(control => { control.disabled = false; });
+      }
+    }
+    const topSave = button('Save wake experience', 'wave', saveExperience, 'btn-primary');
+    const bottomSave = button('Save wake experience', 'wave', saveExperience, 'btn-primary');
+    state.saveButtons = [topSave, bottomSave];
+    topSave.disabled = bottomSave.disabled = state.saving;
+    document.getElementById('wake-save-top').replaceChildren(topSave);
+    root.append(bottomSave);
     preview();
   }
 
@@ -408,6 +418,8 @@
       document.getElementById('int-voice-trigger-mode').value = data.triggerMode;
       document.getElementById('int-prelistener-silence').value = data.preListenerSilenceMs;
       render();
+      document.getElementById('int-voice-trigger-mode').disabled = false;
+      document.getElementById('int-prelistener-silence').disabled = false;
     } catch (error) { message(error.message, true); }
   }
   void initialize();

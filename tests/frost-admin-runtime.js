@@ -178,11 +178,15 @@ async function main() {
     console: { error: (...args) => errors.push(args) },
   });
   vm.runInContext(source.slice(loadStart, loadEnd), loadContext);
+  getElement('int-voice-trigger-mode').value = 'wake-word-model';
+  getElement('int-prelistener-silence').value = '700';
   for (const mode of [true, false, null]) {
     loadContext.frostNativeMode = mode;
     await loadContext.loadIntegrations();
   }
   assert.deepEqual(errors, [], 'Native Admin load must not read retired settings or inputs');
+  assert.equal(getElement('int-voice-trigger-mode').value, 'wake-word-model');
+  assert.equal(getElement('int-prelistener-silence').value, '700');
   assert.deepEqual(reportLoads, ['google', 'google', 'google'], 'Report access initialization must not prevent runtime settings from loading');
   assert.equal(forgeHealthLoads, 3, 'Forge health refreshes for each integration load');
   assert.equal(getElement('int-forge-model-status').textContent, 'Gateway-advertised models only.');
@@ -245,6 +249,8 @@ async function main() {
     assert.equal(saved.ttsProvider, 'openai');
     assert.equal(saved.localaiUrl, retained.localaiUrl);
     assert.deepEqual(saved.mcpServers, [{ id: 'grid-probe' }]);
+    assert.equal(Object.hasOwn(saved, 'voiceTriggerMode'), false);
+    assert.equal(Object.hasOwn(saved, 'voicePreListenerSilenceMs'), false);
     for (const key of retiredKeys) assert.equal(Object.hasOwn(saved, key), false);
     for (const key of ['openclawPassword', 'localaiKey', 'openaiApiKey', 'elevenlabsApiKey']) {
       assert.equal(Object.hasOwn(saved, key), false, 'Blank secret must not be submitted');

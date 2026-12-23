@@ -521,6 +521,12 @@ test('Admin icons preserve contextual names, async receipts, handlers and hidden
   assert(source, 'execute the shipped icon decorator');
   vm.runInNewContext(source, context);
   const button = node();
+  const labeled = node();
+  labeled.dataset.keepLabel = '';
+  labeled.textContent = 'Save follow-up listening';
+  context.decorateAdminAction(labeled);
+  assert.equal(labeled.classList.contains('admin-icon-action'), false);
+  assert.equal(labeled.textContent, 'Save follow-up listening');
   const handler = () => {};
   button.onclick = handler;
   button.textContent = 'Save wake settings';
