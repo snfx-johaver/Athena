@@ -167,6 +167,12 @@ observed OCI `sourceRevision`. Rollback records the verified restored identity
 while retaining the attempted target. Publisher and exported Docker identities
 may legitimately differ; the existing `releaseImageId` resolution remains
 authoritative. Do not rewrite receipts with guessed current values.
+Completed checkpoints also record `checkpointBytes` and `checkpointDurationMs`.
+Bytes are the logical sizes of regular files in the checkpoint, including staging
+files and the manifest, counting hard-linked files once; directory overhead is
+excluded. Symlinks and unsupported entries fail checkpoint measurement. Duration
+uses a monotonic clock and includes archive creation, checksums and measurement.
+The operation journal holds the latest operation, not an append-only history.
 Advancing app code alone does not advance the separately maintained operator;
 build/qualify its packaged executor from the selected source and install it
 through the operator-owned deployment procedure.
@@ -240,7 +246,7 @@ Use `--generate-only` instead only to review artifacts without building or
 starting services. Generated roots are nonempty and cannot be resumed by
 rerunning the installer; use `--start` for a normal fresh installation.
 
-The installer selects the unchanged official OpenClaw 2026.11.8 Browser image,
+The installer selects the unchanged official OpenClaw 2026.12.5 Browser image,
 digest-pinned in `scripts/frost-install.cjs`, and preserves its entrypoint.
 It never rebuilds or patches native core. Repository plugins and a Browser
 qualifier are copied from an explicit allowlist into `native/bundle` and mounted read-only at

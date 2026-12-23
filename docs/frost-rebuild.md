@@ -1126,11 +1126,10 @@ and unavailable lists, not merely `ok: true`.
 
 #### Workshop background learning on stock OpenClaw
 
-The fresh installer remains pinned to stock 2026.11.8, where Workshop is a core
-`skills.workshop` setting, and explicitly defaults learning to `off`. Candidate
-generation preserves existing learning policy rather than forcing `auto` or
-inventing a retired core key on newer releases. It does not migrate private
-configuration between release schemas.
+The fresh installer pins stock 2026.12.5 and explicitly sets the Workshop
+plugin's learning mode to `off`. Candidate generation preserves existing
+learning policy rather than forcing `auto` or inventing a retired core key.
+It does not migrate private configuration between release schemas.
 
 The old native-image replacement/Workshop maintenance utility and its
 maintenance-only image recipe are retired. They existed to change a setting

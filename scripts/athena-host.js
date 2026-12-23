@@ -69,6 +69,32 @@ function digest(file) {
   } finally { fs.closeSync(fd); }
 }
 
+function checkpointBytes(dir) {
+  const seen = new Set();
+  let bytes = 0n;
+  function visit(file) {
+    const stat = fs.lstatSync(file, { bigint: true });
+    if (stat.isDirectory()) {
+      for (const name of fs.readdirSync(file)) visit(path.join(file, name));
+    } else if (stat.isFile()) {
+      if (stat.nlink > 1n) {
+        if (stat.ino === 0n) throw reasonError('CHECKPOINT_INCOMPLETE', 'Cannot identify checkpoint hard link');
+        const key = `${stat.dev}:${stat.ino}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+      }
+      bytes += stat.size;
+      if (bytes > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw reasonError('CHECKPOINT_INCOMPLETE', 'Checkpoint size exceeds safe integer range');
+      }
+    } else {
+      throw reasonError('CHECKPOINT_INCOMPLETE', 'Checkpoint contains a symlink or unsupported entry');
+    }
+  }
+  visit(dir);
+  return Number(bytes);
+}
+
 function command(program, args, { outputFile, inputFile, input, env, timeout = 300000, capture = true } = {}) {
   let out = null, inputFd = null, succeeded = false;
   try {
@@ -413,6 +439,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
   }
   function checkpoint(name, installed) {
     if (!CHECKPOINT.test(name)) throw reasonError('CHECKPOINT_INVALID', 'Explicit valid checkpoint name required');
+    const started = process.hrtime.bigint();
     const dir = path.join(root, 'recovery', name);
     fs.mkdirSync(dir, { mode: 0o700 });
     driver.backup(dir, installed);
@@ -428,7 +455,8 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       schemaVersion: 1, name, ...installed, createdAt: new Date().toISOString(),
       sha256: Object.fromEntries(files.map(file => [file, digest(path.join(dir, file))])),
     });
-    return name;
+    const size = checkpointBytes(dir);
+    return { checkpointBytes: size, checkpointDurationMs: Number(process.hrtime.bigint() - started) / 1e6 };
   }
   async function restore(name) {
     if (!CHECKPOINT.test(name)) throw reasonError('CHECKPOINT_INVALID', 'Explicit valid checkpoint name required');
@@ -567,8 +595,8 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         step = 'stop';
         driver.stop();
         step = 'checkpoint';
-        checkpoint(name, installed);
-        record({ phase: 'migration' });
+        const metrics = checkpoint(name, installed);
+        record({ phase: 'migration', ...metrics });
         step = 'select-image';
         driver.select(candidateImage);
         step = 'migration';
@@ -642,7 +670,8 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         step = 'stop';
         driver.stop();
         step = 'checkpoint';
-        checkpoint(name, installed);
+        const metrics = checkpoint(name, installed);
+        record(metrics);
         step = 'start';
         driver.start();
         step = 'health';

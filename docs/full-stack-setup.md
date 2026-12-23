@@ -560,7 +560,7 @@ sudo docker compose -f compose.yaml -f active-image.json up -d --no-deps --wait 
 
 Use the **official digest-pinned image/configuration**, not a random latest
 image or a copied household config. `scripts/frost-install.cjs` selects stock
-OpenClaw 2026.11.8's official `-browser` variant; the installer does not build,
+OpenClaw 2026.12.5's official `-browser` variant; the installer does not build,
 patch or upgrade its core.
 Repository plugins are mounted read-only at `/app/athena-plugins`, beneath the
 runtime's existing dependency tree. Private state remains a separate writable
@@ -585,12 +585,12 @@ The generated configuration deliberately uses these native contracts:
 | `agents.defaults.model.primary` | Your explicit `FROST_MODEL`; credentials are configured separately through native onboarding |
 | `tools.profile` | `full`; native restrictions and approvals remain authoritative |
 | `tools.toolSearch` | `{ "enabled": true, "mode": "tools" }`; discover deferred tools, inspect schema, invoke exact returned IDs |
-| `skills.workshop.autonomous.mode` | `off` on fresh installs of the pinned stock 11.8 image; operator-selected learning policy |
+| `plugins.entries.skill-workshop.config.autonomous.mode` | `off` on fresh installs; operator-selected learning policy |
 | Presentation transport | Bundled `browser` and `snfx-board-publisher` selected; publisher in native-primary mode at private `http://app:3000/api/frost/boards`; no automatic specialist publishing |
 | Optional tools | `browser` and source-generated `pulse_boards_refresh` selected; current-invocation permission checks remain required |
-| Other plugins | Not enabled by bundling; add selected load paths, enable entries, and grant selected optional tools through native policy |
+| Other plugins | Workshop is enabled with autonomous learning off; other plugins are not enabled by bundling |
 
-For this pinned stock image, Workshop uses `skills.workshop` and starts **off**.
+For this pinned stock image, Workshop uses the plugin configuration and starts **off**.
 Keep any change operator-selected and validate it with the installed runtime.
 If you independently select a different stock release, use that release's
 supported schema; an app update does not migrate native learning policy.
