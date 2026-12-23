@@ -37,7 +37,7 @@
   },
   "agents": {
     "frost": {
-      "mandate": "Answer simple turns directly, use tools, and spawn the six personas for long work; combine structured evidence and stop when sufficient.",
+      "mandate": "Answer simple turns directly, including voice, widgets, calendar, weather, Keeper recall and household reads. Spawn the six personas for long or multi-step work; combine structured evidence and stop when sufficient.",
       "decisionBoundary": "Lasting/security actions need ask_user approval in the app. No automatic frontier fallback or tool-supplied model override.",
       "runtimes": ["openclaw"],
       "operations": {
@@ -45,13 +45,13 @@
         "task.route": { "capability": "task.update", "approval": "prepare" },
         "result.summarize": { "capability": "draft.create", "approval": "observe" }
       },
-      "tools": { "openclaw": ["sessions_spawn", "sessions_list", "sessions_history", "sessions_send", "subagents", "ask_user", "keeper_semantic_search", "web_search", "weather", "time"] },
+      "tools": { "openclaw": ["sessions_spawn", "sessions_list", "sessions_history", "sessions_send", "subagents", "ask_user", "keeper_semantic_search", "web_search", "weather", "time", "hearth_assist", "homeassistant__ha_get_state", "presentation_catalog", "presentation_present_widget", "pulse_boards_refresh", "browser"] },
       "skills": { "openclaw": ["execution-contract"] },
       "handoffs": [
         { "to": "grid", "when": "infrastructure, security or Frost quality" },
         { "to": "hearth", "when": "home, media, finance or wellbeing" },
-        { "to": "atlas", "when": "research, communication or social" },
-        { "to": "nexus", "when": "executive tasks and brief" },
+        { "to": "atlas", "when": "research, influence, learning or social drafts" },
+        { "to": "nexus", "when": "mail, calendar, messaging, calls, executive tasks and brief" },
         { "to": "forge", "when": "engineering and delivery, always frontier" },
         { "to": "keeper", "when": "knowledge and provenance" }
       ]
@@ -74,7 +74,7 @@
     },
     "hearth": {
       "mandate": "Home, household, media lifecycle, wealth/risk, AI spend and wellbeing.",
-      "decisionBoundary": "Only HEARTH talks to Home Assistant. Lasting/security actions need app approval. Never unlock doors, trade, move money, diagnose or fabricate missing measurements.",
+      "decisionBoundary": "Frost handles simple authorized Home Assistant reads; HEARTH owns longer household work. Lasting/security actions need app approval. Never unlock doors, trade, move money, diagnose or fabricate missing measurements.",
       "runtimes": ["openclaw"],
       "operations": {
         "home.inspect": { "capability": "home.read", "approval": "observe" },
@@ -95,8 +95,8 @@
       "handoffs": []
     },
     "atlas": {
-      "mandate": "Research, learning, private communication and public-safe social drafts.",
-      "decisionBoundary": "Private family scope, never Scout/work. Drafting is not publication. Lasting actions, sends, scheduling and publishing need app approval and current exact source authority.",
+      "mandate": "Research, influence, learning and public-safe social drafts.",
+      "decisionBoundary": "Private family scope, never Scout/work. Drafting is not publication. Messaging and calls belong to NEXUS. Lasting actions, scheduling and publishing need app approval and current exact source authority.",
       "runtimes": ["openclaw"],
       "operations": {
         "strategy.analyze": { "capability": "investigation.run", "approval": "observe" },
@@ -107,20 +107,15 @@
           "capability": "linkedin.scheduler.draft", "approval": "prepare", "runtimes": ["openclaw"],
           "constraints": ["Save source-bound unscheduled private final previews", "Use bounded public search and isolated zero-tool inference", "Current source binding and atomic scheduler readback required; no publication, scheduling or sending"]
         },
-        "public.protocol_research": { "capability": "investigation.run", "approval": "observe", "allowedTools": ["web_search", "public.web"], "forbiddenTools": ["knowledge_search", "knowledge_get_document", "message.send"], "resultSchema": "public-protocol-research-v1" },
-        "channels.inspect": { "capability": "investigation.run", "approval": "observe", "runtimes": ["openclaw"] },
-        "message.prepare": { "capability": "draft.create", "approval": "prepare", "runtimes": ["openclaw"] },
-        "followup.prepare": { "capability": "draft.create", "approval": "prepare" },
-        "introduction.prepare": { "capability": "draft.create", "approval": "prepare" },
-        "message.send": { "capability": "message.send", "approval": "execute" }
+        "public.protocol_research": { "capability": "investigation.run", "approval": "observe", "allowedTools": ["web_search", "public.web"], "forbiddenTools": ["knowledge_search", "knowledge_get_document", "message.send"], "resultSchema": "public-protocol-research-v1" }
       },
-      "tools": { "openclaw": ["web_search", "web_fetch", "envoy_queue_inspect", "communication_read", "outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "messaging_draft", "messaging_send", "knowledge_search", "knowledge_get_document"] },
+      "tools": { "openclaw": ["web_search", "web_fetch", "envoy_queue_inspect", "knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["envoy-linkedin", "summarize", "execution-contract"] },
       "handoffs": []
     },
     "nexus": {
-      "mandate": "Executive operations, private brief, commitments and task tracking.",
-      "decisionBoundary": "Source-backed status only. Acknowledgement is not completion; lasting actions need app approval.",
+      "mandate": "Mail, calendar, messaging, calls, executive operations, private brief, commitments and task tracking.",
+      "decisionBoundary": "Source-backed status only. Acknowledgement is not completion. Outbound messages and calls require Joris's app approval and an effects-ledger receipt; never initiate calls through the model tool.",
       "runtimes": ["openclaw"],
       "operations": {
         "brief.prepare": { "capability": "draft.create", "approval": "observe" },
@@ -128,9 +123,11 @@
         "commitment.update": { "capability": "task.update", "approval": "prepare" },
         "channels.inspect": { "capability": "investigation.run", "approval": "observe", "runtimes": ["openclaw"] },
         "message.prepare": { "capability": "draft.create", "approval": "prepare", "runtimes": ["openclaw"] },
-        "message.send": { "capability": "message.send", "approval": "execute" }
+        "message.send": { "capability": "message.send", "approval": "execute" },
+        "call.prepare": { "capability": "draft.create", "approval": "prepare", "runtimes": ["openclaw"] },
+        "call.inspect": { "capability": "investigation.run", "approval": "observe", "runtimes": ["openclaw"] }
       },
-      "tools": { "openclaw": ["nexus_brief_inspect", "communication_read", "outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "knowledge_search", "knowledge_get_document"] },
+      "tools": { "openclaw": ["nexus_brief_inspect", "communication_read", "outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "messaging_draft", "messaging_send", "signal_history_read", "frost_call", "knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["execution-contract"] },
       "handoffs": []
     },
@@ -150,13 +147,12 @@
     },
     "keeper": {
       "mandate": "Shared knowledge, memory and provenance: live source > Keeper fact > recall.",
-      "decisionBoundary": "Consolidate in background only. Preserve freshness, uncertainty and contradictions. Writes need native authority and app approval for lasting changes.",
+      "decisionBoundary": "Joris alone reviews memory proposals; agents only propose and never write Keeper facts. Preserve freshness, uncertainty and contradictions.",
       "runtimes": ["openclaw"],
       "operations": {
         "memory.search": { "capability": "memory.read", "approval": "observe" },
         "memory.hygiene_status": { "capability": "memory.read", "approval": "observe", "allowedTools": ["postgres__analyze_db_health", "postgres__list_schemas", "postgres__list_objects", "postgres__get_object_details"], "resultSchema": "memory-hygiene-status-v1" },
         "memory.propose": { "capability": "memory.propose", "approval": "prepare" },
-        "memory.write_approved": { "capability": "memory.write", "approval": "prepare" },
         "knowledge.consolidate": { "capability": "artifact.create", "approval": "prepare" }
       },
       "tools": { "openclaw": ["postgres.read", "workspace.memory", "skill_workshop", "keeper_semantic_search", "knowledge_search", "knowledge_get_document"] },

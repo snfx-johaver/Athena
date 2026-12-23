@@ -391,6 +391,25 @@ test('the actual Calls route explains a stock compliance refusal without exposin
   assert.match(result.message, /never automatically redial/);
   assert.doesNotMatch(JSON.stringify({ result, logged }), /provider-private-detail/);
 });
+test('Calls route refuses start until approval-receipt integration exists, before connecting to the Gateway', async () => {
+  let connects = 0;
+  const router = createFrostCallsRouter({
+    enabled: () => true,
+    connect: async () => { connects++; throw new Error('must not connect'); },
+    onError() {},
+  });
+  const result = await new Promise((resolve, reject) => {
+    const res = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; },
+      json(body) { resolve({ status: this.statusCode, ...body }); } };
+    router.handle({ method: 'POST', url: '/', body: { operation: 'start',
+      conversationId: randomUUID(), id: randomUUID(), revision: 'a'.repeat(64) } }, res,
+    error => reject(error || new Error('The Calls route did not respond')));
+  });
+  assert.equal(result.status, 503);
+  assert.equal(result.code, 'call-approval-receipt-unavailable');
+  assert.match(result.message, /app approval and durable effects-ledger receipts/);
+  assert.equal(connects, 0, 'a blocked call must not reach the provider gateway');
+});
 test('Calls route exposes safe actionable readiness and owning-agent errors', async () => {
   for (const [operation, remote, status, expected] of [
     ['readiness', 'calls-readiness-unavailable', 503, /plugin configuration/],
@@ -807,8 +826,9 @@ test('Calls widget renders review/live/results and authorizes no dial during mou
   assert.match(widget.element.textContent, /Fixture garage/);
   assert.equal(operations.includes('start'), false);
   const start = dom.button(widget.element, 'Start call');
-  assert.ok(start); assert.equal(start.disabled, false);
-  start.fire('click'); await settle(); assert.equal(operations.filter(operation => operation === 'start').length, 1);
+  assert.ok(start); assert.equal(start.disabled, true);
+  assert.match(widget.element.textContent, /durable effects-ledger receipts are connected/);
+  assert.equal(operations.filter(operation => operation === 'start').length, 0);
   widget.stop();
   assert.equal(calendarFile({ ...prepared, report: { outcome: 'completed', summary: 'Booked' } }), null);
   const calendar = calendarFile({ ...prepared, report: { outcome: 'completed', summary: 'Confirmed',

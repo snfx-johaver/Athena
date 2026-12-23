@@ -327,12 +327,12 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
   const lifecycle = [];
   const sessionId = crypto.randomUUID();
   const task = {
-    id: crypto.randomUUID(), correlation_id: crypto.randomUUID(), agent_id: 'main', runtime_id: 'openclaw',
+    id: crypto.randomUUID(), correlation_id: crypto.randomUUID(), agent_id: 'frost', runtime_id: 'openclaw',
     objective: 'Return exactly OK and nothing else', repository_context: {
       nativeAgent: { origin: ORIGIN, sessionSeed: 'inert-native-fixture', runId: crypto.randomUUID() },
     },
   };
-  task.repository_context.nativeAgent.sessionKey = sessionKeyFor('inert-native-fixture', 'main');
+  task.repository_context.nativeAgent.sessionKey = sessionKeyFor('inert-native-fixture', 'frost');
   const presentation = { type: presentationType, version: 1, widgetId: 'clock',
     ...(presentationType === 'widget.present' ? { behavior: ['open', 'focus'] } : {}),
     reason: 'runtime-request', source: 'openclaw',
@@ -359,7 +359,7 @@ function runtimeFixture({ tool = 'presentation_present_widget', wrongRun = false
       };
       if (method === 'chat.history') return { messages: [] };
       if (method === 'sessions.messages.subscribe') return {
-        subscribed: true, key: params.key, agentId: 'main',
+        subscribed: true, key: params.key, agentId: 'frost',
         approvalReplay: { sessionKey: params.key, updatedAtMs: 1, truncated: false, approvals: [] },
       };
       if (method === 'sessions.messages.unsubscribe') return { ok: true };
@@ -935,7 +935,7 @@ async function voiceTransportControl(source, native) {
     const dispatch = f.calls.find(call => call.method === 'chat.send').params;
     assert.equal(f.calls.some(call => call.method === 'agent'), false);
     assert.equal(dispatch.message, f.task.objective);
-    assert.equal(dispatch.agentId, 'main');
+    assert.equal(dispatch.agentId, 'frost');
     const presentations = f.lifecycle.filter(event => event.presentation);
     assert.equal(presentations.length, 1);
     const bound = bindNativePresentation(f.task, presentations[0].presentation, ['clock']);

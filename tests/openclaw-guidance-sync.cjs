@@ -148,7 +148,6 @@ End: confirm, say goodbye, report what was agreed & what's open.
     assert(sync.WORKING_GUIDANCE_INSTRUCTIONS.includes('Private recall is main-only'));
     assert.match(completeProjection, /^Source: FROST\.md$/m);
     assert(completeProjection.includes(`SHA256: ${complete[0].sha256}`));
-    assert(completeProjection.includes('Chat and voice bind to frost-voice on qwen3-4b-instruct-2507, thinking off'));
     assert(!completeProjection.includes('## How I work') && !completeProjection.includes('## Operating contract'),
       'The sectionless v4 canonical guidance is projected verbatim, not compacted');
     assert(completeProjection.includes('Native clicks and typing use action "act"'));

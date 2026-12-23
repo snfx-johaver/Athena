@@ -10,7 +10,7 @@ const { buildNativeCandidate, preservedPolicyPaths } = require('../integrations/
 const source = {
   agents: { ownership: 'explicit', defaults: { models: { 'github-copilot/auto': { agentRuntime: { id: 'copilot' } } } },
     entries: {
-      main: { identity: { name: 'Frost' }, tools: { profile: 'minimal', deny: ['snfx-unifi'] } },
+      frost: { identity: { name: 'Frost' }, tools: { profile: 'minimal', deny: ['snfx-unifi'] } },
       grid: { identity: { name: 'GRID' }, default: true, tools: { allow: ['unifi_network__read'] } },
     } },
   tools: { profile: 'messaging', allow: ['legacy'], byProvider: { old: { deny: ['*'] } },
@@ -32,6 +32,8 @@ const candidate = buildNativeCandidate(source);
 assert.deepEqual(source, before, 'source must be untouched');
 for (const key of ['auth', 'models', 'channels', 'mcp']) assert.deepEqual(candidate[key], source[key]);
 assert.deepEqual(candidate.plugins.allow, source.plugins.allow);
+assert.equal(candidate.agents.defaults.systemAgent.agentId, 'frost');
+assert.equal(candidate.talk.agentId, 'frost');
 assert.equal(candidate.skills, undefined, 'candidate does not invent the retired stock 11.10 Workshop key');
 for (const mode of ['off', 'propose', 'auto']) {
   const selected = structuredClone(source);
@@ -50,10 +52,10 @@ for (const mode of ['off', 'propose', 'auto']) {
   assert.deepEqual(buildNativeCandidate(legacy).skills, legacy.skills, 'caller-selected legacy policy remains unchanged');
 }
 assert.deepEqual(candidate.agents.defaults.models, source.agents.defaults.models);
-assert.equal(Object.hasOwn(candidate.agents.entries.main, 'default'), false);
+assert.equal(Object.hasOwn(candidate.agents.entries.frost, 'default'), false);
 assert.equal(Object.hasOwn(candidate.agents.entries.grid, 'default'), false);
 assert.deepEqual(candidate.agents.entries.grid.identity, source.agents.entries.grid.identity);
-assert.deepEqual(candidate.agents.entries.main.tools, source.agents.entries.main.tools);
+assert.deepEqual(candidate.agents.entries.frost.tools, source.agents.entries.frost.tools);
 assert.deepEqual(candidate.agents.entries.grid.tools, source.agents.entries.grid.tools);
 const localGenerationPolicies = {
   llama: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
@@ -72,12 +74,12 @@ disabledDiscovery.tools.toolSearch = { enabled: false, mode: 'directory' };
 assert.deepEqual(buildNativeCandidate(disabledDiscovery).tools.toolSearch, disabledDiscovery.tools.toolSearch);
 const unrestricted = structuredClone(source);
 delete unrestricted.tools;
-delete unrestricted.agents.entries.main.tools;
+delete unrestricted.agents.entries.frost.tools;
 delete unrestricted.agents.entries.grid.tools;
 const shared = buildNativeCandidate(unrestricted);
 assert.deepEqual(shared.tools, { profile: 'full', toolSearch: { enabled: true, mode: 'tools' },
   byProvider: localGenerationPolicies });
-assert.equal(shared.agents.entries.main.tools, undefined, 'No persona-specific route or allowlist is required');
+assert.equal(shared.agents.entries.frost.tools, undefined, 'No persona-specific route or allowlist is required');
 assert.equal(shared.agents.entries.grid.tools, undefined);
 const restrictive = structuredClone(source);
 restrictive.tools.alsoAllow = ['existing'];
@@ -89,18 +91,18 @@ assert.deepEqual(buildNativeCandidate(restrictive).tools,
     toolSearch: { enabled: true, mode: 'tools' } });
 assert.deepEqual(buildNativeCandidate(restrictive).agents.defaults.tools, restrictive.agents.defaults.tools);
 assert.deepEqual(preservedPolicyPaths(source), [
-  'agents.entries.grid.tools.allow', 'agents.entries.main.tools.deny',
-  'agents.entries.main.tools.profile', 'tools.allow', 'tools.byProvider', 'tools.profile',
+  'agents.entries.frost.tools.deny', 'agents.entries.frost.tools.profile',
+  'agents.entries.grid.tools.allow', 'tools.allow', 'tools.byProvider', 'tools.profile',
 ]);
 assert.equal(candidate.tools.elevated, undefined);
 assert.equal(candidate.agents.defaults.elevatedDefault, undefined);
 assert.equal(candidate.agents.defaults.subagents, undefined);
 const delegation = structuredClone(source);
 delegation.agents.defaults.subagents = { allowAgents: [], maxSpawnDepth: 2 };
-delegation.agents.entries.main.subagents = { allowAgents: ['main'], thinking: 'off' };
+delegation.agents.entries.frost.subagents = { allowAgents: ['frost'], thinking: 'off' };
 const delegated = buildNativeCandidate(delegation);
 assert.deepEqual(delegated.agents.defaults.subagents, delegation.agents.defaults.subagents);
-assert.deepEqual(delegated.agents.entries.main.subagents, delegation.agents.entries.main.subagents);
+assert.deepEqual(delegated.agents.entries.frost.subagents, delegation.agents.entries.frost.subagents);
 assert.deepEqual(candidate.tools.github, source.tools.github);
 assert.deepEqual(candidate.plugins.entries['snfx-unifi'].config,
   { ...source.plugins.entries['snfx-unifi'].config, authorityMode: 'frost-primary' });
@@ -122,7 +124,10 @@ for (const thinking of [undefined, 'off', 'high']) {
   if (thinking) configured.agents.defaults.models['llama/qwen3.8:27b-q4_K_M'].params.thinking = thinking;
   const rebuilt = buildNativeCandidate(configured);
   assert.deepEqual(rebuilt.models, configured.models, 'Provider models and output budgets are not rewritten');
-  assert.deepEqual(rebuilt.agents.defaults, configured.agents.defaults,
+  assert.deepEqual(rebuilt.agents.defaults, {
+    ...configured.agents.defaults,
+    systemAgent: { agentId: 'frost' },
+  },
     'Model defaults, fallback policy and explicit reasoning preferences remain native');
   assert.deepEqual(buildNativeCandidate(rebuilt), rebuilt);
 }
@@ -169,6 +174,14 @@ for (const invalid of [
   { agents: { entries: { grid: {} } } },
   { ...source, plugins: { entries: { test: { config: { $include: 'private.json' } } } } },
 ]) assert.throws(() => buildNativeCandidate(invalid));
+const legacyMain = structuredClone(source);
+legacyMain.agents.entries.main = legacyMain.agents.entries.frost;
+delete legacyMain.agents.entries.frost;
+const canonical = buildNativeCandidate(legacyMain);
+assert.deepEqual(Object.keys(canonical.agents.entries).sort(), ['frost', 'grid']);
+assert.deepEqual(canonical.agents.entries.frost, legacyMain.agents.entries.main);
+assert.throws(() => buildNativeCandidate({ ...source, agents: { ...source.agents,
+  entries: { ...source.agents.entries, main: {} } } }), /one canonical/);
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-native-candidate-'));
 const input = path.join(dir, 'source.json');
@@ -179,7 +192,7 @@ try {
   fs.writeFileSync(input, JSON.stringify(source));
   const created = run();
   assert.equal(created.status, 0, created.stderr);
-  assert.match(created.stderr, /agents\.entries\.main\.tools\.deny/);
+  assert.match(created.stderr, /agents\.entries\.frost\.tools\.deny/);
   assert.doesNotMatch(created.stderr, /private-fixture|credentialFiles|network\.json/);
   assert.deepEqual(JSON.parse(fs.readFileSync(output)), candidate);
   assert.notEqual(run().status, 0, 'existing output cannot be replaced');
