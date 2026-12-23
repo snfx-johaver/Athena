@@ -2333,14 +2333,15 @@
           <div class="content-block">
             <h3>Agent Execution</h3>
             <div class="form-group">
-              <label for="set-runtime-routing-mode">Global model routing</label>
+              <label for="set-runtime-routing-mode">Future model routing preference</label>
               <select id="set-runtime-routing-mode" class="input">
-                <option value="local">Local (default)</option>
+                <option value="">Not set</option>
+                <option value="local">Local</option>
                 <option value="frontier">Frontier</option>
               </select>
-              <small class="form-hint">Applies globally to all agents and conversations. FORGE remains frontier.</small>
+              <small class="form-hint">Saved preference only. It does not change model routing; no runtime consumer is connected.</small>
             </div>
-            <button type="button" class="btn btn-primary" id="save-runtime-routing-mode-btn">Save Model Routing</button>
+            <button type="button" class="btn btn-primary" id="save-runtime-routing-mode-btn">Save Preference</button>
             <div id="runtime-routing-mode-status" class="status-msg" role="status" aria-live="polite"></div>
             <label class="checkbox-label">
               <input type="checkbox" id="set-background-tasks" checked />
@@ -2679,7 +2680,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=5"></script>
   <script src="/js/frost/forgeBoard.js?v=2"></script>
-  <script src="/js/admin.js?v=195"></script>
+  <script src="/js/admin.js?v=196"></script>
   <script src="/js/keeper-discovery-admin.js?v=7"></script>
   <script src="/js/keeper-review.js?v=1"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=5"></script>

@@ -997,21 +997,6 @@ function normalizeSettingsStore(settings) {
     delete normalized.gaId;
     changed = true;
   }
-  if (normalized.integrations) {
-    const retiredKeys = [
-      'cloudProvider', 'aiProviderName', 'voiceChatProvider', 'localaiPipelineModel',
-      'localaiChatModel', 'openaiModel', 'anthropicApiKey', 'anthropicModel',
-      'copilotEnabled', 'copilotUrl', 'copilotToken', 'hermesEnabled', 'hermesUrl',
-      'hermesApiKey', 'hermesTimeoutMs', 'mcpEnabledProviders', 'mcpDefaultEnabled',
-      'mcpTimeoutMs', 'webSearchDefaultEnabled', 'localaiVadModel',
-    ];
-    for (const key of retiredKeys) {
-      if (Object.prototype.hasOwnProperty.call(normalized.integrations, key)) {
-        delete normalized.integrations[key];
-        changed = true;
-      }
-    }
-  }
   return { settings: normalized, changed };
 }
 
@@ -8666,7 +8651,6 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     browserWorkerCutoverEnabled: isBrowserWorkerCutoverEnabled(),
     nativeAgentModeEnabled: process.env.SNFX_NATIVE_AGENT_MODE_ENABLED !== 'false',
     backgroundTasksEnabled: isBackgroundTasksEnabled(settings),
-    runtimeMode: settings.frost?.runtimeMode === 'frontier' ? 'frontier' : 'local',
   });
 });
 

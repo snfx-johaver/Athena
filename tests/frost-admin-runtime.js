@@ -295,6 +295,99 @@ async function main() {
   await save();
   assert.throws(() => assert.equal(saves.length, expectedSaves),
     'Planted missing-load guard must fail the no-write acceptance');
+
+  const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const normalizeStart = server.indexOf('function normalizeSettingsStore(settings) {');
+  const normalizeEnd = server.indexOf('\nfunction publicGaId(', normalizeStart);
+  const getStart = server.indexOf("app.get('/api/admin/settings'");
+  const getEnd = server.indexOf("app.put('/api/admin/settings'", getStart);
+  assert.ok(normalizeStart >= 0 && normalizeEnd > normalizeStart && getStart >= 0 && getEnd > getStart);
+  let stored = {
+    gaId: 'fixture-ga',
+    integrations: {
+      ...retired, cloudProvider: 'openclaw', webSearchDefaultEnabled: true,
+      webSearchAutoDefaultMigrated: true, openclawEnabled: true,
+    },
+  };
+  const originalIntegrations = structuredClone(stored.integrations);
+  let settingsGet;
+  let writes = 0;
+  let result;
+  const settingsContext = vm.createContext({
+    app: { get: (_route, ...handlers) => { settingsGet = handlers.at(-1); } },
+    requireAuth() {}, readJSON: () => structuredClone(stored),
+    persistSettingsForRequest: async (_req, _res, value) => {
+      stored = structuredClone(value); writes++; return true;
+    },
+    instancePresentationSettings: null, redactSettingsCredentials: value => value,
+    siteTime: { resolve: () => ({}) },
+    logger: { DEFAULT_VOICE_TEXT_RETENTION_DAYS: 30, validateVoiceTextRetentionDays: value => value },
+    console,
+  });
+  vm.runInContext(server.slice(normalizeStart, normalizeEnd), settingsContext);
+  vm.runInContext(server.slice(getStart, getEnd), settingsContext);
+  await settingsGet({}, { json: value => { result = value; }, status: () => { throw new Error('Unexpected GET failure'); } });
+  assert.equal(writes, 1, 'Exercise normalization through the persisting GET path');
+  assert.deepEqual(stored.integrations, { ...originalIntegrations, gaId: 'fixture-ga' },
+    'Normalization must preserve existing runtime integrations when it writes another migration');
+  assert.equal(result.integrations.cloudProvider, 'openclaw');
+  await settingsGet({}, { json: value => { result = value; }, status: () => { throw new Error('Unexpected GET failure'); } });
+  assert.equal(writes, 1, 'A subsequent GET must not rewrite preserved settings');
+
+  const handlerStart = source.indexOf("  document.getElementById('save-background-tasks-btn').addEventListener");
+  const handlerEnd = source.indexOf('\n  // ---- INFRASTRUCTURE / SYSTEMS LINK EDITOR ----', handlerStart);
+  assert.ok(handlerStart >= 0 && handlerEnd > handlerStart);
+  const handlers = new Map();
+  const controlElements = new Map();
+  const control = id => {
+    if (!controlElements.has(id)) controlElements.set(id, {
+      value: '', checked: false, textContent: '', className: '',
+      addEventListener(event, handler) {
+        assert.equal(event, 'click');
+        if (!handlers.has(id)) handlers.set(id, []);
+        handlers.get(id).push(handler);
+      },
+    });
+    return controlElements.get(id);
+  };
+  const requests = [];
+  let preference = 'local';
+  let background = true;
+  let readbackPreference = () => preference;
+  const routingContext = vm.createContext({
+    document: { getElementById: control }, headers: () => ({}),
+    fetch: async (url, options = {}) => {
+      requests.push({ url, method: options.method || 'GET' });
+      if (options.method === 'PUT') {
+        const frost = JSON.parse(options.body).frost;
+        if (Object.hasOwn(frost, 'runtimeMode')) preference = frost.runtimeMode;
+        if (Object.hasOwn(frost, 'backgroundTasks')) background = frost.backgroundTasks;
+        return { ok: true, json: async () => ({ success: true }) };
+      }
+      if (url === '/api/admin/settings') return { ok: true, json: async () => ({ frost: { runtimeMode: readbackPreference() } }) };
+      if (url === '/api/ai/config') return { ok: true, json: async () => ({ backgroundTasksEnabled: background }) };
+      throw new Error('Unexpected URL: ' + url);
+    },
+  });
+  vm.runInContext(source.slice(handlerStart, handlerEnd), routingContext);
+  assert.equal(handlers.get('save-runtime-routing-mode-btn')?.length, 1, 'Routing handler is registered on initialization');
+  control('set-runtime-routing-mode').value = 'frontier';
+  await handlers.get('save-runtime-routing-mode-btn')[0]();
+  assert.equal(preference, 'frontier');
+  assert.match(control('runtime-routing-mode-status').textContent, /Model routing is unchanged/);
+  assert.deepEqual(requests.map(request => request.url), ['/api/admin/settings', '/api/admin/settings']);
+  control('set-background-tasks').checked = false;
+  await handlers.get('save-background-tasks-btn')[0]();
+  await handlers.get('save-background-tasks-btn')[0]();
+  assert.equal(handlers.get('save-runtime-routing-mode-btn').length, 1, 'Background saves must not register routing handlers');
+  readbackPreference = () => 'local';
+  await handlers.get('save-runtime-routing-mode-btn')[0]();
+  assert.match(control('runtime-routing-mode-status').textContent, /did not match readback/);
+  control('set-runtime-routing-mode').value = '';
+  const previousRequests = requests.length;
+  await handlers.get('save-runtime-routing-mode-btn')[0]();
+  assert.equal(requests.length, previousRequests, 'An unset preference cannot be saved');
+  assert.match(control('runtime-routing-mode-status').textContent, /Choose a preference/);
   console.log('Frost Admin runtime evidence, loaded-form gating, retained settings and planted failure controls passed.');
 }
 

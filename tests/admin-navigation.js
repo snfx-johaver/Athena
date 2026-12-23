@@ -299,7 +299,7 @@ test('Twilio and the phone widget remain native-owned and do not acquire ATHENA 
   assert.match(router, /agentId: 'frost-voice'/);
   assert.match(router, /agentId: 'frost-mind'/);
   assert.match(serverSource, /talkAgentId = 'frost-voice'/);
-  assert.match(serverSource, /runtimeMode: settings\.frost\?\.runtimeMode === 'frontier' \? 'frontier' : 'local'/);
+  assert.doesNotMatch(serverSource, /runtimeMode: settings\.frost\?\.runtimeMode/);
   assert.match(serverSource, /Talk agent is not frost-voice/);
 });
 

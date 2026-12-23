@@ -4319,7 +4319,7 @@
     timezone.value = timeSettings.siteTimeZone;
     document.getElementById('set-time-format').value = timeSettings.siteTimeFormat;
     document.getElementById('set-accent').value = settings.accentColor || '#6c63ff';
-    const runtimeMode = config.runtimeMode === 'frontier' ? 'frontier' : 'local';
+    const runtimeMode = ['local', 'frontier'].includes(settings.frost?.runtimeMode) ? settings.frost.runtimeMode : '';
     document.getElementById('set-runtime-routing-mode').value = runtimeMode;
 
     // Feature defaults
@@ -4345,31 +4345,6 @@
         body: JSON.stringify({ frost: { backgroundTasks: enabled } }),
       });
 
-      document.getElementById('save-runtime-routing-mode-btn').addEventListener('click', async () => {
-        const statusEl = document.getElementById('runtime-routing-mode-status');
-        const runtimeMode = document.getElementById('set-runtime-routing-mode').value;
-        statusEl.textContent = 'Saving...';
-        try {
-          const response = await fetch('/api/admin/settings', {
-            method: 'PUT',
-            headers: headers(),
-            body: JSON.stringify({ frost: { runtimeMode } }),
-          });
-          const result = await response.json();
-          if (!response.ok || result.success !== true || result.ignored?.length) {
-            throw new Error(result.error || 'Global model routing was not saved');
-          }
-          const readback = await fetch('/api/ai/config', { headers: headers(), cache: 'no-store' });
-          if (!readback.ok) throw new Error('Setting saved, but readback failed');
-          const config = await readback.json();
-          if (config.runtimeMode !== runtimeMode) throw new Error('Saved global routing value did not match readback');
-          statusEl.textContent = `Global model routing set to ${runtimeMode}.`;
-          statusEl.className = 'status-msg success';
-        } catch (error) {
-          statusEl.textContent = error.message || 'Global model routing could not be confirmed';
-          statusEl.className = 'status-msg error';
-        }
-      });
       const result = await response.json();
       if (!response.ok || result.success !== true || result.ignored?.length) {
         throw new Error(result.error || 'Background Tasks setting was not saved');
@@ -4384,6 +4359,33 @@
       statusEl.className = 'status-msg success';
     } catch (error) {
       statusEl.textContent = error.message || 'Background Tasks setting could not be confirmed';
+      statusEl.className = 'status-msg error';
+    }
+  });
+
+  document.getElementById('save-runtime-routing-mode-btn').addEventListener('click', async () => {
+    const statusEl = document.getElementById('runtime-routing-mode-status');
+    const runtimeMode = document.getElementById('set-runtime-routing-mode').value;
+    statusEl.textContent = 'Saving...';
+    try {
+      if (!['local', 'frontier'].includes(runtimeMode)) throw new Error('Choose a preference before saving');
+      const response = await fetch('/api/admin/settings', {
+        method: 'PUT',
+        headers: headers(),
+        body: JSON.stringify({ frost: { runtimeMode } }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true || result.ignored?.length) {
+        throw new Error(result.error || 'Routing preference was not saved');
+      }
+      const readback = await fetch('/api/admin/settings', { headers: headers(), cache: 'no-store' });
+      if (!readback.ok) throw new Error('Preference saved, but readback failed');
+      const settings = await readback.json();
+      if (settings.frost?.runtimeMode !== runtimeMode) throw new Error('Saved routing preference did not match readback');
+      statusEl.textContent = 'Preference saved. Model routing is unchanged.';
+      statusEl.className = 'status-msg success';
+    } catch (error) {
+      statusEl.textContent = error.message || 'Routing preference could not be confirmed';
       statusEl.className = 'status-msg error';
     }
   });
