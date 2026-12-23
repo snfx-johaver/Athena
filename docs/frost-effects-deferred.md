@@ -26,13 +26,13 @@ source-retention and non-atomic Google-delete warnings.
 ## Deferred and unqualified paths
 
 - Unknown To Do, Contacts and mail effects have no service-specific provider
-  history reconciler in this change. Do not retry them. Owner resolution belongs
-  to the separate locked-effect Admin work in #934; until that work is available,
-  the rows remain conservatively locked.
+  history reconciler in this change. Do not retry them. The owner can record a
+  verified manual decision in the locked-effect Admin view; the decision never
+  resends the effect.
 - Calls history now projects the scoped ledger action, idempotency key, state and
   verified Twilio Call SID. The native call UUID is not a Twilio SID. Calls with
   an attempting or unknown ledger row cannot be restarted or removed; the Admin
-  resolution in #934 records the owner's decision but never resends the call.
+  resolution records the owner's decision but never resends the call.
 - Signal and WhatsApp adapters expose a source-accepted response and, where
   supplied, a message ID; they do not expose provider delivery confirmation.
   Messaging sends therefore remain `unknown` and locked, even after source
@@ -50,6 +50,6 @@ source-retention and non-atomic Google-delete warnings.
 - No live provider mutation, payment request or external send was used for
   validation.
 
-The calls and messaging adapters use #934's separate service-scoped bridge
-credentials and owner resolution UI. This work reads Calls through the calls
-scope and does not widen or repurpose either bearer.
+The calls and messaging adapters use separate service-scoped bridge credentials
+and the owner resolution UI. Calls history reads through the calls scope and
+does not widen or repurpose either bearer.
