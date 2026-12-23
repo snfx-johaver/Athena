@@ -1,8 +1,10 @@
 # Frost Reference Architecture
 
-Source: the supplied `Frost Option B` reference architecture and build prompt dated
-23-12-2026. This document records the provenance and reconcileable planning
-principles only. It is not the binding target and is not a deployment inventory.
+Source: the supplied `Frost Option B` proposed alternative/reference architecture
+and build prompt dated 23-12-2026. The user requested this Option B design as a
+target, but it is not the current binding implementation and is not a deployment
+inventory. This document preserves its proposed principles alongside the explicit
+conflict below.
 
 The live authority for current behavior is `AGENTS.md`, the repository
 implementation, and `docs/architecture/frost-target-architecture.md`. Hostnames,
@@ -41,9 +43,9 @@ private runtime configuration, never in shared documentation.
 
 ## Supplied-reference reconciliation
 
-The supplied reference contains several one-model or combined-agent statements
-that are not the binding current design. It is preserved here as provenance,
-not as current authority.
+The supplied reference is a proposed alternative/reference containing several
+one-model or combined-agent statements. The user requested it as a target, but
+it is preserved here as a proposal, not as current authority.
 
 The irreconcilable fidelity issue is specific:
 
