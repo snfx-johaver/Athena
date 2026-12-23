@@ -7,9 +7,9 @@ and normal tool, memory and approval policies unchanged.
 Use `frost_call` to prepare a compact brief with a real, resolved international
 destination number and only authorized facts. Missing dates, reservation name,
 callback number or other consequential details are questions, not safe guesses.
-Read the prepared brief and its revision before starting. If the user explicitly
-asked for this exact call and supplied the consequential details, start once
-without another confirmation; otherwise show the Calls review and Start control.
+Show the prepared brief and its revision in the Calls widget for user review.
+The model tool cannot start a call. Never treat a request or a prepared brief
+as approval.
 An unconfirmed initiation must never be automatically retried, including after a
 refresh, timeout or Gateway restart. Inspect native and carrier status first.
 
