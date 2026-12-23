@@ -66,6 +66,15 @@ ok(typeof declared === 'string' && /^\d+\.\d+\.\d+$/.test(declared),
   'package.json declares a plain semver version',
   `got ${JSON.stringify(declared)}`);
 
+const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+ok(lock.version === declared && lock.packages?.['']?.version === declared,
+  'package-lock.json root versions match package.json',
+  `package=${declared}, lock=${lock.version}, lock root=${lock.packages?.['']?.version}`);
+
+const releaseConfig = JSON.parse(fs.readFileSync(path.join(ROOT, '.versionrc'), 'utf8'));
+ok(releaseConfig.bumpFiles?.some(file => file.filename === 'package-lock.json' && file.type === 'json'),
+  'release tooling updates the package lock with the package version');
+
 // --- the tags ---------------------------------------------------------------
 function parse(v) {
   const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v);
