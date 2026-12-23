@@ -1816,7 +1816,7 @@ function memoryRepository() {
     }, 'owner');
     assert.strictEqual(created.ok, true);
     assert.strictEqual(created.task.repository_context.chatModel, 'github-copilot/gpt-5-mini');
-    assert.deepStrictEqual(validations, [{ model: 'github-copilot/gpt-5-mini', agent: 'main' }]);
+    assert.deepStrictEqual(validations, [{ model: 'github-copilot/gpt-5-mini', agent: 'frost' }]);
     const before = repository.tasks.size;
     const rejected = await service.createTask({
       objective: 'Explain a musical scale', model: 'unknown/model',
