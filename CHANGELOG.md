@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.137.0](https://github.com/snfx-johaver/Athena/compare/v5.136.5...v5.137.0) (2026-12-23)
+
+
+### Added
+
+* expose widget controls to native personas ([#936](https://github.com/snfx-johaver/Athena/issues/936)) ([e5f5c7a](https://github.com/snfx-johaver/Athena/commit/e5f5c7a5c7680f554a6aff4d8a3e42b7cf608b68))
+
 ## [5.136.5](https://github.com/snfx-johaver/Athena/compare/v5.136.4...v5.136.5) (2026-12-23)
 
 
