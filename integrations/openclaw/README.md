@@ -1634,8 +1634,8 @@ The output must not already exist. The pure API is
 It leaves input untouched, is idempotent, and preserves parent-provided fresh
 workspace/agentDir pointers. The measured schema is OpenClaw 2026.9.8
 build17c8d17: `agents.entries` is an object keyed by agent ID, **not**
-`agents.list`. A `frost` entry must exist, or a legacy `main` entry is renamed
-to `frost`; providing both is rejected.
+`agents.list`. A `frost` entry must exist, a legacy `main` entry can be renamed,
+or a supported split configuration can be migrated as described below.
 
 The candidate preserves other identities and model/provider definitions (including
 existing native provider and GitHub Copilot runtime mappings), auth profiles, MCP
@@ -1657,6 +1657,27 @@ one persona's grants into other identities. Candidate generation preserves
 each service's exact per-agent Graph policy; no cross-identity grant-union
 helper is provided. GitHub, M365, messaging and device integrations are not
 read-only products merely because an acceptance check exercises only reads.
+
+For the retired split, the offline candidate accepts exactly `frost-mind`,
+`frost-voice` and the six persona entries, with the six-persona spawn allowlist,
+`llama`-provider Qwen3.8-27B without fallback, Forge on the explicit frontier
+model without fallback, and a tool-denied, memory-disabled voice agent. It
+retains the mind's workspace, agent directory, model and tool policy as Frost,
+maps explicit split channel bindings and the known active-memory agent list,
+and bounds subagent concurrency and depth to one. A missing agent, conflicting
+identity, unexpected Talk/system binding, nontrivial voice authority, changed
+model, ambiguous policy or other unresolved retired-agent reference is rejected
+instead of guessed. The source and external workspace files are never modified.
+
+This is a **candidate, not a complete installation migration**. Preserving the
+old tool policies can leave Frost's direct HA access or NEXUS's communication
+grants absent; no privileges are silently added. Before any separately approved
+apply, qualify the candidate against the installed OpenClaw schema and actual
+private configuration and local provider endpoint, review those grants, provision the exact Option B
+workspace guidance without overwriting private data, and reconcile existing
+sessions, credentials, schedules and agent-specific state. The old voice
+workspace, provider and assets are not deleted by this tool. No live cutover or
+receipt-backed calls are implied by a successful candidate.
 
 ### Skills and capability composition
 
