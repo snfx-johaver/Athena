@@ -3,7 +3,7 @@
 /*
  * Two related facts about dead front-end code, locked in.
  *
- * FIRST: eight files under public/ were reachable from no page at all -
+ * FIRST: eleven files under public/ were reachable from no page at all -
  * public/js/FoxHead.js, public/js/theme.js, and six public/ui/animations/*.js
  * ES modules. The modules were a third parallel implementation of the same
  * three effects (snow, bubbles, jellyfish). They were deleted after a live
@@ -58,12 +58,15 @@ const DELETED = [
   'public/ui/animations/jellyfish.js',
   'public/ui/animations/helix.js',
   'public/ui/animations/particleSwirl.js',
+  'public/js/frost/agentVisuals.js',
+  'public/audio/frost-ack-en.mp3',
+  'public/audio/frost-ack-nl.mp3',
 ];
 
 const PAGES = ['public/index.html', 'public/admin/index.html'];
 
 // ---------------------------------------------------------------------------
-section('1. the eight unreachable files are gone and stay gone');
+section('1. the eleven unreachable files are gone and stay gone');
 
 for (const rel of DELETED) {
   ok(`${rel} is deleted`, !exists(rel), 'it was reachable from no page; if it is needed, load it from one');
