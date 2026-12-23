@@ -136,11 +136,15 @@ for (const thinking of [undefined, 'off', 'high']) {
   if (thinking) configured.agents.defaults.models['llama/qwen3.8:27b-q4_K_M'].params.thinking = thinking;
   const rebuilt = buildNativeCandidate(configured);
   assert.deepEqual(rebuilt.models, configured.models, 'Provider models and output budgets are not rewritten');
-  assert.deepEqual(rebuilt.agents.defaults, {
-    ...configured.agents.defaults,
-    systemAgent: { agentId: 'frost' },
-  },
-    'Model defaults, fallback policy and explicit reasoning preferences remain native');
+  assert.deepEqual(rebuilt.agents.defaults.model, { primary: 'llama/frost-live', fallbacks: [] });
+  assert.deepEqual(rebuilt.agents.defaults.utilityModel, { primary: 'llama/frost-live', fallbacks: [] });
+  assert.deepEqual(rebuilt.agents.defaults.subagents.model,
+    { primary: 'llama/frost-bg', fallbacks: [] });
+  assert.deepEqual(rebuilt.agents.defaults.models['llama/frost-live'].params.extraBody, { id_slot: 0 });
+  assert.deepEqual(rebuilt.agents.defaults.models['llama/frost-bg'].params.extraBody, { id_slot: 1 });
+  assert.equal(rebuilt.agents.defaults.systemAgent.agentId, 'frost');
+  assert.ok(rebuilt.agents.defaults.models['llama/qwen3.8:27b-q4_K_M'],
+    'Existing provider model params remain native');
   assert.deepEqual(buildNativeCandidate(rebuilt), rebuilt);
 }
 assert.deepEqual(local, localBefore, 'source model configuration is untouched');
@@ -198,6 +202,9 @@ assert.throws(() => buildNativeCandidate({ ...source, agents: { ...source.agents
 const split = structuredClone(source);
 const personas = ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
 split.agents.defaults.model = { primary: 'llama/qwen3.8-27b', fallbacks: [] };
+split.models.providers.llama.models = [{
+  id: 'qwen3.8-27b', name: 'Qwen 27B', contextWindow: 32768, maxTokens: 1024,
+}];
 split.agents.defaults.systemAgent = { agentId: 'frost-mind', fixture: true };
 split.agents.defaults.subagents = { maxConcurrent: 2, maxSpawnDepth: 2, thinking: 'off' };
 delete split.agents.entries.frost;
@@ -228,10 +235,22 @@ assert.deepEqual(split, splitBefore, 'split source is not mutated');
 assert.deepEqual(Object.keys(migrated.agents.entries).sort(), ['frost', ...personas].sort());
 assert.deepEqual(migrated.agents.entries.frost, {
   ...split.agents.entries['frost-mind'],
+  model: { primary: 'llama/frost-live', fallbacks: [] },
+  utilityModel: { primary: 'llama/frost-live', fallbacks: [] },
   subagents: { ...split.agents.entries['frost-mind'].subagents, requireAgentId: true },
 });
-assert.deepEqual(migrated.agents.defaults.subagents,
-  { ...split.agents.defaults.subagents, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true });
+assert.deepEqual(migrated.agents.defaults.subagents, {
+  ...split.agents.defaults.subagents, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true,
+  model: { primary: 'llama/frost-bg', fallbacks: [] },
+});
+assert.deepEqual(migrated.agents.defaults.model, { primary: 'llama/frost-live', fallbacks: [] });
+assert.deepEqual(migrated.agents.defaults.utilityModel, { primary: 'llama/frost-live', fallbacks: [] });
+assert.deepEqual(migrated.agents.defaults.models['llama/frost-live'].params.extraBody, { id_slot: 0 });
+assert.deepEqual(migrated.agents.defaults.models['llama/frost-bg'].params.extraBody, { id_slot: 1 });
+for (const id of personas.filter(id => id !== 'forge')) {
+  assert.deepEqual(migrated.agents.entries[id].model, { primary: 'llama/frost-bg', fallbacks: [] }, id);
+  assert.deepEqual(migrated.agents.entries[id].utilityModel, { primary: 'llama/frost-bg', fallbacks: [] }, id);
+}
 assert.deepEqual(migrated.agents.defaults.systemAgent, { agentId: 'frost', fixture: true });
 assert.deepEqual(migrated.talk, { agentId: 'frost', provider: 'existing' });
 assert.deepEqual(migrated.bindings.map(binding => binding.agentId), ['frost', 'frost', 'grid']);

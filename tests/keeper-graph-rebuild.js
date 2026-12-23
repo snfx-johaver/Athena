@@ -603,12 +603,13 @@ async function main() {
     fetchImpl: async (url, options) => {
       assert.equal(new URL(url).pathname, '/v1/chat/completions');
       calls.push(JSON.parse(options.body));
-      return { ok: true, json: async () => ({ model: 'qwen3.8-27b',
+      return { ok: true, json: async () => ({ model: 'frost-bg',
         choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(graph) } }] }) };
     } });
   await extractor(sources, new AbortController().signal);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].model, 'qwen3.8-27b');
+  assert.equal(calls[0].model, 'frost-bg');
+  assert.equal(calls[0].id_slot, 1);
   assert.equal(calls[0].reasoning_effort, 'xhigh');
   assert.equal(calls[0].max_tokens, 1024);
   assert.equal(Object.hasOwn(calls[0], 'tools'), false);
