@@ -45,9 +45,17 @@ function buildNativeCandidate(source) {
   const agents = object(candidate.agents, 'agents');
   if (Object.hasOwn(agents, 'list')) throw new Error('Use native agents.entries, not legacy agents.list');
   const entries = object(agents.entries, 'agents.entries');
-  object(entries.main, 'agents.entries.main');
+  if (Object.hasOwn(entries, 'main')) {
+    if (Object.hasOwn(entries, 'frost')) throw new Error('Use one canonical agents.entries.frost identity');
+    entries.frost = entries.main;
+    delete entries.main;
+  }
+  object(entries.frost, 'agents.entries.frost');
   agents.ownership = 'explicit';
   agents.defaults = object(agents.defaults || {}, 'agents.defaults');
+  agents.defaults.systemAgent = { ...object(agents.defaults.systemAgent || {}, 'agents.defaults.systemAgent'),
+    agentId: 'frost' };
+  candidate.talk = { ...object(candidate.talk || {}, 'talk'), agentId: 'frost' };
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);
     delete entry.default; // explicit ownership rejects legacy default markers; main is the native default id

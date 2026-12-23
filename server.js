@@ -530,7 +530,7 @@ const copilotAuthManager = createCopilotAuthManager({
   connect: ({ admin = true } = {}) => connectGateway({
     env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version, admin,
   }),
-  agentId: 'main',
+  agentId: 'frost',
   uiUrl: process.env.OPENCLAW_CONTROL_UI_URL || '',
   onError: ({ code }) => logger.warn('app', 'Copilot account management failed', { code }),
 });
@@ -2088,7 +2088,7 @@ for (const admin of [false, true]) {
 }
 app.use('/api/frost/code', requireAuth, verifyCsrfUnsafe, createCodeWorkspaceRouter({
   enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
-  loadModels: signal => loadOpenclawModels({ env: getGatewayEnv(), agentId: 'main', signal }),
+  loadModels: signal => loadOpenclawModels({ env: getGatewayEnv(), agentId: 'forge', signal }),
   workspace: createCodeWorkspace({
     enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
     readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
@@ -4489,7 +4489,7 @@ async function recoverKeeperDiscoveryTimeout(req, res, next) {
     res.json(await keeperContentDiscovery.recoverManualTimeout(PRIVATE_KEEPER_OWNER, req.params.runId,
       async runId => {
         const result = await runOpenclawConversation({
-          env: getGatewayEnv(), reservedRunId: runId, sessionId: `keeper-manual-discovery-${runId}`,
+          env: getGatewayEnv(), reservedRunId: runId, sessionId: `keeper-manual-discovery-${runId}`, agentId: 'keeper',
           clientVersion: pkg.version, timeoutMs: 5000, nativeAction: { kind: 'keeper-discovery-timeout' },
         });
         return result.ok ? result.keeperTimeoutEvidence : null;
@@ -4505,7 +4505,7 @@ app.put('/api/admin/architecture/discovery/run', requireAuth, moduleAdministrato
   try {
     const result = await keeperContentDiscovery.runManual(PRIVATE_KEEPER_OWNER, ({ runId, onLifecycleEvent }) =>
       runOpenclawConversation({
-        env: getGatewayEnv(), reservedRunId: runId, sessionId: `keeper-manual-discovery-${runId}`,
+        env: getGatewayEnv(), reservedRunId: runId, sessionId: `keeper-manual-discovery-${runId}`, agentId: 'keeper',
         clientVersion: pkg.version, timeoutMs: MANUAL_NATIVE_TIMEOUT_MS,
         messages: [{ role: 'user', content: nativeContentDiscoveryMessage({ manual: true }) }],
         onLifecycleEvent,

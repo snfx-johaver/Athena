@@ -288,7 +288,8 @@ check('catalogue read actions execute only through their strict operation schema
       source_requirement: 'completed-specialist-task',
       target_agent: 'keeper',
       operation: 'memory.propose',
-      durable_write_operation: 'memory.write_approved',
+      reviewer: 'Joris',
+      durable_write_operation: null,
       durable_write_requires_approval: true,
       external_execution: false,
       evidence_types: ['task_event', 'task_artifact', 'board'],
@@ -318,6 +319,7 @@ check('catalogue read actions execute only through their strict operation schema
     assert.ifError(normalized.error);
     assert.strictEqual(normalized.workflow.externalExecution, false);
     assert.strictEqual(normalized.workflow.approvalState, 'required');
+    assert.strictEqual(normalized.workflow.durableWriteRequiresOwnerReview, true);
     assert.match(normalized.workflow.fingerprint, /^[a-f0-9]{64}$/);
     const task = taskInputForProposal(normalized.workflow, {
       id: normalized.workflow.sourceTaskId,
@@ -551,8 +553,8 @@ check('routes boards by explicit producer-owned runtime metadata', () => {
 check('Do it now freezes exact scope and preserves the user comment', () => {
   const prepared = actions.prepareActionRequest({
     board: board({
-      slug: 'openclaw-envoy-activity',
-      agent_key: 'atlas',
+      slug: 'openclaw-nexus-messages',
+      agent_key: 'nexus',
       metadata: { action_runtime: 'openclaw' },
     }),
     item: item({
@@ -660,8 +662,8 @@ check('message.send refuses approval without exact target and content', () => {
 check('message.send rejects producer fields outside its exact schema', () => {
   const prepared = actions.prepareActionRequest({
     board: board({
-      slug: 'openclaw-envoy-activity',
-      agent_key: 'atlas',
+      slug: 'openclaw-nexus-messages',
+      agent_key: 'nexus',
       metadata: { action_runtime: 'openclaw' },
     }),
     item: item({

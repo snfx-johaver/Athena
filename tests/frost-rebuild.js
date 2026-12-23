@@ -153,15 +153,15 @@ check('native candidate preserves Workshop policy without changing other skill s
 
 check('personas compose context without tool authority or worker claims', () => {
   const result = personaContext(['hearth', 'grid']);
-  assert.equal(result.reasoningOwner, 'frost-mind');
+  assert.equal(result.reasoningOwner, 'frost');
   assert.equal(result.grantsAuthority, false);
   assert.deepEqual(result.personas.map(persona => persona.name), ['HEARTH', 'GRID']);
   assert.equal(PERSONAS.length, 6);
   assert.deepEqual(MERGED_OWNERS, { sentinel: 'grid', echo: 'grid', curator: 'hearth', aureus: 'hearth',
     pulse: 'hearth', envoy: 'atlas' });
-  assert.ok(PERSONAS.find(persona => persona.id === 'hearth').method.includes(
-    "Home Assistant is reached by HEARTH and by ATHENA's deterministic household fast path; no other agent."));
-  assert.match(PERSONAS.find(persona => persona.id === 'atlas').method, /mail, calendar and communication sources within existing authority/);
+  assert.match(PERSONAS.find(persona => persona.id === 'hearth').method, /Frost handles simple authorized Home Assistant reads/);
+  assert.match(PERSONAS.find(persona => persona.id === 'atlas').method, /Messaging and calls belong to NEXUS/);
+  assert.match(PERSONAS.find(persona => persona.id === 'nexus').method, /effects-ledger receipt/);
   assert(Object.isFrozen(result.personas[0]));
   assert.throws(() => personaContext(['grid', 'grid']), /distinct/);
   assert.throws(() => personaContext(['invented']), /Unknown/);
