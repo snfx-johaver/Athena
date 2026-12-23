@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.137.1](https://github.com/snfx-johaver/Athena/compare/v5.137.0...v5.137.1) (2026-12-23)
+
+
+### Fixed
+
+* **calls:** require user review before dialing ([#937](https://github.com/snfx-johaver/Athena/issues/937)) ([a3acb11](https://github.com/snfx-johaver/Athena/commit/a3acb115cbdc0ee03e0c89d528de5a8d3818dd84))
+
 ## [5.137.0](https://github.com/snfx-johaver/Athena/compare/v5.136.5...v5.137.0) (2026-12-23)
 
 
