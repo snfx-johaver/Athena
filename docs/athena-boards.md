@@ -489,12 +489,13 @@ No live source, job, credential or schedule is altered by editing this repo.
    not a guessed or bulk target. Do not remove the private draft queue, Scout
    drafts, ambiguous legacy records or unrelated receipts.
 
-   GRID specifically refreshes **twice daily at 08:00 and 20:00 in its existing
+   The generated GRID job schedules refresh **daily at 08:00 in its existing
    selected time zone**, publishing one source-backed Actions report. Read the
    existing `frost-private-grid-boards` job using native `cron.get`; apply
    `gridActionsCronPatch(job)` from `frost-core/automations.cjs` through native
    `cron.update`. The patch requires the actual ID/configRevision and isolated
-   main-agent, no-delivery job; it enables that job and replaces only its cron
+   GRID-agent (or legacy main-agent), no-delivery job; it preserves the owner,
+   enables that job and replaces only its cron
    expression and refresh message. Re-read with `cron.get`, then require
    `verifyGridActionsCronReadback(before, after)` to confirm the new revision,
    exact schedule/message, future next-run time and preserved definition/receipts.

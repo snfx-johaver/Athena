@@ -36,6 +36,8 @@ export function createMicrosoftTodoWidget(options = {}) {
   accountNavigation.hidden = true;
   const accountStatus = node('p', 'frost-native-message');
   accountStatus.setAttribute('role', 'status');
+  const storageStatus = node('p', 'frost-native-message');
+  storageStatus.setAttribute('role', 'status');
   const menu = node('button', 'frost-todo-menu', '☰');
   menu.type = 'button';
   menu.setAttribute('aria-label', 'Lists and options');
@@ -104,10 +106,21 @@ export function createMicrosoftTodoWidget(options = {}) {
   submit.classList.add('is-primary');
   addForm.append(input, submit);
   const updated = node('time', 'frost-cc-data-checked');
-  sidebar.append(sidebarHeader, accountNavigation, accountStatus, navigation, listLinks, toolbar);
+  const confirmation = node('dialog', 'frost-todo-confirm');
+  confirmation.setAttribute('aria-label', 'Confirm task action');
+  const confirmationText = node('p');
+  const confirmationActions = node('div', 'frost-dialog-actions');
+  const cancelConfirmation = node('button', '', 'Cancel');
+  cancelConfirmation.type = 'button';
+  cancelConfirmation.addEventListener('click', () => confirmation.close());
+  const acceptConfirmation = node('button', '', 'Confirm');
+  acceptConfirmation.type = 'button';
+  confirmationActions.append(cancelConfirmation, acceptConfirmation);
+  confirmation.append(confirmationText, confirmationActions);
+  sidebar.append(sidebarHeader, accountNavigation, accountStatus, storageStatus, navigation, listLinks, toolbar);
   tasksPane.append(heading, message, scroll, addForm, updated);
   body.append(sidebar, tasksPane, detailPane);
-  panel.append(title, body);
+  panel.append(title, body, confirmation);
   let active = false;
   let generation = 0;
   let timer = null;
@@ -121,9 +134,47 @@ export function createMicrosoftTodoWidget(options = {}) {
   let accounts = [];
   let accountDiscovery = 0;
   let retryAt = 0;
+  let storage = options.storage;
+  if (pageSurface && !storage) {
+    try { storage = (doc.defaultView || window).localStorage; }
+    catch { storageStatus.textContent = 'Task view settings cannot be saved in this browser.'; }
+  }
+  function restoreView() {
+    listId = '';
+    sort.value = 'order';
+    if (!pageSurface || !accountId || !storage) return;
+    try {
+      const saved = JSON.parse(storage.getItem('athena.todo.view.' + accountId) || 'null');
+      if (typeof saved?.listId === 'string' && saved.listId.length <= 1024) listId = saved.listId;
+      if (['order', 'due', 'important', 'title'].includes(saved?.sort)) sort.value = saved.sort;
+    } catch { storageStatus.textContent = 'Saved task view settings could not be read.'; }
+  }
+  function saveView() {
+    if (!pageSurface || !accountId) return;
+    if (!storage) { storageStatus.textContent = 'Task view settings apply for this view only; browser storage is unavailable.'; return; }
+    try {
+      storage.setItem('athena.todo.view.' + accountId, JSON.stringify({ listId, sort: sort.value }));
+      storageStatus.textContent = '';
+    } catch { storageStatus.textContent = 'Task view settings could not be saved in this browser.'; }
+  }
+  restoreView();
   const refreshInterval = 300000;
   const expanded = new Set();
   const controllers = new Set();
+  let confirmedAction = null;
+  confirmation.addEventListener('close', () => { confirmedAction = null; });
+  acceptConfirmation.addEventListener('click', () => {
+    const action = confirmedAction;
+    confirmation.close();
+    action?.();
+  });
+  function confirmAction(text, action) {
+    if (confirmation.open) return;
+    const current = generation;
+    confirmationText.textContent = text;
+    confirmedAction = () => { if (active && !busy && current === generation) action(); };
+    confirmation.showModal();
+  }
   function scheduleRefresh() {
     if (active) timer = setTimeout(() => void refresh(), Math.min(2147483647, Math.max(refreshInterval, retryAt - Date.now())));
   }
@@ -345,9 +396,20 @@ export function createMicrosoftTodoWidget(options = {}) {
     if (task.due.timeZone === 'UTC') return new Date(value.replace(/Z$/, '') + 'Z');
     return window.SNFXTime.fromWallTime(value.slice(0, 10), value.slice(11, 19), task.due.timeZone);
   }
-  function openEditor(task, focus, creating = false) {
+  function hasDraftChanges() {
+    return !!draft && (draft.creating || draft.title.value !== draft.originalTitle
+      || draft.description.value !== draft.originalDescription
+      || draft.due.value !== draft.originalDue
+      || draft.includeTime.checked !== draft.originalIncludeTime
+      || draft.includeTime.checked && draft.dueTime.value !== draft.originalDueTime);
+  }
+  function openEditor(task, focus, creating = false, confirmed = false) {
     if (busy || stale) return false;
-    if (draft && !window.confirm('Discard unsaved task edits? Already saved subtask changes will remain.')) return false;
+    if (!confirmed && hasDraftChanges()) {
+      confirmAction('Discard unsaved task edits? Already saved subtask changes will remain.',
+        () => openEditor(task, focus, creating, true));
+      return false;
+    }
     editor.replaceChildren();
     const header = node('div', 'frost-native-toolbar');
     header.append(node('strong', '', creating ? 'New task — review before saving' : 'Edit task'),
@@ -394,15 +456,17 @@ export function createMicrosoftTodoWidget(options = {}) {
     save.classList.add('is-primary');
     const cancel = widgetIconButton('Cancel task edits', 'close', closeEditor, doc);
     const remove = widgetIconButton('Delete task', 'trash', () => {
-      if (window.confirm('Permanently delete this task and its subtasks from Microsoft To Do?')) {
-        void mutate(taskRequest(draft.task, 'delete'), closeEditor);
-      }
+      confirmAction('Permanently delete this task and its subtasks from Microsoft To Do?',
+        () => void mutate(taskRequest(draft.task, 'delete'), closeEditor));
     }, doc);
     remove.classList.add('is-danger');
     footer.append(save, cancel);
     if (!creating) footer.appendChild(remove);
     draft = { task, focus, creating, title: title.input, description: description.input, steps,
-      originalTitle: task.title, originalDescription: description.input.value, dueChanged: false };
+      due: due.input, includeTime: time.input, dueTime: dueTime.input,
+      originalTitle: task.title, originalDescription: description.input.value,
+      originalDue: due.input.value, originalIncludeTime: time.input.checked, originalDueTime: dueTime.input.value,
+      dueChanged: false };
     editor.append(header, title.wrapper, description.wrapper, due.wrapper, time.wrapper, dueTime.wrapper, steps, footer);
     renderEditorSteps();
     editor.hidden = false;
@@ -437,7 +501,8 @@ export function createMicrosoftTodoWidget(options = {}) {
       };
       name.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); rename(); } });
       const remove = widgetIconButton('Delete subtask', 'trash', () => {
-        if (window.confirm('Permanently delete this subtask?')) void mutate(taskRequest(draft.task, 'checklist-delete', null, step));
+        confirmAction('Permanently delete this subtask?',
+          () => void mutate(taskRequest(draft.task, 'checklist-delete', null, step)));
       }, doc);
       row.append(toggle, name, widgetIconButton('Save subtask name', 'save', rename, doc), remove);
       draft.steps.appendChild(row);
@@ -464,6 +529,7 @@ export function createMicrosoftTodoWidget(options = {}) {
     }
     if (listId !== result.listId) expanded.clear();
     listId = result.listId;
+    saveView();
     snapshot = result;
     listPicker.replaceChildren();
     listLinks.replaceChildren();
@@ -541,10 +607,13 @@ export function createMicrosoftTodoWidget(options = {}) {
       await load(current);
       if (active && current === generation) {
         const fresh = draft && snapshot.tasks.find(task => task.id === draft.task.id);
-        if (manual && fresh && fresh.revision !== draft.task.revision
-            && window.confirm('This task changed elsewhere. Keep your draft and apply only your edited fields to the latest version?')) {
-          draft.task = fresh;
-          renderEditorSteps();
+        if (manual && fresh && fresh.revision !== draft.task.revision) {
+          const currentDraft = draft;
+          confirmAction('This task changed elsewhere. Keep your draft and apply only your edited fields to the latest version?', () => {
+            if (draft !== currentDraft) return;
+            draft.task = fresh;
+            renderEditorSteps();
+          });
         }
         notice(listId ? `Auto-refresh every 5 minutes. Edits use ${transport}.` : 'Create a list in Microsoft To Do, then refresh.');
       }
@@ -562,12 +631,16 @@ export function createMicrosoftTodoWidget(options = {}) {
     event.preventDefault();
     if (input.value.trim()) void mutate({ operation: 'create', listId, changes: { title: input.value } }, () => { input.value = ''; input.focus(); });
   });
-  sort.addEventListener('change', renderTasks);
-  function switchList(nextListId) {
+  sort.addEventListener('change', () => { saveView(); renderTasks(); });
+  function switchList(nextListId, confirmed = false) {
     if (!active || busy || readPending
-        || !Array.from(listPicker.children).some(option => option.value === nextListId)
-        || nextListId !== listId && draft && !window.confirm('Discard unsaved task edits and switch lists?')) {
+        || !Array.from(listPicker.children).some(option => option.value === nextListId)) {
       listPicker.value = listId;
+      return;
+    }
+    if (!confirmed && nextListId !== listId && hasDraftChanges()) {
+      listPicker.value = listId;
+      confirmAction('Discard unsaved task edits and switch lists?', () => switchList(nextListId, true));
       return;
     }
     showNavigation(false);
@@ -583,13 +656,17 @@ export function createMicrosoftTodoWidget(options = {}) {
     void refresh(true);
   }
   listPicker.addEventListener('change', () => switchList(listPicker.value));
-  function switchAccount(next, fromPicker = false) {
+  function switchAccount(next, fromPicker = false, confirmed = false) {
     if (typeof next !== 'string' || next && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(next)) return false;
     if (next === accountId) return true;
-    if (busy || fromPicker && (!active || readPending || next && !accounts.some(account => account.id === next))
-        || (draft || input.value.trim())
-          && !window.confirm('Discard unsaved task edits and switch accounts? Already saved changes will remain.')) {
+    if (busy || fromPicker && (!active || readPending || next && !accounts.some(account => account.id === next))) {
       accountPicker.value = accountId;
+      return false;
+    }
+    if (!confirmed && (hasDraftChanges() || input.value.trim())) {
+      accountPicker.value = accountId;
+      if (fromPicker) confirmAction('Discard unsaved task edits and switch accounts? Already saved changes will remain.',
+        () => switchAccount(next, true, true));
       return false;
     }
     closeEditor();
@@ -600,7 +677,7 @@ export function createMicrosoftTodoWidget(options = {}) {
     readPending = false;
     accountId = next;
     retryAt = 0;
-    listId = '';
+    restoreView();
     snapshot = null;
     stale = true;
     expanded.clear();
@@ -650,6 +727,7 @@ export function createMicrosoftTodoWidget(options = {}) {
     },
     stop() {
       active = false;
+      if (confirmation.open) confirmation.close();
       generation++;
       accountDiscovery++;
       clearTimeout(timer);

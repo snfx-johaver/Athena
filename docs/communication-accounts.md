@@ -45,6 +45,8 @@ views and drafts mounted until sign-out or a content reload.
 Calendar and To Do share their renderer, account selection
 and persisted preferences with the corresponding Frost widgets. Full pages use
 Athena directly; widget requests go through OpenClaw to those same services.
+The To Do page also remembers its last list and sort per account in browser
+storage; those view choices are local to that browser, not shared widget settings.
 Navigator's Calendar proposals honor the selected supported provider, including
 Apple, and disappear when the Communication capability is unavailable.
 

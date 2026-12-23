@@ -636,9 +636,10 @@ test('list picker switches by ID, preserves selection and drafts, and clears acc
   assert.equal(picker.value, 'list-two');
   dom.button(widget.element, 'Edit task').fire('click');
   dom.button(widget.element, 'Task title').value = 'Unsaved parent';
-  dom.globals.window.confirm = () => false;
   const before = calls.length;
   picker.value = 'list-one'; picker.fire('change'); await settle();
+  assert.equal(widget.element.querySelector('.frost-todo-confirm').open, true);
+  widget.element.querySelector('.frost-todo-confirm').querySelectorAll('button')[0].fire('click');
   assert.equal(picker.value, 'list-two');
   assert.equal(calls.length, before);
   assert.equal(dom.button(widget.element, 'Task title').value, 'Unsaved parent');
@@ -655,6 +656,67 @@ test('list picker switches by ID, preserves selection and drafts, and clears acc
   assert.equal(picker.disabled, true);
   assert.equal(navigation.hidden, true);
   assert.doesNotMatch(widget.element.textContent, /Personal|<script>Work/);
+});
+test('switching tasks or lists prompts only for actual unsaved parent edits', async () => {
+  const dom = fixtureDom();
+  const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+  const lists = [{ id: 'one', title: 'One' }, { id: 'two', title: 'Two' }];
+  const widget = createMicrosoftTodoWidget({ document: dom.document, fetch: async (_url, init) => {
+    if (init.method === 'GET') return json({ accounts: [] });
+    const request = JSON.parse(init.body);
+    return json({ source: 'microsoft-todo', operation: 'snapshot', checkedAt: new Date().toISOString(),
+      listId: request.listId || 'one', lists, tasks: [projectTask(rawTask())] });
+  } });
+  try {
+    dom.document.body.appendChild(widget.element);
+    widget.start(); await settle();
+    dom.button(widget.element, 'Edit task').fire('click');
+    dom.button(widget.element, 'Edit task').fire('click');
+    const confirmation = widget.element.querySelector('.frost-todo-confirm');
+    assert.equal(!!confirmation.open, false);
+    const title = dom.button(widget.element, 'Task title');
+    const original = title.value;
+    title.value = 'Changed';
+    const picker = dom.button(widget.element, 'Microsoft To Do list');
+    picker.value = 'two'; picker.fire('change'); await settle();
+    assert.equal(confirmation.open, true);
+    confirmation.querySelectorAll('button')[0].fire('click');
+    assert.equal(picker.value, 'one');
+    picker.value = 'two'; picker.fire('change'); await settle();
+    confirmation.querySelectorAll('button')[1].fire('click'); await settle();
+    assert.equal(picker.value, 'two');
+    dom.button(widget.element, 'Edit task').fire('click');
+    const restoredTitle = dom.button(widget.element, 'Task title');
+    restoredTitle.value = 'Changed again';
+    restoredTitle.value = original;
+    picker.value = 'one'; picker.fire('change'); await settle();
+    assert.equal(confirmation.open, false);
+    assert.equal(picker.value, 'one');
+  } finally { widget.clear(); }
+});
+test('page task view restores the last list and sort for its account', async () => {
+  const dom = fixtureDom(), values = new Map(), calls = [];
+  const storage = { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) };
+  const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+  const lists = [{ id: 'one', title: 'One' }, { id: 'two', title: 'Two' }];
+  const fetch = async (_url, init) => {
+    if (init.method === 'GET') return json({ accounts: [] });
+    const request = JSON.parse(init.body); calls.push(request);
+    return json({ source: 'microsoft-todo', operation: 'snapshot', checkedAt: new Date().toISOString(),
+      accountId: sharedAccountId, listId: request.listId || 'one', lists, tasks: [] });
+  };
+  const first = createMicrosoftTodoWidget({ document: dom.document, surface: 'page', accountId: sharedAccountId, storage, fetch });
+  dom.document.body.appendChild(first.element); first.start(); await settle();
+  const picker = dom.button(first.element, 'Microsoft To Do list');
+  picker.value = 'two'; picker.fire('change'); await settle();
+  const sort = dom.button(first.element, 'Sort tasks');
+  sort.value = 'title'; sort.fire('change');
+  first.clear(); calls.length = 0;
+  const second = createMicrosoftTodoWidget({ document: dom.document, surface: 'page', accountId: sharedAccountId, storage, fetch });
+  dom.document.body.appendChild(second.element); second.start(); await settle();
+  assert.equal(calls[0].listId, 'two');
+  assert.equal(dom.button(second.element, 'Sort tasks').value, 'title');
+  second.clear();
 });
 test('page and widget share list navigation, task overlays, guarded writes and retained failed drafts', async () => {
   for (const surface of ['page', 'widget']) {
@@ -903,8 +965,9 @@ test('widget discovers only supported task accounts, explicitly switches transpo
     assert.equal(configurations.length, 0, 'Discovery cannot silently replace the existing connection');
     dom.button(widget.element, 'Edit task').fire('click');
     dom.button(widget.element, 'Task title').value = 'Retain my draft';
-    dom.globals.window.confirm = () => false;
     picker.value = sharedAccountId; picker.fire('change'); await settle();
+    assert.equal(widget.element.querySelector('.frost-todo-confirm').open, true);
+    widget.element.querySelector('.frost-todo-confirm').querySelectorAll('button')[0].fire('click');
     assert.equal(picker.value, '');
     assert.equal(dom.button(widget.element, 'Task title').value, 'Retain my draft');
     assert.equal(calls.length, 1);
