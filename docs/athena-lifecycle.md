@@ -240,7 +240,7 @@ Use `--generate-only` instead only to review artifacts without building or
 starting services. Generated roots are nonempty and cannot be resumed by
 rerunning the installer; use `--start` for a normal fresh installation.
 
-The installer selects the unchanged official OpenClaw 2026.11.8 Browser image,
+The installer selects the unchanged official OpenClaw 2026.12.5 Browser image,
 digest-pinned in `scripts/frost-install.cjs`, and preserves its entrypoint.
 It never rebuilds or patches native core. Repository plugins and a Browser
 qualifier are copied from an explicit allowlist into `native/bundle` and mounted read-only at

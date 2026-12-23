@@ -30,6 +30,7 @@ try {
   assert.deepEqual(native.networks, ['application']);
   assert.equal(native.entrypoint, undefined, 'preserve the official runtime entrypoint');
   assert.equal(native.build, undefined, 'never rebuild or patch the stock Gateway');
+  assert.equal(NATIVE_IMAGE, 'ghcr.io/openclaw/openclaw:2026.12.5-browser@sha256:5cdcda49254f75780549e2f5e93323a926190ec44e3a181e55c278bad7fc58c0');
   assert.equal(native.image, NATIVE_IMAGE);
   assert.deepEqual(native.command, ['node', 'openclaw.mjs', 'gateway', '--port', '18789']);
   assert.deepEqual(native.healthcheck.test, ['CMD', 'node', '/app/openclaw.mjs', 'health', '--json']);
@@ -43,9 +44,12 @@ try {
   assert.equal(config.agents.defaults.elevatedDefault, undefined);
   assert.equal(config.tools.profile, 'full');
   assert.deepEqual(config.tools.toolSearch, { enabled: true, mode: 'tools' });
-  assert.equal(config.skills.workshop.autonomous.mode, 'off', 'fresh stock 11.8 installs do not authorize background learning');
-  assert.equal(config.plugins.entries['skill-workshop'], undefined, 'stock 11.8 owns Workshop in skills, not a plugin');
-  assert.deepEqual(config.plugins.allow, ['browser', 'snfx-board-publisher']);
+  assert.equal(config.skills?.workshop, undefined, 'fresh installs do not use the retired Workshop key');
+  assert.equal(config.meta.migrations.skillWorkshopPlugin, true, 'stock runtime must apply the plugin policy');
+  assert.deepEqual(config.plugins.entries['skill-workshop'], {
+    enabled: true, config: { autonomous: { mode: 'off' } },
+  }, 'fresh installs do not authorize background learning');
+  assert.deepEqual(config.plugins.allow, ['browser', 'snfx-board-publisher', 'skill-workshop']);
   assert.deepEqual(config.plugins.entries.browser, { enabled: true });
   assert.deepEqual(config.plugins.load.paths, ['/app/athena-plugins/snfx-board-publisher']);
   assert.deepEqual(config.plugins.entries['snfx-board-publisher'], {

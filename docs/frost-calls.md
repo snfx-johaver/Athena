@@ -11,7 +11,7 @@ webhook or audio proxy runs in Athena.
 
 Confirm the **existing** Gateway, Frost agent and selected services first.
 Do not run the fresh installer on existing state. Source installations currently
-pin OpenClaw **2026.11.8**. Check the installed Voice Call package's declared
+pin OpenClaw **2026.12.5**. Check the installed Voice Call package's declared
 minimum host/SDK version; have the operator qualify a compatible **stock**
 release through the existing maintenance procedure, preserving sessions,
 plugins, credentials and all configured models. App updates do not upgrade

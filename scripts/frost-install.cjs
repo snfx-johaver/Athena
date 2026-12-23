@@ -8,7 +8,7 @@ const { PLUGIN_FILES: KEEPER_PLUGIN_FILES, keeperNativeSources } = require('../i
 const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
-const NATIVE_IMAGE = 'ghcr.io/openclaw/openclaw:2026.11.8-browser@sha256:23ed6765792c3ea5e3f5199620e4072979a8deb038757b02303b105b00bbfedb';
+const NATIVE_IMAGE = 'ghcr.io/openclaw/openclaw:2026.12.5-browser@sha256:5cdcda49254f75780549e2f5e93323a926190ec44e3a181e55c278bad7fc58c0';
 const GUIDANCE = ['AGENTS.md', 'SOUL.md', 'IDENTITY.md', 'USER.md', 'FROST.md',
   'frost-writing.md', 'frost-toolsuse.md', 'frost-memory-strategy.md', 'frost-calls.md'];
 const PLUGINS = {
@@ -72,18 +72,19 @@ function prepareFrost(root, { model, password }) {
     fs.writeFileSync(path.join(workspace, name), files.get(`guidance/${name}`), { flag: 'wx', mode: 0o600 });
   }
   const config = buildNativeCandidate({
+    meta: { migrations: { skillWorkshopPlugin: true } },
     gateway: { mode: 'local', bind: 'lan', port: 18789, auth: { mode: 'password', password } },
     agents: {
       defaults: { workspace: '/home/node/.openclaw/workspace', model: { primary: model } },
       entries: { main: { identity: { name: 'Frost' } } },
     },
     tools: { alsoAllow: ['browser', 'pulse_boards_refresh'] },
-    skills: { workshop: { autonomous: { mode: 'off' } } },
     plugins: {
-      allow: ['browser', 'snfx-board-publisher'],
+      allow: ['browser', 'snfx-board-publisher', 'skill-workshop'],
       load: { paths: ['/app/athena-plugins/snfx-board-publisher'] },
       entries: {
         browser: { enabled: true },
+        'skill-workshop': { enabled: true, config: { autonomous: { mode: 'off' } } },
         'snfx-board-publisher': {
           enabled: true,
           config: { nativePrimary: true, endpoint: 'http://app:3000/api/frost/boards' },
