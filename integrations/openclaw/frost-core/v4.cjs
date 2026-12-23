@@ -18,6 +18,7 @@ const SESSION_TOOLS = Object.freeze([
 ]);
 const COMMON_TOOLS = ['keeper_semantic_search', 'keeper_entities_search', 'keeper_graph_traverse',
   'presentation_catalog', 'presentation_publish_board', 'presentation_present_widget',
+  'presentation_update_widget', 'presentation_clear_widget',
   'web_search', 'web_fetch'];
 const DOMAIN_TOOLS = Object.freeze({
   grid: ['infrastructure_inspect', 'frost_health_inspect', 'grid_finding_submit',

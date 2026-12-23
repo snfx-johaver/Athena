@@ -117,6 +117,19 @@ function assertConfigDriftManifest() {
   }
 }
 
+function assertWidgetControls() {
+  const generated = configureV4(source(), options);
+  for (const [id, entry] of Object.entries(generated.agents.entries)) {
+    if (id === 'frost-voice') continue;
+    for (const name of ['presentation_catalog', 'presentation_present_widget',
+      'presentation_update_widget', 'presentation_clear_widget']) {
+      assert(entry.tools.allow.includes(name), `${id} must allow ${name}`);
+    }
+  }
+  assert(!generated.agents.entries['frost-voice'].tools.allow.some(name => name.startsWith('presentation_')),
+    'Voice-only Fast model must not gain widget tool authority');
+}
+
 function assertModelRouting() {
   const generated = configureV4(source(), options);
   assert.equal(generated.agents.entries.forge.model.primary, options.frontierModel);
@@ -341,6 +354,7 @@ function assertMemoryCredentialPreservation() {
   assert.equal(configureV4(missingPlugins, options).plugins.entries['memory-core'].config.dreaming.enabled, false);
   assertConfigDriftManifest();
   assertModelRouting();
+  assertWidgetControls();
   assertMemoryCredentialPreservation();
   const { createExtractor, createEmbedder } = require('../lib/keeperGraphRebuild');
   for (const mode of ['local', 'frontier']) {
