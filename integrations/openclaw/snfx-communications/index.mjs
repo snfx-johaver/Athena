@@ -27,7 +27,36 @@ export default definePluginEntry({
     const readiness = createMessagingReadiness({ getEntry, getConfig: getRuntimeConfig });
     const reader = createSignalReader({ store, getEntry, channel: sessionDeliveryChannel,
       origin: sessionDeliveryOrigin, readPage: readSessionTranscriptCatalogPage });
-    const send = createMessagingSender({ store, getEntry, normalizeChannel: normalizeChannelId,
+    const effectsBaseUrl = api.pluginConfig?.effectsBaseUrl || process.env.ATHENA_EFFECTS_BASE_URL;
+    const effectsBearer = api.pluginConfig?.effectsBearer || process.env.ATHENA_EFFECTS_BEARER;
+    const effects = {
+      async request(operation, input) {
+        if (!/^https?:\/\//.test(effectsBaseUrl || '') || typeof effectsBearer !== 'string' || !effectsBearer) {
+          throw Object.assign(new Error('Frost effects PostgreSQL bridge is not configured'), { code: 'effects-bridge-unconfigured' });
+        }
+        const response = await fetch(effectsBaseUrl.replace(/\/$/, '') + '/api/communication/native/frost-effects', {
+          method: 'POST', redirect: 'error',
+          headers: { Authorization: 'Bearer ' + effectsBearer, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ operation, ...input }), signal: AbortSignal.timeout(10000),
+        });
+        let body;
+        try { body = await response.json(); } catch { throw Object.assign(new Error('effects-bridge-invalid-receipt'), { code: 'effects-bridge-invalid-receipt' }); }
+        if (!response.ok || body?.source !== 'frost-effects') {
+          throw Object.assign(new Error(body?.message || 'Frost effects PostgreSQL write was not confirmed'), {
+            code: body?.code || 'effects-write-unavailable',
+          });
+        }
+        return body.effect;
+      },
+      async begin(input) { return this.request('begin', input); },
+      async attempting(idempotencyKey) { return this.request('attempting', { idempotencyKey }); },
+      async settle(idempotencyKey, state, options = {}) {
+        return this.request('settle', { idempotencyKey, state,
+          externalRef: options.externalRef || null, lastError: options.lastError || null });
+      },
+      async get(idempotencyKey) { return this.request('get', { idempotencyKey }); },
+    };
+    const send = createMessagingSender({ store, effects, getEntry, normalizeChannel: normalizeChannelId,
       sources: createMessagingSources({ api, getEntry, origin: sessionDeliveryOrigin, isSignalSource,
         channel: sessionDeliveryChannel, getConfig: getRuntimeConfig, resolveSendPolicy }) });
     if (typeof api.registerTrustedToolPolicy !== 'function') fail('trusted-message-policy-runtime-required');

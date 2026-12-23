@@ -58,7 +58,7 @@ function projectReport(raw) {
   }
   return result;
 }
-function createCallEngine({ store, rpc, readiness, config, summarize, effects = null, consulting = () => false, now = Date.now,
+function createCallEngine({ store, rpc, readiness, config, summarize, effects = null, reconcileCall = null, consulting = () => false, now = Date.now,
   historyAgentId, authorizeHistory, assertHistoryCurrent = () => {} }) {
   const ttlMs = config.retentionDays * 86400000;
   async function change(id, observation, value) {
@@ -144,10 +144,18 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       }
       throw error;
     }
-    const result = await rpc('voicecall.initiate', {
-      to: row.request.telephoneNumber, mode: 'conversation', message: row.request.openingMessage,
-      brief: toBrief(row.request), sessionKey: dispatched.callSessionKey, requesterSessionKey: identity.sessionKey,
-    });
+    let result;
+    try {
+      result = await rpc('voicecall.initiate', {
+        to: row.request.telephoneNumber, mode: 'conversation', message: row.request.openingMessage,
+        brief: toBrief(row.request), sessionKey: dispatched.callSessionKey, requesterSessionKey: identity.sessionKey,
+      });
+    } catch (error) {
+      if (effects) await effects.settle(effectKeyValue, 'unknown', {
+        lastError: 'Call initiation RPC disconnected before a Call SID was confirmed',
+      });
+      throw error;
+    }
     if (result?.initiated !== true || !UUID.test(result.callId || '')) {
       if (effects) await effects.settle(effectKeyValue, 'unknown', {
         lastError: 'Call initiation returned without a confirmed Call SID',
@@ -284,19 +292,30 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     const observation = await owned(id, identity);
     const row = observation.value;
     if (!['dispatching', 'reconciled'].includes(row.phase) || row.revision !== revision) fail('call-review-conflict', 'Only an unresolved initiation can be reconciled.', 409);
-    const active = await rpc('voicecall.status', {});
-    if (!Array.isArray(active?.calls) || active.calls.length) {
-      fail('call-already-active', 'End and verify all native and carrier calls before releasing an unresolved initiation.', 409);
+    let evidence = null;
+    if (typeof reconcileCall === 'function') {
+      try { evidence = await reconcileCall(row); } catch { evidence = null; }
     }
-    // This operation is UI-only: the operator has explicitly verified Twilio as well.
+    if (!evidence?.confirmed || typeof evidence.externalRef !== 'string' || !evidence.externalRef) {
+      if (effects) {
+        const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
+          message: row.request.openingMessage, brief: toBrief(row.request) };
+        const key = effectKey({ taskId: id, step: 'voicecall.initiate', args: effectArgs });
+        await effects.settle(key, 'unknown', {
+          externalRef: row.callId || null,
+          lastError: 'Twilio reconciliation lacked a unique confirmed Call SID',
+        });
+      }
+      fail('call-reconciliation-unconfirmed', 'Twilio reconciliation lacked a unique confirmed Call SID. No redial is authorized.', 502);
+    }
     await change(id, observation, { ...row, phase: 'reconciled', reconciledAt: now() });
     if (effects) {
       const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
         message: row.request.openingMessage, brief: toBrief(row.request) };
       const key = effectKey({ taskId: id, step: 'voicecall.initiate', args: effectArgs });
-      await effects.settle(key, row.callId ? 'succeeded' : 'unknown', {
-        externalRef: row.callId || null,
-        lastError: row.callId ? null : 'Operator reconciliation found no confirmed Twilio Call SID',
+      await effects.settle(key, evidence.state === 'failed' ? 'failed' : 'succeeded', {
+        externalRef: evidence.externalRef,
+        lastError: evidence.lastError || null,
       });
     }
     const lock = await store.lookup('dial-lock');

@@ -353,6 +353,27 @@ test('persisted draft is side-effect-free and genuine approval displays the comp
   assert.equal(f.sent(), 0);
   await assert.rejects(sender.draft(f.context, { ...draftInput(), message: 'x'.repeat(600) }), /complete-preview-limit/);
 });
+test('messaging persists intended/attempting before transport and settles the provider message ID', async () => {
+  const f = await fixture(), calls = [];
+  const effects = {
+    async begin(input) { calls.push(['begin', input]); return input; },
+    async attempting(key) { calls.push(['attempting', key]); },
+    async settle(key, state, options) { calls.push(['settle', key, state, options]); },
+  };
+  const sender = f.sender({ effects }), { draft, event } = await staged(f, sender);
+  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+  f.sources.prepare = async () => ({ async dispatch(check) {
+    check();
+    assert.deepEqual(calls.map(call => call[0]), ['begin', 'attempting']);
+    return { messageId: 'provider-message-1' };
+  }, async close() {} });
+  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+  assert.equal(calls[0][0], 'begin');
+  assert.equal(calls[1][0], 'attempting');
+  assert.equal(calls[2][0], 'settle');
+  assert.equal(calls[2][2], 'succeeded');
+  assert.equal(calls[2][3].externalRef, 'provider-message-1');
+});
 test('human allow-once is durably consumed inside execute before dispatch and cannot replay across restarts', async () => {
   const f = await fixture(), sender = f.sender(), { draft, event } = await staged(f, sender);
   const approval = sender.evaluate(event, f.context).requireApproval;
