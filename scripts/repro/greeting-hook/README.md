@@ -3,7 +3,7 @@
 This probe runs a separate loopback Gateway and workspace with stock OpenClaw
 2026.12.5. It does not load Athena's publisher, modify the installed Gateway,
 or enable greeting routing in the release. It sends `Hallo` through `chat.send`
-to `frost-mind`, with its 27B primary and a separate 4B provider.
+to `frost`, with its 27B primary.
 
 Run only in an isolated runtime with access to the intended local model servers.
 The probe makes a real 4B positive-control request and up to six real greeting
