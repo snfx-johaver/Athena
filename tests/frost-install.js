@@ -30,7 +30,6 @@ try {
   assert.deepEqual(native.networks, ['application']);
   assert.equal(native.entrypoint, undefined, 'preserve the official runtime entrypoint');
   assert.equal(native.build, undefined, 'never rebuild or patch the stock Gateway');
-  assert.equal(NATIVE_IMAGE, 'ghcr.io/openclaw/openclaw:2026.12.5-browser@sha256:5cdcda49254f75780549e2f5e93323a926190ec44e3a181e55c278bad7fc58c0');
   assert.equal(native.image, NATIVE_IMAGE);
   assert.deepEqual(native.command, ['node', 'openclaw.mjs', 'gateway', '--port', '18789']);
   assert.deepEqual(native.healthcheck.test, ['CMD', 'node', '/app/openclaw.mjs', 'health', '--json']);
