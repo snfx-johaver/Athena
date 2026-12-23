@@ -25,6 +25,10 @@ unavailable, the call stays locked. Startup does not
 automatically recover attempting rows: without an ownership protocol, an
 attempt may still be active in another process.
 
+The `frost_call` model tool can prepare or inspect calls but cannot start them.
+The widget's direct start uses the prepared call UUID as its action identity;
+it is not a native model-tool invocation.
+
 ## Opt-in setup
 
 Confirm the **existing** Gateway, Frost agent and selected services first.
