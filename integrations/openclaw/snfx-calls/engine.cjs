@@ -144,10 +144,18 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       }
       throw error;
     }
-    const result = await rpc('voicecall.initiate', {
-      to: row.request.telephoneNumber, mode: 'conversation', message: row.request.openingMessage,
-      brief: toBrief(row.request), sessionKey: dispatched.callSessionKey, requesterSessionKey: identity.sessionKey,
-    });
+    let result;
+    try {
+      result = await rpc('voicecall.initiate', {
+        to: row.request.telephoneNumber, mode: 'conversation', message: row.request.openingMessage,
+        brief: toBrief(row.request), sessionKey: dispatched.callSessionKey, requesterSessionKey: identity.sessionKey,
+      });
+    } catch (error) {
+      if (effects) await effects.settle(effectKeyValue, 'unknown', {
+        lastError: 'Call initiation RPC disconnected before a Call SID was confirmed',
+      });
+      throw error;
+    }
     if (result?.initiated !== true || !UUID.test(result.callId || '')) {
       if (effects) await effects.settle(effectKeyValue, 'unknown', {
         lastError: 'Call initiation returned without a confirmed Call SID',

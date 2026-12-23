@@ -3959,6 +3959,48 @@ app.get('/api/communication/accounts', requireAuth, async (req, res) => {
   catch { communicationError({ code: 'account-list-unavailable' }); res.status(503).json({ error: 'Connected accounts could not be loaded.' }); }
 });
 const frostEffectsStore = require('./lib/frostEffects').createFrostEffectsStore(dal.getPool);
+async function syncNativeCallEffects() {
+  let gateway;
+  try {
+    gateway = await communicationGateway();
+    if (!gateway.methods?.includes('snfx.calls.effects')) return { synced: 0, unavailable: true };
+    const result = await gateway.request('snfx.calls.effects', { operation: 'list' }, 15000);
+    if (result?.source !== 'frost-effects' || !Array.isArray(result.effects)) {
+      throw new Error('Invalid native call effects receipt');
+    }
+    let synced = 0;
+    for (const row of result.effects) {
+      if (!/^[a-f0-9-]{36}$/i.test(String(row.actionId || '').trim())
+          || typeof row.idempotencyKey !== 'string'
+          || !['intended', 'attempting', 'succeeded', 'failed', 'unknown'].includes(row.state)) continue;
+      await dal.getPool().query(
+        `INSERT INTO frost_effects
+         (action_id, idempotency_key, task_id, tool, args_hash, state, external_ref,
+          attempt_count, last_error, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
+                 COALESCE(to_timestamp($10::double precision / 1000), clock_timestamp()),
+                 COALESCE(to_timestamp($11::double precision / 1000), clock_timestamp()))
+         ON CONFLICT (idempotency_key) DO UPDATE SET
+           state = EXCLUDED.state,
+           external_ref = COALESCE(EXCLUDED.external_ref, frost_effects.external_ref),
+           attempt_count = GREATEST(frost_effects.attempt_count, EXCLUDED.attempt_count),
+           last_error = EXCLUDED.last_error,
+           updated_at = GREATEST(frost_effects.updated_at, EXCLUDED.updated_at)`,
+        [row.actionId, row.idempotencyKey, row.taskId || null, row.tool,
+          row.argsHash || '', row.state, row.externalRef || null,
+          Number.isSafeInteger(row.attemptCount) ? row.attemptCount : 0,
+          row.lastError || null, row.createdAt || null, row.updatedAt || null]
+      );
+      synced++;
+    }
+    return { synced, unavailable: false };
+  } catch (error) {
+    communicationError({ code: 'call-effects-sync-unavailable', message: error.message });
+    return { synced: 0, unavailable: true };
+  } finally {
+    await gateway?.stop();
+  }
+}
 const communicationCalendarService = require('./lib/communicationCalendar').createCommunicationCalendarService({
   accounts: communicationAccounts,
   apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),
@@ -10696,6 +10738,15 @@ initData().then(async () => {
     frostEffectsStore.recoverAttemptingAsUnknown().catch(error => {
       console.error('Frost effects crash recovery failed:', error?.message || error);
     });
+    syncNativeCallEffects().catch(error => {
+      console.error('Native call effects sync failed:', error?.message || error);
+    });
+    const callEffectSync = setInterval(() => {
+      syncNativeCallEffects().catch(error => {
+        console.error('Native call effects sync failed:', error?.message || error);
+      });
+    }, 60000);
+    callEffectSync.unref();
     server.once('close', () => weatherSourceCache.close());
     try {
       const activityServer = require('./lib/frost/graphActivity').startActivitySocket({
