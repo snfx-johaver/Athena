@@ -130,7 +130,17 @@ export default definePluginEntry({
       async get(idempotencyKey) { return this.request('get', { idempotencyKey }); },
       async reconcile(idempotencyKey) { return this.request('reconcile', { idempotencyKey }); },
     };
-    const reconcileTwilioCall = row => twilioReconciliation.reconcileTwilioCall({ row, voiceConfig });
+    const reconcileTwilioCall = async row => {
+      if (!requests.UUID.test(row.callId || '')) return null;
+      let status;
+      try { status = await rpc('voicecall.status', { callId: row.callId }); }
+      catch { return null; }
+      const call = status?.call;
+      if (status?.found !== true || call?.callId !== row.callId
+          || call.provider !== 'twilio' || call.direction !== 'outbound'
+          || !/^CA[0-9a-f]{32}$/i.test(call.providerCallId || '')) return null;
+      return twilioReconciliation.reconcileTwilioCall({ sid: call.providerCallId, voiceConfig });
+    };
     const createEngine = (call, assertCurrent) => engines.createCallEngine({
       store: api.runtime.state.openKeyedStoreV2(storeOptions, { assertCurrent }),
       config, rpc: call, readiness: () => readiness(call),

@@ -17,7 +17,7 @@ const request = { objective: 'Ask about appointment availability', destinationNa
   openingMessage: 'Hello, I am Frost, an AI assistant. May I ask about appointments?' };
 function fixture(options = {}) {
   const rows = new Map(); let version = 0; let initiations = 0; let summaries = 0; let states = [];
-  let activeCalls = []; let callState = 'active';
+  let activeCalls = []; let callState = 'active'; let statusOverrides = {};
   const callId = randomUUID();
   const store = {
     async registerIfAbsent(key, value, options) {
@@ -42,7 +42,7 @@ function fixture(options = {}) {
     states.push(method);
     if (method === 'voicecall.status') return params.callId
       ? { found: true, call: { callId, state: callState, startedAt: Date.now() - 4000,
-        ...(callState === 'completed' ? { endedAt: Date.now() } : {}) } } : { found: true, calls: activeCalls };
+        ...(callState === 'completed' ? { endedAt: Date.now() } : {}), ...statusOverrides } } : { found: true, calls: activeCalls };
     if (method === 'voicecall.initiate') {
       initiations++;
       assert.equal(params.mode, 'conversation'); assert.equal(params.requesterSessionKey, identity.sessionKey);
@@ -73,7 +73,8 @@ function fixture(options = {}) {
     summarize: async () => { summaries++; return { outcome: 'unavailable', summary: 'No appointments were offered.' }; },
     consulting: () => !!options.consulting });
   return { engine: build(), build, store, rows, callId, config, engineRpc: rpc, initiations: () => initiations, summaries: () => summaries,
-    setState(value) { callState = value; }, setActive(value) { activeCalls = value; }, states: () => states };
+    setState(value) { callState = value; }, setActive(value) { activeCalls = value; },
+    setStatusOverrides(value) { statusOverrides = value; }, states: () => states };
 }
 test('typed briefs reject consequential omissions, invalid dates, unsafe numbers and oversized upstream input', () => {
   const valid = validateRequest(request);
@@ -120,42 +121,38 @@ test('readiness, ownership, revision, concurrency and hourly limits fail before 
   await assert.rejects(ready.engine.start(c.id, c.revision, identity), /hourly/);
   assert.equal(ready.initiations(), 2);
 });
-test('Twilio reconciliation requires exact SID or a unique number/time match', async () => {
+test('Twilio reconciliation requires and confirms the exact SID', async () => {
   const env = { TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32), TWILIO_AUTH_TOKEN: 'fixture-auth',
     TWILIO_FROM_NUMBER: '+15550001234' };
   const voiceConfig = () => ({ fromNumber: env.TWILIO_FROM_NUMBER,
     twilio: { accountSid: env.TWILIO_ACCOUNT_SID, authToken: { id: 'TWILIO_AUTH_TOKEN' } } });
   const sid = 'CA' + 'b'.repeat(32);
   const exact = await reconcileTwilioCall({
-    row: { callId: sid }, voiceConfig, env,
+    sid, voiceConfig, env,
     fetchImpl: async () => ({ ok: true, json: async () => ({ sid, status: 'completed' }) }),
   });
   assert.deepEqual(exact, { confirmed: true, externalRef: sid, state: 'succeeded' });
-  const ambiguous = await reconcileTwilioCall({
-    row: { dispatchedAt: Date.parse('2026-12-23T12:00:00Z'), request: { telephoneNumber: '+15550009999' } },
-    voiceConfig, env,
-    fetchImpl: async () => ({ ok: true, json: async () => ({ calls: [
-      { sid: 'CA' + '1'.repeat(32), status: 'completed', from: '+15550001234', to: '+15550009999', start_time: '2026-12-23T12:01:00Z' },
-      { sid: 'CA' + '2'.repeat(32), status: 'completed', from: '+15550001234', to: '+15550009999', start_time: '2026-12-23T12:02:00Z' },
-    ], next_page_uri: null }) }),
+  let requests = 0;
+  const missing = await reconcileTwilioCall({
+    voiceConfig, env, fetchImpl: async () => { requests++; throw new Error('unexpected provider request'); },
   });
-  assert.equal(ambiguous, null);
-  const queued = await reconcileTwilioCall({
-    row: { dispatchedAt: Date.parse('2026-12-23T12:00:00Z'), request: { telephoneNumber: '+15550009999' } },
-    voiceConfig, env,
-    fetchImpl: async () => ({ ok: true, json: async () => ({ calls: [
-      { sid, status: 'completed', from: '+15550001234', to: '+15550009999', start_time: '2026-12-23T12:01:00Z' },
-      { sid: 'CA' + '2'.repeat(32), status: 'queued', from: '+15550001234', to: '+15550009999', start_time: null },
-    ], next_page_uri: null }) }),
+  assert.equal(missing, null);
+  assert.equal(requests, 0, 'A missing SID must not fall back to a number/time search');
+  const mismatched = await reconcileTwilioCall({
+    sid, voiceConfig, env,
+    fetchImpl: async url => {
+      assert.ok(url.endsWith(`/Calls/${sid}.json`));
+      return { ok: true, json: async () => ({ sid: 'CA' + 'c'.repeat(32), status: 'completed' }) };
+    },
   });
-  assert.equal(queued, null, 'A matching queued call without a start time makes the result ambiguous');
+  assert.equal(mismatched, null, 'A candidate without matching SID readback remains unknown');
   const pending = await reconcileTwilioCall({
-    row: { callId: sid }, voiceConfig, env,
+    sid, voiceConfig, env,
     fetchImpl: async () => ({ ok: true, json: async () => ({ sid, status: 'in-progress' }) }),
   });
   assert.equal(pending, null);
   const unavailable = await reconcileTwilioCall({
-    row: { callId: sid }, voiceConfig: () => ({}), env: {}, fetchImpl: async () => ({ ok: false }),
+    sid, voiceConfig: () => ({}), env: {}, fetchImpl: async () => ({ ok: false }),
   });
   assert.equal(unavailable, null);
 });
@@ -434,14 +431,15 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   });
   const url = `http://127.0.0.1:${server.address().port}`;
   const originalFetch = globalThis.fetch, sid = 'CA' + 'b'.repeat(32);
-  let twilioStatus = 'in-progress', nextPage = '/next', dispatches = 0, factory, execute;
+  let twilioStatus = 'in-progress', twilioReads = 0, dispatches = 0, factory, execute;
   const f = fixture();
   const voice = { fromNumber: '+15550005678', twilio: { accountSid: 'AC' + 'a'.repeat(32), authToken: 'fixture' } };
   globalThis.fetch = async (target, options) => {
-    if (String(target).startsWith('https://api.twilio.com/')) return new Response(JSON.stringify({
-      calls: [{ sid, status: twilioStatus, from: voice.fromNumber, to: request.telephoneNumber,
-        start_time: new Date().toISOString() }], next_page_uri: nextPage,
-    }), { status: 200 });
+    if (String(target).startsWith('https://api.twilio.com/')) {
+      twilioReads++;
+      assert.ok(String(target).endsWith(`/Calls/${sid}.json`), 'Only exact SID lookups are allowed');
+      return new Response(JSON.stringify({ sid, status: twilioStatus }), { status: 200 });
+    }
     assert(String(target).startsWith(url), 'No external network is permitted in this test');
     return originalFetch(target, options);
   };
@@ -475,6 +473,8 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     const tool = factory({ ...identity, assertInvocationCurrent() {} });
     const brief = (await tool.execute('prepare', { operation: 'prepare', request })).structuredContent;
     await tool.execute('start', { operation: 'start', id: brief.id, revision: brief.revision });
+    const nativeStatus = { provider: 'twilio', direction: 'outbound', providerCallId: sid };
+    f.setStatusOverrides(nativeStatus);
     assert.equal(dispatches, 1);
     assert.equal(await f.store.lookup('dial-lock'), brief.id);
     const activeKey = (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key;
@@ -511,9 +511,15 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       hasCurrentClientAuthority: () => true, respond(ok) { denied = !ok; } });
     assert.equal(denied, true, 'Evidence RPC requires current administrator authority');
     twilioStatus = 'completed';
-    assert.equal((await reconcile()).ok, false, 'A next page prevents a uniqueness claim');
-    assert.equal(await f.store.lookup('dial-lock'), brief.id);
-    nextPage = null;
+    for (const invalid of [{ providerCallId: undefined }, { providerCallId: 'not-a-sid' },
+      { provider: 'other' }, { direction: 'inbound' }, { callId: randomUUID() }]) {
+      f.setStatusOverrides({ ...nativeStatus, ...invalid });
+      const before = twilioReads;
+      assert.equal((await reconcile()).ok, false, 'Unbound native status cannot settle the call');
+      assert.equal(twilioReads, before, 'Unbound native status must not query or infer a SID');
+      assert.equal(await f.store.lookup('dial-lock'), brief.id);
+    }
+    f.setStatusOverrides(nativeStatus);
     evidenceAvailable = false;
     assert.equal((await reconcile()).ok, false, 'An unavailable independent Gateway cannot settle an unknown call');
     assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
