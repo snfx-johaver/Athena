@@ -534,6 +534,15 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     unavailable = true;
     await assert.rejects(tool.execute('start-2', { operation: 'start', id: second.id, revision: second.revision }));
     assert.equal(dispatches, 1, 'Database failure blocks provider dispatch');
+    unavailable = false;
+    await effects.begin({ actionId: randomUUID(), idempotencyKey: 'mail-private', taskId: 'owner', tool: 'mail.send', args: {} });
+    await effects.attempting('mail-private');
+    const unrelated = await originalFetch(url + '/api/communication/native/frost-effects', {
+      method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'settle', idempotencyKey: 'mail-private', state: 'succeeded' }),
+    });
+    assert.equal(unrelated.status, 403, 'The bridge cannot settle an Athena mail effect');
+    assert.equal((await effects.get('mail-private')).state, 'attempting');
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise(resolve => server.close(resolve));

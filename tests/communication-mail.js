@@ -97,11 +97,39 @@ test('RSVP persists before dispatch and unknown responses cannot be replayed', a
       throw new Error('response lost');
     } } };
     const service = createMailService({ accounts, providers, effects });
-    const input = mailInput('rsvp', { messageId: 'invitation-1', response: 'accept', revision: '"rev"', confirmed: true });
+    const input = mailInput('rsvp', { messageId: 'invitation-1', response: 'accept', revision: '"rev"', confirmed: true,
+      actionId: require('node:crypto').randomUUID() });
     await assert.rejects(service.execute(input, context), { code: 'mail-write-unconfirmed-do-not-retry' });
     assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
-    await assert.rejects(service.execute(input, context), { code: 'frost-effect-conflict' });
+    await assert.rejects(service.execute(input, context), { code: 'frost-effect-unknown' });
+    await assert.rejects(service.execute({ ...input, revision: '"new-rev"', actionId: require('node:crypto').randomUUID() }, context),
+      { code: 'frost-effect-unresolved' });
     assert.equal(calls, 1);
+  } finally { await db.close(); }
+});
+
+test('identical reviewed sends are distinct only after earlier outcomes are confirmed', async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const db = new PGlite();
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+    const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
+    let calls = 0;
+    const service = createMailService({ accounts: fakeAccounts(), effects, providers: fixtureProvider(async () => {
+      calls++;
+      if (calls === 3) throw new Error('receipt lost');
+      return { messageId: 'message-' + calls };
+    }) });
+    const review = () => service.execute(mailInput('review', { draft: draft() }), context);
+    const send = async item => service.execute(mailInput('send', { reviewId: item.reviewId }), context);
+    await send(await review());
+    await send(await review());
+    await assert.rejects(send(await review()), { code: 'mail-write-unconfirmed-do-not-retry' });
+    await assert.rejects(send(await review()), { code: 'frost-effect-unresolved' });
+    assert.equal(calls, 3);
+    const rows = (await db.query('SELECT state FROM frost_effects ORDER BY created_at')).rows;
+    assert.deepEqual(rows.map(row => row.state), ['succeeded', 'succeeded', 'unknown']);
   } finally { await db.close(); }
 });
 

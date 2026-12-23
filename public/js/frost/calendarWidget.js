@@ -413,13 +413,14 @@ export function createCalendarWidget(options = {}) {
       form.append(message, submit); panel.append(dialog);
       eventDialogs.add(dialog);
       dialog.addEventListener('close', () => { eventDialogs.delete(dialog); dialog.remove(); });
+      const actionId = (options.randomUUID || (() => globalThis.crypto.randomUUID()))();
       form.addEventListener('submit', async event => {
         event.preventDefault(); submit.disabled = true;
         try {
           const destination = calendars.find(entry => entry.entityId === choice.value);
           const instant = value => allDay.checked ? { date: value } : { dateTime: new Date(value).toISOString() };
           const result = await request({ operation: action === 'edit' ? 'update' : action,
-            accountId: destination.accountId, calendarId: destination.id, confirmed: true,
+            accountId: destination.accountId, calendarId: destination.id, confirmed: true, actionId,
             ...(existing ? { eventId: existing.id, revision: existing.revision } : {}),
             ...(action === 'delete' ? {} : { event: { summary: summary.value, location: location.value,
               description: description.value, start: instant(start.value), end: instant(end.value) } }) });
