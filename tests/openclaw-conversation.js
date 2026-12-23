@@ -12,13 +12,14 @@ const { sessionKeyFor } = require('../lib/openclawAgent');
 const { createAgentFabric } = require('../lib/agentFabric');
 const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic');
 const { buildKeeperRecallWorkContext, formatKeeperContext } = require('../lib/keeperChatContext');
+const { projectQuestion, listNativeQuestions, answerNativeQuestion } = require('../lib/nativeQuestions');
 
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
   terminalOutcome, steerTarget, steerReceipt, agentId = 'frost', providerStart = false, history, status,
-  spawnResult, toolResult, mutateDescribe } = {}) {
+  spawnResult, toolResult, mutateDescribe, questionRequest } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
@@ -32,12 +33,14 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
       calls.push({ method: 'connect', params: { caps: this.options.caps } });
       const greeting = hello();
       if (artifacts) greeting.features.methods.push('artifacts.list');
+      if (questionRequest) greeting.features.methods.push('question.list', 'question.get', 'question.resolve');
       this.options.onHelloOk(mutateHello ? mutateHello(greeting) : greeting);
     }
     stop() { calls.push({ method: 'stop' }); }
     async request(method, params) {
       calls.push({ method, params });
       if (failure === method) throw failureError || new Error('inert transport failure');
+      if (method.startsWith('question.') && questionRequest) return questionRequest(method, params);
       if (method === 'sessions.describe') {
         const value = { session: useDefaultSession && session === undefined
           ? { key: native.sessionKey, sessionId: 'physical-session' } : session };
@@ -152,6 +155,103 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('native questions recover only the exact pending Frost run and resolve one offered answer', async () => {
+    const binding = { agentId: 'frost', sessionKey: 'agent:frost:fixture', runId: 'run-1' };
+    const question = { ...binding, id: 'ask-fixture', status: 'pending', createdAtMs: Date.now() - 10,
+      expiresAtMs: Date.now() + 60000,
+      questions: [{ questionId: 'choice', header: 'Review', question: 'Choose a synthetic option',
+        options: [{ label: 'Allow' }, { label: 'Deny' }] }] };
+    let current = structuredClone(question), resolutions = 0;
+    const request = async (method, params) => {
+      if (method === 'question.list') return { questions: [current,
+        { ...question, id: 'foreign', sessionKey: 'agent:frost:foreign' },
+        { ...question, id: 'other-run', runId: 'run-2' }] };
+      if (method === 'question.get') return { question: params.id === current.id ? current : null };
+      if (method === 'question.resolve') {
+        resolutions++;
+        if (current.status !== 'pending') throw new Error('already answered');
+        current = { ...current, status: 'answered', answers: params.answers };
+        return { status: 'answered', answers: params.answers };
+      }
+      throw new Error('Unexpected request');
+    };
+    const items = await listNativeQuestions(request, binding);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].id, question.id);
+    assert.equal((await listNativeQuestions(request, binding))[0].fingerprint, items[0].fingerprint);
+    await assert.rejects(answerNativeQuestion(request, binding, { id: question.id,
+      fingerprint: items[0].fingerprint, answers: { choice: 'Other' } }), /offered option/);
+    await assert.rejects(answerNativeQuestion(request, { ...binding, runId: 'run-2' }, {
+      id: question.id, fingerprint: items[0].fingerprint, answers: { choice: 'Allow' } }), /no longer pending/);
+    current.questions[0].question = 'Changed synthetic question';
+    await assert.rejects(answerNativeQuestion(request, binding, { id: question.id,
+      fingerprint: items[0].fingerprint, answers: { choice: 'Allow' } }), /changed/);
+    current = structuredClone(question);
+    await assert.rejects(answerNativeQuestion(request, { ...binding, sessionKey: 'agent:frost:wrong' }, {
+      id: question.id, fingerprint: items[0].fingerprint, answers: { choice: 'Allow' } }), /no longer pending/);
+    assert.deepEqual(await answerNativeQuestion(request, binding, { id: question.id,
+      fingerprint: items[0].fingerprint, answers: { choice: 'Deny' } }), { submitted: true });
+    assert.deepEqual(current.answers, { answers: { choice: ['Deny'] } });
+    await assert.rejects(answerNativeQuestion(request, binding, { id: question.id,
+      fingerprint: items[0].fingerprint, answers: { choice: 'Allow' } }), /no longer pending/);
+    assert.equal(resolutions, 1);
+    assert.equal(projectQuestion({ ...question, expiresAtMs: Date.now() - 1 }, binding), null);
+    assert.equal(projectQuestion({ ...question, questions: [{ ...question.questions[0],
+      questionId: '__proto__' }] }, binding), null);
+    await assert.rejects(listNativeQuestions(async () => ({ questions: 'bad' }), binding), /unavailable/);
+  });
+  await check('lost question resolve response remains unconfirmed and is never retried by the adapter', async () => {
+    const binding = { agentId: 'frost', sessionKey: 'agent:frost:fixture', runId: 'run-1' };
+    const question = { ...binding, id: 'ask-fixture', status: 'pending', createdAtMs: Date.now() - 10,
+      expiresAtMs: Date.now() + 60000, questions: [{ questionId: 'choice', header: 'Review',
+        question: 'Choose', options: [{ label: 'Allow' }, { label: 'Deny' }] }] };
+    const projected = projectQuestion(question, binding);
+    let resolutions = 0;
+    await assert.rejects(answerNativeQuestion(async method => {
+      if (method === 'question.get') return { question };
+      resolutions++;
+      throw new Error('response lost');
+    }, binding, { id: question.id, fingerprint: projected.fingerprint, answers: { choice: 'Allow' } }), /response lost/);
+    assert.equal(resolutions, 1);
+    await assert.rejects(answerNativeQuestion(async method => method === 'question.get'
+      ? { question } : { status: 'answered', answers: { answers: { choice: ['Deny'] } } },
+    binding, { id: question.id, fingerprint: projected.fingerprint, answers: { choice: 'Allow' } }),
+    /decision was not confirmed/);
+  });
+  await check('conversation adapter projects and answers only the bound native question', async () => {
+    let question, calls = 0;
+    const f = fixture({ history: { sessionKey: sessionKeyFor('official-fixture', 'frost'),
+      sessionId: 'physical-session', hasMore: false, totalMessages: 0, messages: [] },
+    questionRequest(method, params) {
+      if (method === 'question.list') return { questions: [question] };
+      if (method === 'question.get') return { question };
+      if (method === 'question.resolve') {
+        calls++;
+        return { status: 'answered', answers: params.answers };
+      }
+      throw new Error('unexpected question request');
+    } });
+    const native = f.task.repository_context.nativeAgent;
+    question = { agentId: 'frost', sessionKey: native.sessionKey, runId: native.runId,
+      id: 'ask-integration', status: 'pending', createdAtMs: Date.now() - 10, expiresAtMs: Date.now() + 60000,
+      questions: [{ questionId: 'choice', header: 'Review', question: 'Choose',
+        options: [{ label: 'Allow' }, { label: 'Deny' }] }] };
+    const snapshot = await f.adapter.reconcileNativeTurn(f.task);
+    assert.ok(snapshot.nativeProjection, JSON.stringify(snapshot));
+    assert.equal(snapshot.nativeProjection.questions.status, 'available');
+    const projected = snapshot.nativeProjection.questions.items[0];
+    const result = await f.adapter.reconcileNativeTurn(f.task, {}, { kind: 'question-answer',
+      question: { id: question.id, fingerprint: projected.fingerprint, answers: { choice: 'Deny' } } });
+    assert.equal(result.questionSubmitted, true);
+    assert.deepEqual(f.calls.find(call => call.method === 'question.resolve').params,
+      { id: question.id, answers: { answers: { choice: ['Deny'] } } });
+    question.runId = 'unrelated-run';
+    const refused = await f.adapter.reconcileNativeTurn(f.task, {}, { kind: 'question-answer',
+      question: { id: question.id, fingerprint: projected.fingerprint, answers: { choice: 'Allow' } } });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, 'native_question_unconfirmed');
+    assert.equal(calls, 1);
+  });
   await check('native request observation is bound to the reserved run and precedes chat.send', async () => {
     const f = fixture();
     const requests = [];

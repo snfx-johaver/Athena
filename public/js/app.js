@@ -13135,6 +13135,89 @@
           var visibleNativeApproval = null;
           var nativeDecisionInFlight = false;
           var nativeDecisionNeedsRefresh = false;
+          var visibleNativeQuestion = null;
+          var nativeQuestionInFlight = false;
+          var nativeQuestionAnswered = false;
+          var attemptedNativeQuestions = new Set();
+          function renderNativeQuestion(question) {
+            var key = question.id + ':' + question.fingerprint;
+            if (visibleNativeQuestion === key) return;
+            visibleNativeQuestion = key;
+            nativeQuestionAnswered = false;
+            taskMessage.textContent = '';
+            var heading = document.createElement('strong');
+            heading.textContent = 'Frost needs your answer';
+            var form = document.createElement('form');
+            question.questions.forEach(function(item, index) {
+              var group = document.createElement('fieldset');
+              var legend = document.createElement('legend');
+              legend.textContent = item.header + ': ' + item.question;
+              group.appendChild(legend);
+              item.options.forEach(function(option) {
+                var label = document.createElement('label');
+                var radio = document.createElement('input');
+                radio.type = 'radio';
+                radio.name = 'question-' + index;
+                radio.value = option.label;
+                radio.required = true;
+                label.appendChild(radio);
+                label.appendChild(document.createTextNode(' ' + option.label
+                  + (option.description ? ' — ' + option.description : '')));
+                group.appendChild(label);
+              });
+              form.appendChild(group);
+            });
+            var submit = document.createElement('button');
+            submit.type = 'submit';
+            submit.textContent = 'Submit answer';
+            form.appendChild(submit);
+            var notice = document.createElement('p');
+            notice.textContent = 'Only the choices shown are supported. This answer does not itself authorize or confirm an external action; '
+              + 'WhatsApp and Signal sends and call starts are unavailable.';
+            form.appendChild(notice);
+            if (attemptedNativeQuestions.has(question.id)) {
+              nativeQuestionAnswered = true;
+              form.querySelectorAll('input, button').forEach(function(element) { element.disabled = true; });
+              notice.textContent = 'An answer was already submitted or could not be confirmed; it will not be resent. '
+                + 'WhatsApp and Signal sends and call starts remain unavailable.';
+            }
+            form.addEventListener('submit', function(event) {
+              event.preventDefault();
+              if (nativeQuestionInFlight || nativeQuestionAnswered) return;
+              var answers = {};
+              var groups = form.querySelectorAll('fieldset');
+              question.questions.forEach(function(item, index) {
+                var selected = groups[index].querySelector('input:checked');
+                if (selected) answers[item.questionId] = selected.value;
+              });
+              if (Object.keys(answers).length !== question.questions.length) return;
+              nativeQuestionInFlight = true;
+              attemptedNativeQuestions.add(question.id);
+              form.querySelectorAll('input, button').forEach(function(element) { element.disabled = true; });
+              window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/questions/'
+                + encodeURIComponent(question.id) + '/answer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json',
+                  'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '' },
+                body: JSON.stringify({ fingerprint: question.fingerprint, answers: answers }),
+              }).then(function(response) {
+                if (!response.ok) throw new Error('The answer could not be confirmed.');
+                return response.json();
+              }).then(function(result) {
+                if (result.questionSubmitted !== true) throw new Error('The answer could not be confirmed.');
+                nativeQuestionAnswered = true;
+                notice.textContent = 'Answer submitted; it is not an external-action approval receipt. '
+                  + 'WhatsApp and Signal sends and call starts remain unavailable.';
+              }).catch(function() {
+                nativeQuestionAnswered = true;
+                notice.textContent = 'The answer could not be confirmed and will not be resent automatically. '
+                  + 'WhatsApp and Signal sends and call starts remain unavailable.';
+              }).finally(function() { nativeQuestionInFlight = false; });
+            });
+            taskMessage.append(heading, form);
+            if (nativeActivity) taskMessage.appendChild(nativeActivity);
+            taskMessage.appendChild(cancelControl);
+          }
           var waitingForNativeContinuation = false;
           var unconfirmedOutcomeReported = false;
           var nativeContinuationNotice = assistantText('The native turn ended, but its delegated reply has not been verified. Frost will keep checking without resending the request.');
@@ -13560,6 +13643,20 @@
                 }));
               }
               if (turn.interrupted) return;
+              var nativeQuestions = latest.native_projection && latest.native_projection.questions;
+              if (nativeQuestions && nativeQuestions.status === 'available' && nativeQuestions.items.length) {
+                renderNativeQuestion(nativeQuestions.items[0]);
+                return;
+              }
+              if (nativeQuestionInFlight) return;
+              if (nativeQuestions && nativeQuestions.reason === 'native_question_read_failed') {
+                taskMessage.textContent = 'Frost question status is unavailable. This check did not submit an answer.';
+                if (nativeActivity) taskMessage.appendChild(nativeActivity);
+                taskMessage.appendChild(cancelControl);
+                visibleNativeQuestion = null;
+                return;
+              }
+              visibleNativeQuestion = null;
               var approvals = latest.native_pending_approvals || [];
               if (approvals.length) {
                 renderVisibleApproval(approvals[0]);

@@ -1796,6 +1796,7 @@ snfx-online/
     nativeBrowser.js          Owner-bound native Browser dashboard UI transport
     nativeBrowserFrame.js     Single-frame native screencast transport and decoder
     nativeAgentProjection.js Native current-session graph and pending approval projection
+    nativeQuestions.js        Current-run native question recovery and answer validation
     nativeExecutionTrace.js   Bounded exact-run tool records for on-demand UI inspection
     agentRouter.js            Authenticated task/runtime/capability API and SSE
     chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
