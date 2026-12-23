@@ -1,7 +1,7 @@
 # Decision: ATHENA per-turn routing
 
 **Date:** 20 December 2026
-**Status:** Retired by the 23 December 2026 Option B owner decision
+**Status:** Superseded by owner decision 23-12-2026 (Option B)
 **Owner:** Joris
 
 ## Decision
@@ -12,17 +12,28 @@ greetings, time/date, weather, rain, household reads (including office
 temperature), calendar reads (today, tomorrow and this week), and canonical
 Keeper recall without a model.
 
-Everything else goes to one `frost` agent on the local 27B slot 0. Talk,
-`/api/ai/chat`, realtime `runAgentTurn`, and native `startNativeTurn` use the
-same router and fast paths. `frost` answers simple turns directly and spawns
-long or multi-step work to GRID, HEARTH, ATLAS, NEXUS, FORGE or KEEPER on slot
-1, then returns results to the originating chat or voice session.
+Tool, household-action, calendar-reasoning, mail, Keeper-write/synthesis, web,
+and multi-step turns go to local `frost-mind` (27B). All other turns go to
+`frost-voice` on local `qwen3-4b-instruct-2507`, thinking off, with no tools and
+no `sessions_spawn`. If voice errors or has no first token within six seconds,
+ATHENA resends the turn to `frost-mind` once and logs the fallback.
 
-Lasting/security actions require `ask_user` approval. Joris is the only
-reviewer of Keeper turn proposals; agents only propose. Model choice is
-per-session local/frontier, FORGE is always frontier and the graph worker is
-always local. Web research fetches its source, cites the actual final URL and
-ends with `Source: <URL>`.
+Talk binds to `frost-voice`. `/api/ai/chat`, realtime `runAgentTurn`, and native
+`startNativeTurn` all use the same router and fast paths. Each turn receives a
+fresh context containing only the last six plain dialogue turns, never earlier
+tool results. Shared Tool Search remains available to eligible agent work.
+
+`frost-mind` uses Keeper context, plans, spawns only GRID, HEARTH, ATLAS, NEXUS,
+FORGE and KEEPER, and combines structured results. Lasting/security actions
+require `ask_user` approval. Joris, bound to his owner account, is the only
+reviewer of Keeper turn proposals; frost-mind and dreaming may propose, but
+agents never approve on his behalf.
+
+The manual global `local|frontier` switch remains. FORGE always uses frontier;
+the graph worker always remains local. Web research fetches its source, cites
+the actual final URL and ends with `Source: <URL>`. The design principle is
+templates and fast paths first, 27B only for tool or multi-step work, local by
+default and frontier only for FORGE.
 
 ## Rationale
 
