@@ -216,6 +216,7 @@ async function main() {
   // and applies the blog_posts guard exactly as section A's store does.
   function makeJobDb(blogRow, socialPost) {
     const store = new Map();
+    const effects = new Map();
     if (blogRow) store.set(blogRow.id, { ...blogRow });
     const post = { ...socialPost };
     return {
@@ -223,6 +224,22 @@ async function main() {
       post, statements: [],
       async query(sql, params) {
         this.statements.push(sql.replace(/\s+/g, ' ').trim().slice(0, 60));
+        if (/^\s*INSERT INTO frost_effects/i.test(sql)) {
+          if (!effects.has(params[0])) effects.set(params[0], { state: 'intended', attempts: 0 });
+          return { rowCount: 1, rows: [] };
+        }
+        if (/^\s*UPDATE frost_effects/i.test(sql)) {
+          const effect = effects.get(params[0]);
+          if (/SET state = 'attempting'/.test(sql)) {
+            if (!effect || effect.state !== 'intended' || effect.attempts !== 0) return { rowCount: 0, rows: [] };
+            effect.state = 'attempting';
+            effect.attempts++;
+          } else {
+            if (!effect || effect.state !== 'attempting' || effect.attempts !== 1) return { rowCount: 0, rows: [] };
+            effect.state = /SET state = 'unknown'/.test(sql) ? 'unknown' : 'succeeded';
+          }
+          return { rowCount: 1, rows: [{ state: effect.state }] };
+        }
         if (/^\s*SELECT \* FROM social_posts/i.test(sql)) return { rows: [{ ...post }] };
         if (/^\s*SELECT \* FROM social_accounts/i.test(sql)) {
           return { rows: [{ id: 'acct', access_token: 't', token_expires_at: null }] };
@@ -351,7 +368,11 @@ async function main() {
       platforms: ['linkedin', 'instagram'], media_urls: [],
       metadata: { blogPostId: BLOG_ID },
     });
-    const providers = { linkedin: linkedInProvider(), instagram: failingProvider('still down') };
+    let linkedInPublishes = 0;
+    const providers = {
+      linkedin: { async publishPost() { linkedInPublishes++; return { platform: 'linkedin', postId: URN }; } },
+      instagram: failingProvider('still down'),
+    };
 
     await runJob(db, providers);
     const dateAfterFirstAttempt = db.blog.published_at;
@@ -361,6 +382,7 @@ async function main() {
     eq(db.blog.published_at, dateAfterFirstAttempt,
       'END TO END IDEMPOTENT: a retried job does not re-date the blog post');
     eq(db.blog.published, true, 'and leaves it visible');
+    eq(linkedInPublishes, 1, 'and does not publish the successful effect again');
   }
 
   // -------------------------------------------------------------------------
