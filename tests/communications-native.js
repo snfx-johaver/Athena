@@ -374,6 +374,47 @@ test('messaging persists intended/attempting before transport and settles the pr
   assert.equal(calls[2][2], 'succeeded');
   assert.equal(calls[2][3].externalRef, 'provider-message-1');
 });
+test('messaging uses the real effects HTTP route and blocks lost or unavailable writes', async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const express = require('express');
+  const { createHash } = require('node:crypto');
+  const { createCommunicationBridge } = require('../lib/communicationBridge');
+  const { createFrostEffectsHttpRouter } = require('../lib/frostEffectsHttp');
+  const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const { createMessagingEffects } = await load('send-policy.mjs');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  let unavailable = false, sends = 0;
+  const store = createFrostEffectsStore(() => ({ query: (...args) => {
+    if (unavailable) throw new Error('isolated store unavailable');
+    return db.query(...args);
+  } }));
+  const bearer = 'b'.repeat(43), tokenHash = createHash('sha256').update(bearer).digest('hex');
+  const bridge = createCommunicationBridge({ repository: { get: async () => ({ tokenHash }) } });
+  const app = express(); app.use(express.json());
+  app.use('/api/communication/native/frost-effects', bridge.authorize, createFrostEffectsHttpRouter({ store }));
+  const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+  try {
+    const effects = createMessagingEffects({ baseUrl: `http://127.0.0.1:${server.address().port}`, bearer });
+    const f = await fixture(), sender = f.sender({ effects }), { event } = await staged(f, sender);
+    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    f.sources.prepare = async () => ({ async dispatch(check) {
+      check();
+      assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'attempting');
+      sends++;
+      throw new Error('provider receipt lost');
+    }, async close() {} });
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /provider receipt lost/);
+    assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
+    const next = await fixture(), nextSender = next.sender({ effects }), stagedNext = await staged(next, nextSender);
+    nextSender.evaluate(stagedNext.event, next.context).requireApproval.onResolution('allow-once');
+    next.sources.prepare = async () => ({ async dispatch() { sends++; }, async close() {} });
+    unavailable = true;
+    await assert.rejects(nextSender.send(next.context, stagedNext.event.params, next.context.toolCallId));
+    assert.equal(sends, 1, 'Unknown outcomes and database errors never trigger another dispatch');
+  } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
+});
 test('human allow-once is durably consumed inside execute before dispatch and cannot replay across restarts', async () => {
   const f = await fixture(), sender = f.sender(), { draft, event } = await staged(f, sender);
   const approval = sender.evaluate(event, f.context).requireApproval;

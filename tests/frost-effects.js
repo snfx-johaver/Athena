@@ -31,11 +31,13 @@ async function main() {
 
   await store.settle(key, 'succeeded', {
     externalRef: 'CA0123456789abcdef0123456789abcdef',
+    expectedState: 'unknown',
   });
   const reconciled = await store.get(key);
   assert.equal(reconciled.state, 'succeeded');
   assert.equal(reconciled.external_ref, 'CA0123456789abcdef0123456789abcdef');
-  assert.equal((await store.attempting(key)).state, 'succeeded');
+  await assert.rejects(store.attempting(key), { code: 'frost-effect-already-attempted' });
+  await assert.rejects(store.settle(key, 'failed'), { code: 'frost-effect-conflict' });
 
   const secondArgs = { to: '+15550002222', body: 'second action' };
   const secondKey = effectKey({ taskId: 'task-1', step: 'twilio.call', args: secondArgs });
@@ -57,7 +59,18 @@ async function main() {
     args: secondArgs,
   });
   assert.equal(duplicate.action_id, '00000000-0000-4000-8000-000000000002');
-  assert.equal((await store.attempting(secondKey)).state, 'succeeded');
+  await assert.rejects(store.attempting(secondKey), { code: 'frost-effect-already-attempted' });
+  await assert.rejects(store.begin({ idempotencyKey: secondKey, tool: 'different', args: secondArgs }),
+    { code: 'frost-effect-conflict' });
+  const thirdKey = effectKey({ taskId: 'task-2', step: 'send', args: {} });
+  await store.begin({ idempotencyKey: thirdKey, taskId: 'task-2', tool: 'send', args: {} });
+  const concurrent = await Promise.allSettled([store.attempting(thirdKey), store.attempting(thirdKey)]);
+  assert.equal(concurrent.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(concurrent.filter(result => result.status === 'rejected').length, 1);
+  await store.recoverAttemptingAsUnknown();
+  await assert.rejects(store.settle(thirdKey, 'succeeded'), { code: 'frost-effect-conflict' });
+  await assert.rejects(store.attempting(thirdKey), { code: 'frost-effect-unknown' });
+  assert.equal((await store.get(thirdKey)).state, 'unknown');
   console.log('Frost effects ledger: ok');
 }
 

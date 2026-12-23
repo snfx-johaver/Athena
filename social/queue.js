@@ -288,21 +288,9 @@ async function publishedPlatforms(db, postId) {
 /**
  * Publish one post to one platform, and record the provider-issued id.
  *
- * Lifted out of the worker loop so the loop can wrap it in a single
- * per-platform try/catch without a forty-line try block, and so the success
- * INSERT sits in one place. Everything here is unchanged in substance from the
- * inline version it replaces: account lookup, token refresh, media load,
- * publish, log.
- *
- * THE INSERT IS THE EVIDENCE publishedPlatforms reads back, so it must stay
- * immediately after the publish and must carry result.postId. A publish that
- * succeeded but was not logged is indistinguishable, on the next attempt, from
- * a publish that never happened -- and will be sent again. That window (the
- * provider has accepted; the INSERT has not yet landed) is the one duplicate
- * this design cannot close, because closing it needs an idempotency key the
- * provider honours, which the LinkedIn share call used here does not give us.
- * It is narrow -- a single statement against the database the job is already
- * connected to -- and it is stated rather than hidden.
+ * The publish log carries the provider ID for downstream projection. The
+ * effects row separately prevents replay when provider acceptance or the log
+ * write is interrupted; an unresolved attempt requires reconciliation.
  *
  * Returns the provider's result: { platform, postId }.
  */
@@ -395,7 +383,7 @@ async function publishToPlatform(db, providers, post, platform, userId, postId, 
   }
 
   let result;
-  const effectArgs = { postId, userId, platform, attemptNumber };
+  const effectArgs = { postId, userId, platform };
   const effectKeyValue = effectKey({
     taskId: postId,
     step: `social.${platform}.publish`,
@@ -408,47 +396,44 @@ async function publishToPlatform(db, providers, post, platform, userId, postId, 
      ON CONFLICT (idempotency_key) DO NOTHING`,
     [effectKeyValue, postId, `social.${platform}`, argsHash(effectArgs), crypto.randomUUID()]
   );
-  const existing = await db.query(
-    'SELECT state FROM frost_effects WHERE idempotency_key = $1',
-    [effectKeyValue]
-  );
-  if (existing.rows?.[0]?.state === 'unknown') {
-    throw Object.assign(new Error('Social effect is unknown; reconcile before retry'), {
-      code: 'frost-effect-unknown',
-      permanent: true,
-    });
-  }
-  await db.query(
+  const claimed = await db.query(
     `UPDATE frost_effects SET state = 'attempting', attempt_count = attempt_count + 1,
      updated_at = clock_timestamp()
-     WHERE idempotency_key = $1 AND state IN ('intended', 'failed')`,
+     WHERE idempotency_key = $1 AND state = 'intended' AND attempt_count = 0
+     RETURNING state`,
     [effectKeyValue]
   );
+  if (claimed.rows?.length !== 1) {
+    throw Object.assign(new Error('Social effect was already attempted; reconcile before retry'), {
+      code: 'frost-effect-not-runnable', permanent: true,
+    });
+  }
   try {
     assertCurrentActivity();
     result = await provider.publishPost(account, post, mediaBuffer);
   } catch (err) {
-    // A 401/403 from the provider is described but NOT marked permanent. The
-    // preflight refusal above is permanent because we know it from our own
-    // stored data before any call; a 401 against a stored expiry that said
-    // "alive" means one of the two is wrong and we cannot tell which. Retrying
-    // a dead token wastes five cheap attempts; refusing to retry a transient
-    // provider fault loses the post.
+    // A provider error may follow acceptance, so the effect remains unknown.
     const described = describePublishFailure(err);
     if (described) err.message = `${described} ${err.message}`;
     await db.query(
       `UPDATE frost_effects SET state = 'unknown', last_error = $2, updated_at = clock_timestamp()
-       WHERE idempotency_key = $1`,
+       WHERE idempotency_key = $1 AND state = 'attempting' AND attempt_count = 1`,
       [effectKeyValue, err.message]
     );
     throw err;
   }
 
-  await db.query(
+  const settled = await db.query(
     `UPDATE frost_effects SET state = 'succeeded', external_ref = $2,
-     updated_at = clock_timestamp() WHERE idempotency_key = $1`,
+     updated_at = clock_timestamp() WHERE idempotency_key = $1 AND state = 'attempting' AND attempt_count = 1
+     RETURNING state`,
     [effectKeyValue, result && result.postId ? String(result.postId) : null]
   );
+  if (settled.rows?.length !== 1) {
+    throw Object.assign(new Error('Social effect outcome could not be recorded; reconcile before retry'), {
+      code: 'frost-effect-conflict', permanent: true,
+    });
+  }
 
   // Log success
   await db.query(
