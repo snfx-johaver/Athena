@@ -371,10 +371,13 @@ async function main() {
     });
     await check('effects credentials are separate and confined to their own rows', async () => {
       const { createFrostEffectsHttpRouter } = require('../lib/frostEffectsHttp');
-      const { createFrostEffectsStore } = require('../lib/frostEffects');
+      const { argsHash, createFrostEffectsStore } = require('../lib/frostEffects');
       const db = new PGlite();
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
-      const store = createFrostEffectsStore(() => db);
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/016_frost_effect_approval_receipts.sql'), 'utf8'));
+      const pool = { query: (...args) => db.query(...args),
+        connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+      const store = createFrostEffectsStore(() => pool);
       const values = new Map();
       const repository = { get: async (scope, key) => values.get(scope + key),
         set: async (scope, key, value) => values.set(scope + key, value) };
@@ -408,10 +411,19 @@ async function main() {
         assert.equal((await fetch(origin + '/native', { headers: { Authorization: 'Bearer ' + calls } })).status, 401);
         const begin = (tool, actionId, key) => ({ operation: 'begin', tool, actionId, idempotencyKey: key,
           taskId: key, argsHash: 'synthetic-hash' });
+        const messageArgs = { fixture: 'message' }, runId = crypto.randomUUID(), toolCallId = 'message-call';
+        const messageApproval = { version: 1, receiptId: crypto.randomUUID(),
+          source: 'openclaw.plugin-approval', decision: 'allow-once',
+          approvedAt: new Date().toISOString(), actionHash: argsHash(messageArgs),
+          binding: { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: crypto.randomUUID(),
+            runId, toolCallId } };
+        const messageBegin = { operation: 'begin', tool: 'messaging.send', actionId: crypto.randomUUID(),
+          idempotencyKey: 'message-row', taskId: runId, toolCallId,
+          argsHash: argsHash(messageArgs), args: messageArgs, approvalReceipt: messageApproval };
         assert.equal((await effect(calls, begin('messaging.send', crypto.randomUUID(), 'wrong'))).status, 403);
         assert.equal((await effect(messaging, begin('twilio.call', crypto.randomUUID(), 'wrong'))).status, 403);
         assert.equal((await effect(calls, begin('twilio.call', crypto.randomUUID(), 'call-row'))).status, 200);
-        assert.equal((await effect(messaging, begin('messaging.send', crypto.randomUUID(), 'message-row'))).status, 200);
+        assert.equal((await effect(messaging, messageBegin)).status, 200);
         assert.equal((await effect(messaging, { operation: 'attempting', idempotencyKey: 'message-row' })).status, 200);
         assert.equal((await effect(messaging, { operation: 'settle', idempotencyKey: 'message-row', state: 'succeeded' })).status, 403);
         for (const operation of ['get', 'attempting', 'settle', 'reconcile']) {
