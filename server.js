@@ -3958,9 +3958,11 @@ app.get('/api/communication/accounts', requireAuth, async (req, res) => {
   try { res.json({ accounts: await communicationAccounts.list() }); }
   catch { communicationError({ code: 'account-list-unavailable' }); res.status(503).json({ error: 'Connected accounts could not be loaded.' }); }
 });
+const frostEffectsStore = require('./lib/frostEffects').createFrostEffectsStore(dal.getPool);
 const communicationCalendarService = require('./lib/communicationCalendar').createCommunicationCalendarService({
   accounts: communicationAccounts,
   apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),
+  effects: frostEffectsStore,
 });
 const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({ accounts: communicationAccounts });
 const communicationContactsJournal = require('./lib/communicationContacts').createContactsJournal(path.join(DATA_DIR, 'communication-contacts'));
@@ -4012,7 +4014,7 @@ const communicationRouters = {
     accounts: communicationAccounts, onError: communicationError,
     service: require('./lib/communicationMail').createMailService({
       accounts: communicationAccounts,
-      effects: require('./lib/frostEffects').createFrostEffectsStore(dal.getPool),
+      effects: frostEffectsStore,
     }),
     owner: req => req.communicationActor === 'openclaw' ? 'native:communication'
       : req.session?.authenticated ? req.session.username : null,
@@ -10019,7 +10021,7 @@ initData().then(async () => {
     saveValue: persistPresentationSetting,
     readCommunicationBrief: require('./lib/wakeCommunicationBrief').createWakeCommunicationBrief({
       accounts: communicationAccounts,
-      mail: require('./lib/communicationMail').createMailService({ accounts: communicationAccounts }),
+      mail: require('./lib/communicationMail').createMailService({ accounts: communicationAccounts, effects: frostEffectsStore }),
       calendar: communicationCalendarService,
       todo: communicationTodoService,
       enabled: () => productModules.isEnabled('communication'),
@@ -10691,6 +10693,9 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`Athena server running at http://localhost:${PORT}`);
+    frostEffectsStore.recoverAttemptingAsUnknown().catch(error => {
+      console.error('Frost effects crash recovery failed:', error?.message || error);
+    });
     server.once('close', () => weatherSourceCache.close());
     try {
       const activityServer = require('./lib/frost/graphActivity').startActivitySocket({

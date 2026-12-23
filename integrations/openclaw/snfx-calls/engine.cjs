@@ -187,6 +187,15 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     const call = raw?.found === false && row.terminalCall ? row.terminalCall : raw?.call;
     if ((!row.terminalCall && raw?.found !== true) || call?.callId !== row.callId || !STATES.has(call.state)
         || !Number.isFinite(call.startedAt)) {
+      if (effects) {
+        const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
+          message: row.request.openingMessage, brief: toBrief(row.request) };
+        const key = effectKey({ taskId: row.id, step: 'voicecall.initiate', args: effectArgs });
+        await effects.settle(key, 'unknown', {
+          externalRef: row.callId || null,
+          lastError: 'Native call status could not confirm the Twilio call outcome',
+        });
+      }
       return { ...view(row), state: 'unknown', error: 'Native call status is unavailable. No redial is authorized.',
         transcript: [], transcriptComplete: false };
     }
@@ -281,6 +290,15 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     // This operation is UI-only: the operator has explicitly verified Twilio as well.
     await change(id, observation, { ...row, phase: 'reconciled', reconciledAt: now() });
+    if (effects) {
+      const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
+        message: row.request.openingMessage, brief: toBrief(row.request) };
+      const key = effectKey({ taskId: id, step: 'voicecall.initiate', args: effectArgs });
+      await effects.settle(key, row.callId ? 'succeeded' : 'unknown', {
+        externalRef: row.callId || null,
+        lastError: row.callId ? null : 'Operator reconciliation found no confirmed Twilio Call SID',
+      });
+    }
     const lock = await store.lookup('dial-lock');
     if (lock === id && !await store.deleteIfEqual('dial-lock', id)) {
       fail('call-dispatch-unknown', 'Call reconciliation could not release its admission lock.', 502);

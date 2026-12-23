@@ -23,6 +23,8 @@ const {
 } = require('../lib/socialTokenPreflight');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('node:crypto');
+const { effectKey, argsHash } = require('../lib/frostEffects');
 
 const QUEUE_NAME = 'social-publish';
 
@@ -393,6 +395,35 @@ async function publishToPlatform(db, providers, post, platform, userId, postId, 
   }
 
   let result;
+  const effectArgs = { postId, userId, platform, attemptNumber };
+  const effectKeyValue = effectKey({
+    taskId: postId,
+    step: `social.${platform}.publish`,
+    args: effectArgs,
+  });
+  await db.query(
+    `INSERT INTO frost_effects
+     (action_id, idempotency_key, task_id, tool, args_hash, state)
+     VALUES ($5, $1, $2, $3, $4, 'intended')
+     ON CONFLICT (idempotency_key) DO NOTHING`,
+    [effectKeyValue, postId, `social.${platform}`, argsHash(effectArgs), crypto.randomUUID()]
+  );
+  const existing = await db.query(
+    'SELECT state FROM frost_effects WHERE idempotency_key = $1',
+    [effectKeyValue]
+  );
+  if (existing.rows?.[0]?.state === 'unknown') {
+    throw Object.assign(new Error('Social effect is unknown; reconcile before retry'), {
+      code: 'frost-effect-unknown',
+      permanent: true,
+    });
+  }
+  await db.query(
+    `UPDATE frost_effects SET state = 'attempting', attempt_count = attempt_count + 1,
+     updated_at = clock_timestamp()
+     WHERE idempotency_key = $1 AND state IN ('intended', 'failed')`,
+    [effectKeyValue]
+  );
   try {
     assertCurrentActivity();
     result = await provider.publishPost(account, post, mediaBuffer);
@@ -405,8 +436,19 @@ async function publishToPlatform(db, providers, post, platform, userId, postId, 
     // provider fault loses the post.
     const described = describePublishFailure(err);
     if (described) err.message = `${described} ${err.message}`;
+    await db.query(
+      `UPDATE frost_effects SET state = 'unknown', last_error = $2, updated_at = clock_timestamp()
+       WHERE idempotency_key = $1`,
+      [effectKeyValue, err.message]
+    );
     throw err;
   }
+
+  await db.query(
+    `UPDATE frost_effects SET state = 'succeeded', external_ref = $2,
+     updated_at = clock_timestamp() WHERE idempotency_key = $1`,
+    [effectKeyValue, result && result.postId ? String(result.postId) : null]
+  );
 
   // Log success
   await db.query(
