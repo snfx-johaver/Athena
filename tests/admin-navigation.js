@@ -278,6 +278,22 @@ test('Sound & Music owns wake configuration without duplicating integration fiel
     assert(!integrationPanel.includes(`id="${id}"`), `${id} must not remain in Integrations`);
     assert.strictEqual(html.split(`id="${id}"`).length, 2, `field stays unique: ${id}`);
   }
+  assert(musicPanel.includes('id="int-voice-follow-up-enabled"'), 'follow-up listening belongs to the wake save');
+  assert(musicPanel.includes('id="int-voice-follow-up-seconds"'), 'follow-up timing belongs to the wake save');
+  assert.doesNotMatch(musicPanel, /id="save-follow-up-btn"|id="follow-up-status"/,
+    'follow-up listening must not have a separate save');
+});
+
+test('Twilio and the phone widget remain native-owned and do not acquire ATHENA credentials', () => {
+  const providers = fs.readFileSync(path.join(root, 'public', 'js', 'communication', 'providersAdmin.js'), 'utf8');
+  const callsWidget = fs.readFileSync(path.join(root, 'public', 'js', 'frost', 'callsWidget.js'), 'utf8');
+  assert.match(providers, /Uses existing OpenClaw channels and Voice Call setup/);
+  assert.match(providers, /Credentials, webhooks, allowed destinations and retention stay in the existing native configuration/);
+  assert.doesNotMatch(providers, /twilioApiKey|accountSid|authToken/i,
+    'the Admin provider card must not copy Twilio credentials');
+  assert.match(callsWidget, /Initiation was not confirmed\. Do not retry/);
+  assert.match(callsWidget, /Provider-wide Twilio logs are unavailable/);
+  assert.match(callsWidget, /Local removal never deletes carrier records or native transcripts/);
 });
 
 test('local speech exposes one action that tests the service and refreshes its models', () => {
