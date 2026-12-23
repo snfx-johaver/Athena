@@ -14,6 +14,13 @@ confirmed PostgreSQL attempt, it refuses to dial. A call retains its admission
 lock until a terminal Twilio result is uniquely verified; unavailable,
 nonterminal or incomplete provider evidence leaves the outcome unknown.
 Never redial an unknown call. The native call UUID is not a Twilio Call SID.
+Terminal reconciliation is independently requested by Athena through the
+Gateway's administrator-scoped `snfx.calls.effectEvidence` method; the
+Gateway queries Twilio using its own private configuration. The shared bridge
+bearer cannot supply a terminal call receipt. If that scoped Gateway connection
+or provider evidence is unavailable, the call stays locked. Startup does not
+automatically recover attempting rows: without an ownership protocol, an
+attempt may still be active in another process.
 
 ## Opt-in setup
 

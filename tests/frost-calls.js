@@ -140,6 +140,15 @@ test('Twilio reconciliation requires exact SID or a unique number/time match', a
     ], next_page_uri: null }) }),
   });
   assert.equal(ambiguous, null);
+  const queued = await reconcileTwilioCall({
+    row: { dispatchedAt: Date.parse('2026-12-23T12:00:00Z'), request: { telephoneNumber: '+15550009999' } },
+    voiceConfig, env,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ calls: [
+      { sid, status: 'completed', from: '+15550001234', to: '+15550009999', start_time: '2026-12-23T12:01:00Z' },
+      { sid: 'CA' + '2'.repeat(32), status: 'queued', from: '+15550001234', to: '+15550009999', start_time: null },
+    ], next_page_uri: null }) }),
+  });
+  assert.equal(queued, null, 'A matching queued call without a start time makes the result ambiguous');
   const pending = await reconcileTwilioCall({
     row: { callId: sid }, voiceConfig, env,
     fetchImpl: async () => ({ ok: true, json: async () => ({ sid, status: 'in-progress' }) }),
@@ -149,6 +158,24 @@ test('Twilio reconciliation requires exact SID or a unique number/time match', a
     row: { callId: sid }, voiceConfig: () => ({}), env: {}, fetchImpl: async () => ({ ok: false }),
   });
   assert.equal(unavailable, null);
+});
+test('independent call reconciliation rejects mismatched Gateway evidence', async () => {
+  const { createFrostCallReconciler } = require('../lib/frostEffectsHttp');
+  const row = { tool: 'twilio.call', action_id: randomUUID(), idempotency_key: 'key' };
+  const valid = { actionId: row.action_id, idempotencyKey: row.idempotency_key,
+    confirmed: true, state: 'succeeded', externalRef: 'CA' + 'a'.repeat(32) };
+  let response = valid, stopped = 0;
+  const reconcile = createFrostCallReconciler(async () => ({
+    methods: ['snfx.calls.effectEvidence'], request: async () => response, stop: async () => { stopped++; },
+  }));
+  for (const change of [{ actionId: randomUUID() }, { idempotencyKey: 'other' },
+    { externalRef: randomUUID() }, { state: 'attempting' }, { confirmed: false }]) {
+    response = { ...valid, ...change };
+    assert.equal(await reconcile(row), null);
+  }
+  response = valid;
+  assert.deepEqual(await reconcile(row), valid);
+  assert.equal(stopped, 6);
 });
 test('lost initiation receipt remains unknown across restart and never redials until explicit carrier reconciliation', async () => {
   const f = fixture({ lostReceipt: true });
@@ -375,7 +402,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   const { PGlite } = require('@electric-sql/pglite');
   const { createHash } = require('node:crypto');
   const { createCommunicationBridge } = require('../lib/communicationBridge');
-  const { createFrostEffectsHttpRouter } = require('../lib/frostEffectsHttp');
+  const { createFrostEffectsHttpRouter, createFrostCallReconciler } = require('../lib/frostEffectsHttp');
   const { createFrostEffectsStore } = require('../lib/frostEffects');
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
@@ -386,8 +413,22 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   } }));
   const bearer = 'b'.repeat(43), tokenHash = createHash('sha256').update(bearer).digest('hex');
   const bridge = createCommunicationBridge({ repository: { get: async () => ({ tokenHash }) } });
+  let evidenceHandler, evidenceAvailable = true;
+  const connect = async () => ({
+    methods: evidenceAvailable ? ['snfx.calls.effectEvidence'] : [],
+    async request(_method, params) {
+      let response;
+      await evidenceHandler({ params, client: { connect: { role: 'operator', scopes: ['operator.admin'] } },
+        hasCurrentClientAuthority: () => true,
+        respond(ok, result) { response = ok ? result : null; } });
+      return response;
+    },
+    async stop() {},
+  });
   const app = express(); app.use(express.json());
-  app.use('/api/communication/native/frost-effects', bridge.authorize, createFrostEffectsHttpRouter({ store: effects }));
+  app.use('/api/communication/native/frost-effects', bridge.authorize, createFrostEffectsHttpRouter({
+    store: effects, reconcileCall: createFrostCallReconciler(connect),
+  }));
   const server = await new Promise(resolve => {
     const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
   });
@@ -417,21 +458,32 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       return f.engineRpc(method, params);
     };
     const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-      'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation', source)(
+      'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation', 'effectKeys', source)(
       value => value, async (method, params) => ({ ok: true, payload: await call(method, null, params) }),
       async () => ({ provider: {} }), () => false, require('../integrations/openclaw/snfx-calls/request.cjs'),
-      { createCallEngine }, call, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
+      { createCallEngine }, call, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'),
+      require('../integrations/openclaw/snfx-calls/effect-key.cjs'));
     const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
     Object.assign(config.plugins.entries['voice-call'].config, voice, { agentId: identity.agentId });
     plugin.register({ pluginConfig: { ...f.config, effectsBaseUrl: url, effectsBearer: bearer },
       logger: { warn() {} }, on() {}, registerTool(value) { factory = value.create; },
-      registerGatewayMethod(name, handler) { if (name === 'snfx.calls.execute') execute = handler; },
+      registerGatewayMethod(name, handler) {
+        if (name === 'snfx.calls.execute') execute = handler;
+        if (name === 'snfx.calls.effectEvidence') evidenceHandler = handler;
+      },
       runtime: { config: { current: () => config }, state: { openKeyedStoreV2: () => f.store } } });
     const tool = factory({ ...identity, assertInvocationCurrent() {} });
     const brief = (await tool.execute('prepare', { operation: 'prepare', request })).structuredContent;
     await tool.execute('start', { operation: 'start', id: brief.id, revision: brief.revision });
     assert.equal(dispatches, 1);
     assert.equal(await f.store.lookup('dial-lock'), brief.id);
+    const activeKey = (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key;
+    const falseTerminal = await originalFetch(url + '/api/communication/native/frost-effects', {
+      method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'settle', idempotencyKey: activeKey, state: 'succeeded', externalRef: sid }),
+    });
+    assert.equal(falseTerminal.status, 403, 'A shared bearer cannot invent a terminal call outcome');
+    assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'attempting');
     const reconcile = async () => {
       let result;
       await execute({ params: { operation: 'reconcile', identity, id: brief.id, revision: brief.revision,
@@ -442,10 +494,31 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     assert.equal((await reconcile()).ok, false);
     assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
     assert.equal(await f.store.lookup('dial-lock'), brief.id);
+    const key = (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key;
+    const forged = await originalFetch(url + '/api/communication/native/frost-effects', {
+      method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'settle', idempotencyKey: key, expectedState: 'unknown',
+        state: 'succeeded', externalRef: sid }),
+    });
+    assert.equal(forged.status, 400, 'A shared bearer cannot assert unknown settlement');
+    const forgedEvidence = await originalFetch(url + '/api/communication/native/frost-effects', {
+      method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'reconcile', idempotencyKey: key, state: 'succeeded', externalRef: sid }),
+    });
+    assert.equal(forgedEvidence.status, 400, 'Reconciliation accepts no caller-supplied receipt');
+    let denied;
+    await evidenceHandler({ params: { actionId: brief.id }, client: { connect: { role: 'operator', scopes: ['operator.read'] } },
+      hasCurrentClientAuthority: () => true, respond(ok) { denied = !ok; } });
+    assert.equal(denied, true, 'Evidence RPC requires current administrator authority');
     twilioStatus = 'completed';
     assert.equal((await reconcile()).ok, false, 'A next page prevents a uniqueness claim');
     assert.equal(await f.store.lookup('dial-lock'), brief.id);
     nextPage = null;
+    evidenceAvailable = false;
+    assert.equal((await reconcile()).ok, false, 'An unavailable independent Gateway cannot settle an unknown call');
+    assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
+    assert.equal(await f.store.lookup('dial-lock'), brief.id);
+    evidenceAvailable = true;
     assert.equal((await reconcile()).ok, true);
     const row = (await db.query('SELECT state, external_ref FROM frost_effects')).rows[0];
     assert.equal(row.state, 'succeeded'); assert.equal(row.external_ref, sid);
@@ -456,7 +529,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       body: JSON.stringify({ operation: 'settle', idempotencyKey: (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key,
         state: 'failed' }),
     });
-    assert.equal(response.status, 502);
+    assert.equal(response.status, 403);
     const second = (await tool.execute('prepare-2', { operation: 'prepare', request })).structuredContent;
     unavailable = true;
     await assert.rejects(tool.execute('start-2', { operation: 'start', id: second.id, revision: second.revision }));

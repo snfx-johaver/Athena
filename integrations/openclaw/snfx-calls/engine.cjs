@@ -79,8 +79,10 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     const effect = await effects.get(key);
     if (effect?.state === evidence.state && effect.external_ref === evidence.externalRef) return;
     if (!['attempting', 'unknown'].includes(effect?.state)) fail('call-ledger-conflict', 'Call ledger state could not be confirmed.', 409);
-    await effects.settle(key, evidence.state, { externalRef: evidence.externalRef,
-      lastError: evidence.lastError || null, expectedState: effect.state });
+    const verified = await effects.reconcile(key);
+    if (verified?.state !== evidence.state || verified.external_ref !== evidence.externalRef) {
+      fail('call-ledger-conflict', 'Provider reconciliation could not be independently confirmed.', 409);
+    }
   }
   async function owned(id, identity) {
     if (!UUID.test(id || '')) fail('invalid-call-id', 'Choose a call from this conversation.');
@@ -136,7 +138,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     // Atomic global admission is retained across restarts and uncertain RPC receipts.
     // Never expire/replay an unknown dial; an operator must reconcile it explicitly.
     if (!await store.registerIfAbsent('dial-lock', id)) {
-      if (effects) await effects.settle(effectKeyValue, 'failed', { lastError: 'Call admission was not acquired' });
+      if (effects) await effects.settle(effectKeyValue, 'unknown', { lastError: 'Call admission was not acquired' });
       fail('call-dispatch-unknown', 'Another call initiation is reserved or unresolved. Refresh or inspect native status.', 409);
     }
     const dispatched = { ...row, phase: 'dispatching', dispatchedAt: now(),
@@ -158,7 +160,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       if (!await store.deleteIfEqual('dial-lock', id)) {
         fail('call-dispatch-unknown', 'Call preparation failed and its admission lock could not be released.', 502);
       }
-      if (effects) await effects.settle(effectKeyValue, 'failed', { lastError: 'Call admission failed before dispatch' });
+      if (effects) await effects.settle(effectKeyValue, 'unknown', { lastError: 'Call admission failed before dispatch' });
       throw error;
     }
     let result;
