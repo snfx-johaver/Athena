@@ -67,6 +67,7 @@ async function backend() {
     let stops = 0;
     let worktreeAvailable = true;
     let checkoutRefreshing = false;
+    let codeDiff = { files: [], truncated: false };
     const request = async (method, params) => {
       calls.push({ method, params });
       if (method === 'agents.list') return { defaultId: 'frost',
@@ -92,6 +93,7 @@ async function backend() {
         return { session: staleThinkingReadback && session ? { ...session, thinkingLevel: 'off' }
           : staleModelReadback && session ? { ...session, model: 'foreign-model' } : session };
       }
+      if (method === 'sessions.diff') return { sessionKey: params.sessionKey, ...codeDiff };
       if (method === 'sessions.create') {
         assert(!Object.hasOwn(params, 'message') && !Object.hasOwn(params, 'task'), 'Creation cannot infer');
         let target = rows.find(r => r.key === params.key);
@@ -145,7 +147,7 @@ async function backend() {
     const service = createNativeConversations({
       repository, connect: async () => ({ request, stop() { stops++; },
         methods: ['agents.list', 'sessions.list', 'sessions.describe', 'sessions.create', 'sessions.patch', 'chat.history',
-          'projects.list', 'projects.checkoutOptions'] }),
+          'sessions.diff', 'projects.list', 'projects.checkoutOptions'] }),
       validateModel: async () => ({ ok: true }),
     });
     const list = await service.list('alice');
@@ -328,6 +330,25 @@ async function backend() {
     assert.equal(history.length, 3, 'Native archive does not delete transcripts');
     assert(!calls.some(call => ['sessions.delete', 'chat.send', 'agent'].includes(call.method)));
     await assert.rejects(service.get('alice', forge.id), e => e.status === 409);
+    const codeRow = row('main', 'agent:main:code-fixture', {
+      category: 'frost-code', worktree: { id: 'code-tree', repoRoot: '/fixture/repo' },
+      workspaceDir: '/fixture/repo', lifecycleRevision: 'code-revision',
+    });
+    rows.push(codeRow);
+    const codeDirectory = await service.list('alice');
+    const codeConversation = codeDirectory.conversations.find(c => c.experience === 'code');
+    assert(codeConversation, 'Code sessions remain discoverable as native conversations');
+    codeDiff = { files: [{ path: 'src/unfinished.js' }], truncated: false };
+    await assert.rejects(service.patch('alice', codeConversation.id, { archived: true }),
+      error => error.status === 409 && /uncommitted work/.test(error.message));
+    assert.equal(codeRow.archived, false, 'Code with uncommitted files is never archived');
+    codeDiff = { files: [], truncated: true };
+    await assert.rejects(service.patch('alice', codeConversation.id, { archived: true }),
+      error => error.status === 409 && /could not be confirmed/.test(error.message));
+    assert.equal(codeRow.archived, false, 'Incomplete Code diff evidence fails closed');
+    codeDiff = { files: [], truncated: false };
+    await service.patch('alice', codeConversation.id, { archived: true });
+    assert(codeRow.archivedAt, 'A clean Code worktree can still be archived');
     rows[0].sessionId = crypto.randomUUID();
     await assert.rejects(service.get('alice', old.id), e => e.status === 409);
     const refreshed = await service.list('alice');

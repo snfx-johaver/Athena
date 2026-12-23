@@ -386,6 +386,64 @@ function createAgentFabricRepository(pool) {
       return rows[0].cleared;
     },
 
+    async archiveCompletedTaskActivity(windowMs) {
+      if (!Number.isSafeInteger(windowMs) || windowMs <= 0) {
+        throw new TypeError('A positive task archive window is required');
+      }
+      const { rows } = await pool.query(
+        `UPDATE frost_agent_tasks t SET activity_hidden_at = NOW()
+         WHERE t.status IN ('completed', 'failed', 'cancelled')
+           AND t.completed_at IS NOT NULL
+           AND t.completed_at <= NOW() - $1 * INTERVAL '1 millisecond'
+           AND t.activity_hidden_at IS NULL
+           AND t.cancellation_state IS DISTINCT FROM 'unconfirmed'
+           AND t.cancellation_state IS DISTINCT FROM 'force_released'
+           AND t.error_code IS DISTINCT FROM 'native_submission_unknown'
+           AND t.error_code IS DISTINCT FROM 'native_root_failed_unreconciled'
+           AND t.error_code IS DISTINCT FROM 'cancellation_unconfirmed'
+           AND t.error_code IS DISTINCT FROM 'native_cancellation_force_released'
+           AND COALESCE(t.repository_context->'nativeAgent'->'envelope'->>'experience', '') <> 'code'
+           AND COALESCE(t.repository_context->>'effectOutcome', '') <> 'unknown'
+           AND COALESCE(t.repository_context->'nativeAgent'->>'effectOutcome', '') <> 'unknown'
+           AND COALESCE(t.repository_context->'nativeOutcome'->>'effectOutcome', '') <> 'unknown'
+           AND COALESCE(t.repository_context->'nativeOutcome'->>'status', '') <> 'unknown'
+           AND NOT EXISTS (
+             SELECT 1 FROM frost_agent_events e WHERE e.task_id = t.id
+               AND (e.metadata->>'effectOutcome' = 'unknown'
+                 OR e.metadata->'nativeOutcome'->>'effectOutcome' = 'unknown')
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM frost_agent_approvals a
+             WHERE a.task_id = t.id AND a.status IN ('pending', 'resolving')
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM frost_agent_tasks child
+             WHERE child.parent_task_id = t.id AND child.owner = t.owner
+               AND (child.status NOT IN ('completed', 'failed', 'cancelled')
+                 OR child.cancellation_state IN ('unconfirmed', 'force_released')
+                 OR child.error_code IN ('native_submission_unknown', 'native_root_failed_unreconciled',
+                   'cancellation_unconfirmed', 'native_cancellation_force_released')
+                 OR COALESCE(child.repository_context->'nativeAgent'->'envelope'->>'experience', '') = 'code'
+                 OR child.repository_context->>'effectOutcome' = 'unknown'
+                 OR child.repository_context->'nativeAgent'->>'effectOutcome' = 'unknown'
+                 OR child.repository_context->'nativeOutcome'->>'effectOutcome' = 'unknown'
+                 OR child.repository_context->'nativeOutcome'->>'status' = 'unknown'
+                 OR EXISTS (
+                   SELECT 1 FROM frost_agent_approvals a
+                   WHERE a.task_id = child.id AND a.status IN ('pending', 'resolving')
+                 )
+                 OR EXISTS (
+                   SELECT 1 FROM frost_agent_events e WHERE e.task_id = child.id
+                     AND (e.metadata->>'effectOutcome' = 'unknown'
+                       OR e.metadata->'nativeOutcome'->>'effectOutcome' = 'unknown')
+                 ))
+           )
+         RETURNING t.id`,
+        [windowMs],
+      );
+      return rows.length;
+    },
+
     async acknowledgeChatHandoffReport(owner, taskId, conversationId, correlationId) {
       const { rowCount } = await pool.query(
         `UPDATE frost_agent_tasks

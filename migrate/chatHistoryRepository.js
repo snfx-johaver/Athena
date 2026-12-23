@@ -181,7 +181,7 @@ function createChatHistoryRepository(pool) {
     const { rows } = await pool.query(
       `INSERT INTO frost_chat_conversations (id, owner, title, mode, provider, model)
        VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, title, mode, provider, model, created_at, updated_at`,
+       RETURNING id, title, mode, provider, model, created_at, updated_at, archived_at`,
       [id, owner, title, mode, provider, model],
     );
     return rows[0];
@@ -192,12 +192,27 @@ function createChatHistoryRepository(pool) {
     const { rows } = await pool.query(
       `SELECT id, title, mode, provider, model, created_at, updated_at
        FROM frost_chat_conversations
-       WHERE owner = $1
+       WHERE owner = $1 AND archived_at IS NULL
        ORDER BY updated_at DESC
        LIMIT $2`,
       [owner, bounded],
     );
     return rows;
+  }
+
+  async function archiveInactiveConversations(windowMs) {
+    if (!Number.isSafeInteger(windowMs) || windowMs <= 0) {
+      throw new TypeError('A positive conversation archive window is required');
+    }
+    const { rows } = await pool.query(
+      `UPDATE frost_chat_conversations
+       SET archived_at = NOW()
+       WHERE archived_at IS NULL AND native_session_key IS NULL
+         AND updated_at <= NOW() - $1 * INTERVAL '1 millisecond'
+       RETURNING id`,
+      [windowMs],
+    );
+    return rows.length;
   }
 
   async function clear(owner) {
@@ -211,7 +226,7 @@ function createChatHistoryRepository(pool) {
   async function getMetadata(owner, id) {
     if (!UUID_RE.test(id)) return null;
     const conversation = await pool.query(
-      `SELECT id, title, mode, provider, model, created_at, updated_at,
+      `SELECT id, title, mode, provider, model, created_at, updated_at, archived_at,
               native_agent_id, native_session_key, native_session_id
        FROM frost_chat_conversations
        WHERE id = $1 AND owner = $2`,
@@ -245,7 +260,7 @@ function createChatHistoryRepository(pool) {
          (owner, native_agent_id, native_session_key, native_session_id, title, mode, provider)
        VALUES ($1, $2, $3, $4, $5, 'agent', 'openclaw')
        ON CONFLICT (owner, native_agent_id, native_session_key, native_session_id) WHERE native_session_key IS NOT NULL
-       DO UPDATE SET title = EXCLUDED.title
+       DO UPDATE SET title = EXCLUDED.title, archived_at = NULL
        RETURNING id, title, mode, provider, model, native_agent_id, native_session_key, native_session_id`,
       values,
     );
@@ -273,9 +288,9 @@ function createChatHistoryRepository(pool) {
     const model = conversationModel(input);
     const { rows } = await pool.query(
       `UPDATE frost_chat_conversations
-       SET title = $3, mode = $4, provider = $5, model = $6, updated_at = NOW()
+       SET title = $3, mode = $4, provider = $5, model = $6, updated_at = NOW(), archived_at = NULL
        WHERE id = $1 AND owner = $2
-       RETURNING id, title, mode, provider, model, created_at, updated_at`,
+       RETURNING id, title, mode, provider, model, created_at, updated_at, archived_at`,
       [id, owner, text(input.title, 120) || 'New conversation', mode, text(input.provider, 80), model],
     );
     return rows[0] || null;
@@ -329,7 +344,7 @@ function createChatHistoryRepository(pool) {
         [id, conversationId, owner, input.role, content, boundedMetadata],
       );
       await client.query(
-        'UPDATE frost_chat_conversations SET updated_at = NOW() WHERE id = $1 AND owner = $2',
+        'UPDATE frost_chat_conversations SET updated_at = NOW(), archived_at = NULL WHERE id = $1 AND owner = $2',
         [conversationId, owner],
       );
       await client.query('COMMIT');
@@ -342,7 +357,8 @@ function createChatHistoryRepository(pool) {
     }
   }
 
-  return { append, bindNative, clear, create, get, getMetadata, list, nativeCandidates, recoverNativeAnswers, update };
+  return { append, archiveInactiveConversations, bindNative, clear, create, get, getMetadata,
+    list, nativeCandidates, recoverNativeAnswers, update };
 }
 
 module.exports = { createChatHistoryRepository, UUID_RE };

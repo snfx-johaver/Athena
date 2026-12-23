@@ -888,15 +888,30 @@ Acoustic measurements retain their existing separate row cap. New console and
 fallback-file logs omit transcript text. This policy does not erase existing
 Docker/Loki copies or govern native conversation and memory retention.
 
-Saved conversations are separate from those diagnostic excerpts. Athena's
-Direct chat store has no automatic age-based deletion; clearing chats is an
-explicit user action. For an instance choosing indefinite native chat history,
-use stock OpenClaw's private configuration: `session.maintenance.mode: "warn"`,
+Saved conversations are separate from those diagnostic excerpts. ATHENA marks
+inactive local conversations and settled task activity as archived using the
+stock OpenClaw sub-agent and session-maintenance windows; archived database
+records and transcripts remain intact. Native OpenClaw sessions remain owned
+and maintained by the Gateway. PR 8 reads the Gateway policy for ATHENA's local
+archive sweep, but does not enable or claim native automatic archiving. Stock
+OpenClaw 2026.12.5 age maintenance does not check dirty Code worktrees and may
+remove disposable automation rows; ATHENA's diff guard protects only
+app-triggered native archives. Do not enable native age cleanup for this policy
+until a stock-supported safety mechanism is verified. The Admin editor for
+these settings is delivered by the separate PR 7 lane.
+
+For an instance choosing indefinite native chat history, use stock OpenClaw's
+private configuration: `session.maintenance.mode: "warn"`,
 `maxDiskBytes: false`, `resetArchiveRetention: false` and
 `archiveDashboardAfter: false` under that maintenance object, plus
-`cron.sessionRetention: false` to retain automation conversations. These settings
-disable automatic history eviction, not manual deletion or context compaction.
-Storage grows with retained history; previously deleted history is not restored.
+`cron.sessionRetention: false` to retain automation conversations. This skips
+native age/count/disk enforcement and cron retention, but does not disable cold
+transcript storage, which also runs in warn mode. Set
+`coldStorage.enabled: false` and leave `detachArchivedAfterDays` unset when
+transcripts and session rows must remain in place. This does not prevent manual
+archive/delete or context compaction, and it does not satisfy native
+auto-archiving. Storage grows with retained history; previously deleted
+history is not restored.
 
 ### Search and external integrations
 
