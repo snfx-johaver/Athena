@@ -2332,6 +2332,16 @@
           </div>
           <div class="content-block">
             <h3>Agent Execution</h3>
+            <div class="form-group">
+              <label for="set-runtime-routing-mode">Global model routing</label>
+              <select id="set-runtime-routing-mode" class="input">
+                <option value="local">Local (default)</option>
+                <option value="frontier">Frontier</option>
+              </select>
+              <small class="form-hint">Applies globally to all agents and conversations. FORGE remains frontier.</small>
+            </div>
+            <button type="button" class="btn btn-primary" id="save-runtime-routing-mode-btn">Save Model Routing</button>
+            <div id="runtime-routing-mode-status" class="status-msg" role="status" aria-live="polite"></div>
             <label class="checkbox-label">
               <input type="checkbox" id="set-background-tasks" checked />
               Use Background Tasks for long agent work

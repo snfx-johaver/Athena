@@ -287,7 +287,8 @@ test('Sound & Music owns wake configuration without duplicating integration fiel
 test('Twilio and the phone widget remain native-owned and do not acquire ATHENA credentials', () => {
   const providers = fs.readFileSync(path.join(root, 'public', 'js', 'communication', 'providersAdmin.js'), 'utf8');
   const callsWidget = fs.readFileSync(path.join(root, 'public', 'js', 'frost', 'callsWidget.js'), 'utf8');
-  const reference = fs.readFileSync(path.join(root, 'docs', 'frost-reference-architecture.md'), 'utf8');
+  const router = fs.readFileSync(path.join(root, 'lib', 'turnRouter.js'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
   assert.match(providers, /Uses existing OpenClaw channels and Voice Call setup/);
   assert.match(providers, /Credentials, webhooks, allowed destinations and retention stay in the existing native configuration/);
   assert.doesNotMatch(providers, /twilioApiKey|accountSid|authToken/i,
@@ -295,12 +296,11 @@ test('Twilio and the phone widget remain native-owned and do not acquire ATHENA 
   assert.match(callsWidget, /Initiation was not confirmed\. Do not retry/);
   assert.match(callsWidget, /Provider-wide Twilio logs are unavailable/);
   assert.match(callsWidget, /Local removal never deletes carrier records or native transcripts/);
-  assert.match(reference, /local \/ frontier switch per session/);
-  assert.match(reference, /NEXUS tools:[^\n]*calls/);
-  assert.match(reference, /Calls \(Twilio, NEXUS only\)/);
-  assert.match(reference, /Skills workshop/);
-  assert.doesNotMatch(reference, /Skill Workshop \(auto-learn\)/,
-    'the replacement reference must not restore the retired auto-learn wording');
+  assert.match(router, /agentId: 'frost-voice'/);
+  assert.match(router, /agentId: 'frost-mind'/);
+  assert.match(serverSource, /talkAgentId = 'frost-voice'/);
+  assert.match(serverSource, /runtimeMode: settings\.frost\?\.runtimeMode === 'frontier' \? 'frontier' : 'local'/);
+  assert.match(serverSource, /Talk agent is not frost-voice/);
 });
 
 test('local speech exposes one action that tests the service and refreshes its models', () => {

@@ -4319,6 +4319,8 @@
     timezone.value = timeSettings.siteTimeZone;
     document.getElementById('set-time-format').value = timeSettings.siteTimeFormat;
     document.getElementById('set-accent').value = settings.accentColor || '#6c63ff';
+    const runtimeMode = config.runtimeMode === 'frontier' ? 'frontier' : 'local';
+    document.getElementById('set-runtime-routing-mode').value = runtimeMode;
 
     // Feature defaults
     const defaults = settings.defaults || { jellyfish: true, bubbles: false, theme: 'dark', music: 'off' };
@@ -4341,6 +4343,32 @@
         method: 'PUT',
         headers: headers(),
         body: JSON.stringify({ frost: { backgroundTasks: enabled } }),
+      });
+
+      document.getElementById('save-runtime-routing-mode-btn').addEventListener('click', async () => {
+        const statusEl = document.getElementById('runtime-routing-mode-status');
+        const runtimeMode = document.getElementById('set-runtime-routing-mode').value;
+        statusEl.textContent = 'Saving...';
+        try {
+          const response = await fetch('/api/admin/settings', {
+            method: 'PUT',
+            headers: headers(),
+            body: JSON.stringify({ frost: { runtimeMode } }),
+          });
+          const result = await response.json();
+          if (!response.ok || result.success !== true || result.ignored?.length) {
+            throw new Error(result.error || 'Global model routing was not saved');
+          }
+          const readback = await fetch('/api/ai/config', { headers: headers(), cache: 'no-store' });
+          if (!readback.ok) throw new Error('Setting saved, but readback failed');
+          const config = await readback.json();
+          if (config.runtimeMode !== runtimeMode) throw new Error('Saved global routing value did not match readback');
+          statusEl.textContent = `Global model routing set to ${runtimeMode}.`;
+          statusEl.className = 'status-msg success';
+        } catch (error) {
+          statusEl.textContent = error.message || 'Global model routing could not be confirmed';
+          statusEl.className = 'status-msg error';
+        }
       });
       const result = await response.json();
       if (!response.ok || result.success !== true || result.ignored?.length) {
