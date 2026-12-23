@@ -4010,6 +4010,10 @@ const communicationRouters = {
   }),
   mail: require('./lib/communicationMail').createMailRouter({
     accounts: communicationAccounts, onError: communicationError,
+    service: require('./lib/communicationMail').createMailService({
+      accounts: communicationAccounts,
+      effects: require('./lib/frostEffects').createFrostEffectsStore(dal.getPool),
+    }),
     owner: req => req.communicationActor === 'openclaw' ? 'native:communication'
       : req.session?.authenticated ? req.session.username : null,
   }),

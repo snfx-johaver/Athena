@@ -2,6 +2,7 @@
 
 const { randomUUID, createHash } = require('node:crypto');
 const { UUID, validateRequest, toBrief, allowDestination, APPROVALS, fail } = require('./request.cjs');
+const { effectKey } = require('../../../lib/frostEffects');
 const TERMINAL = new Set(['completed', 'hangup-user', 'hangup-bot', 'timeout', 'error', 'failed', 'no-answer', 'busy', 'voicemail']);
 const STATES = new Set(['initiated', 'ringing', 'answered', 'active', 'speaking', 'listening', ...TERMINAL]);
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -57,7 +58,7 @@ function projectReport(raw) {
   }
   return result;
 }
-function createCallEngine({ store, rpc, readiness, config, summarize, consulting = () => false, now = Date.now,
+function createCallEngine({ store, rpc, readiness, config, summarize, effects = null, consulting = () => false, now = Date.now,
   historyAgentId, authorizeHistory, assertHistoryCurrent = () => {} }) {
   const ttlMs = config.retentionDays * 86400000;
   async function change(id, observation, value) {
@@ -102,6 +103,23 @@ function createCallEngine({ store, rpc, readiness, config, summarize, consulting
     const ready = await readiness();
     if (!ready.ready) fail('calls-not-ready', 'Calling is not ready. Resolve the connection checks first.', 503);
     allowDestination(row.request.telephoneNumber, config);
+    const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
+      message: row.request.openingMessage, brief: toBrief(row.request) };
+    const effectKeyValue = effects ? effectKey({
+      taskId: id,
+      step: 'voicecall.initiate',
+      args: effectArgs,
+    }) : null;
+    if (effects) {
+      await effects.begin({
+        actionId: id,
+        idempotencyKey: effectKeyValue,
+        taskId: id,
+        tool: 'twilio.call',
+        args: effectArgs,
+      });
+      await effects.attempting(effectKeyValue);
+    }
     // Atomic global admission is retained across restarts and uncertain RPC receipts.
     // Never expire/replay an unknown dial; an operator must reconcile it explicitly.
     if (!await store.registerIfAbsent('dial-lock', id)) fail('call-dispatch-unknown', 'Another call initiation is reserved or unresolved. Refresh or inspect native status.', 409);
@@ -131,8 +149,15 @@ function createCallEngine({ store, rpc, readiness, config, summarize, consulting
       brief: toBrief(row.request), sessionKey: dispatched.callSessionKey, requesterSessionKey: identity.sessionKey,
     });
     if (result?.initiated !== true || !UUID.test(result.callId || '')) {
+      if (effects) await effects.settle(effectKeyValue, 'unknown', {
+        lastError: 'Call initiation returned without a confirmed Call SID',
+      });
       fail('call-dispatch-unknown', 'Call initiation was not confirmed. Do not redial; inspect native call status.', 502);
     }
+    if (effects) await effects.settle(effectKeyValue, 'attempting', {
+      externalRef: result.callId,
+      lastError: null,
+    });
     const current = await store.observe(id);
     await change(id, current, { ...dispatched, phase: 'started', callId: result.callId });
     if (!await store.deleteIfEqual('dial-lock', id)) fail('call-dispatch-unknown', 'The call started but its admission lock could not be released. Inspect native status.', 502);
@@ -170,6 +195,16 @@ function createCallEngine({ store, rpc, readiness, config, summarize, consulting
       const terminalCall = { callId: row.callId, state: call.state, startedAt: call.startedAt,
         ...(Number.isFinite(call.endedAt) ? { endedAt: call.endedAt } : {}) };
       await change(row.id, observation, { ...observation.value, terminalCall });
+      if (effects) {
+        const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
+          message: row.request.openingMessage, brief: toBrief(row.request) };
+        const key = effectKey({ taskId: row.id, step: 'voicecall.initiate', args: effectArgs });
+        const terminalFailed = ['error', 'failed', 'no-answer', 'busy', 'voicemail'].includes(call.state);
+        await effects.settle(key, terminalFailed ? 'failed' : 'succeeded', {
+          externalRef: row.callId,
+          lastError: terminalFailed ? `Carrier call ended in ${call.state}` : null,
+        });
+      }
       row = (await owned(row.id, identity)).value;
     }
     if (row.phase === 'started' && await store.lookup('dial-lock') === row.id

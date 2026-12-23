@@ -108,6 +108,7 @@
     "test:link-saves": "node tests/social-link-saves-first.js",
     "test:no-double-post": "node tests/social-no-double-post.js",
     "test:no-double-post-mutations": "node tests/social-no-double-post.mutations.js",
+    "test:frost-effects": "node tests/frost-effects.js",
     "migrate:run": "node migrate/run.js",
     "migrate:verify": "node migrate/run.js --verify",
     "migrate:phase1": "node migrate/run.js --phase 1",

@@ -1726,6 +1726,7 @@ snfx-online/
     llamaSettingsApplicator.js Guarded maintenance-only file/DB application with backups and rollback
     frostActions.js           Validates and authorizes actionable board items
     frostActionStore.js       Durable queue, lease and outcome storage for board actions
+    frostEffects.js           Effects ledger idempotency, crash recovery and no-blind-retry controls
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     frostCutoverFlags.js      Default-off Home Assistant and browser-worker strangler flags
     curatorManager.js         TMDb search/filmography and validated Radarr mutations
@@ -2112,6 +2113,7 @@ snfx-online/
     frost-install.js         Opt-in native installer packaging and private lifecycle isolation
     frost-onboarding.js      Selected-job receipts, no-replay, shared locks and browser rejecting controls
     frost-hologram.js        Shared hologram rendering
+    frost-effects.js         Effects ledger crash recovery, reconciliation and no-blind-retry controls
     frost-native-entry.js   Native chat and voice admission
     frost-calendar.js       Calendar reads, settings, native commands and selection lifecycle
     frost-rebuild.js        Native guidance and staging
