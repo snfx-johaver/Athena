@@ -538,14 +538,15 @@ The generated configuration deliberately uses these native contracts:
 | `agents.defaults.workspace` | `/home/node/.openclaw/workspace` |
 | `agents.defaults.model.primary` | Your explicit `FROST_MODEL`; credentials are configured separately through native onboarding |
 | `tools.profile` | `full`; native restrictions and approvals remain authoritative |
-| `tools.toolSearch` | `{ "enabled": true, "mode": "tools" }`; discover deferred tools, inspect schema, invoke exact returned IDs |
-| `plugins.entries.skill-workshop.config.autonomous.mode` | `off` on fresh installs; operator-selected learning policy |
+| `tools.toolSearch` | Stock `tools` mode; 5 default / 10 maximum results; keep MCP `homeassistant__*`, `outlook_calendar_read`, `keeper_semantic_search`, `presentation_present_widget` and `sessions_*` direct. This changes visibility, not grants. |
+| `plugins.entries.skill-workshop.config.autonomous.mode` | `auto` on fresh installs; use the bundled Workshop plugin's stock learning policy |
 | Presentation transport | Bundled `browser` and `snfx-board-publisher` selected; publisher in native-primary mode at private `http://app:3000/api/frost/boards`; no automatic specialist publishing |
 | Optional tools | `browser` and source-generated `pulse_boards_refresh` selected; current-invocation permission checks remain required |
-| Other plugins | Workshop is enabled with autonomous learning off; other plugins are not enabled by bundling |
+| Other plugins | Workshop is enabled with autonomous learning on; other plugins are not enabled by bundling |
 
-For this pinned stock image, Workshop uses the plugin configuration and starts **off**.
-Keep any change operator-selected and validate it with the installed runtime.
+For this pinned stock image, Workshop uses the plugin configuration and starts
+in **auto** mode. Auto-learning applies reusable procedures; facts belong in
+Keeper. Validate the effective configuration with the installed runtime.
 If you independently select a different stock release, use that release's
 supported schema; an app update does not migrate native learning policy.
 

@@ -266,8 +266,8 @@ byte-for-byte. The native bootstrap remains AGENTS/SOUL/IDENTITY/USER; FROST and
 the three method files remain on-demand. There is no additional policy
 authority: OpenClaw owns native execution and Athena owns transport/presentation.
 Native configuration uses the candidate helper's full tools profile,
-tools-mode discovery and an explicit Workshop learning mode of `off` for fresh
-installs. Existing candidate configurations retain their selected learning policy.
+tools-mode discovery and Workshop `auto` mode for fresh installs. Existing
+candidate configurations retain their selected learning policy.
 Existing native files are never
 replaced: any nonempty install target is rejected, including a retry.
 
