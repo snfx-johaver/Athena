@@ -355,7 +355,14 @@ export function createMailView(options = {}) {
       return result;
     } finally { clearTimeout(timeout); controllers.delete(controller); }
   }
-  const accountRequest = input => request({ accountId: account.id, ...input });
+  const actionId = options.randomUUID || (() => {
+    if (typeof globalThis.crypto?.randomUUID !== 'function') throw new Error('Secure action IDs are unavailable; refresh before retrying.');
+    return globalThis.crypto.randomUUID();
+  });
+  const ledgerMutations = new Set(['saveDraft', 'mark', 'move', 'flag', 'folderCreate',
+    'folderRename', 'folderMove', 'folderDelete', 'rsvp']);
+  const accountRequest = input => request({ accountId: account.id, ...input,
+    ...(ledgerMutations.has(input.operation) ? { actionId: input.actionId || actionId() } : {}) });
   async function run(work) {
     if (!active || busy) return;
     const version = generation;
@@ -874,7 +881,8 @@ export function createMailView(options = {}) {
           const control = button(label, async () => {
             if (!await confirmAction(`${label} "${invitation.subject}" and notify the organizer?`)) return;
             closePopup(); void run(async check => {
-              await accountRequest({ operation: 'rsvp', messageId: message.id, response, revision: invitation.revision, confirmed: true });
+              await accountRequest({ operation: 'rsvp', messageId: message.id, response, revision: invitation.revision, confirmed: true,
+                actionId: (options.randomUUID || (() => globalThis.crypto.randomUUID()))() });
               if (check()) notice('Meeting response accepted by the provider.');
             });
           }, icon);

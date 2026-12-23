@@ -82,6 +82,17 @@ requires human review in the shared UI; an AI-supplied confirmation does not
 grant approval.
 Ambiguous provider writes are not retried automatically.
 
+The shared To Do, Contacts and Mail services claim the existing PostgreSQL
+effects ledger before provider writes. To Do uses a per-mutation request UUID;
+Contacts retains its request/transfer UUIDs and local receipt journal; other
+mail mutations use action UUIDs while send remains bound to the exact one-use
+owner review and RSVP to its provider revision. Unknown outcomes stay locked;
+they are not resent automatically. The legacy standalone `/api/frost/todo`
+route remains a separate native To Do connection and is not included in this
+shared-account ledger coverage. See
+[deferred external-effect boundaries](frost-effects-deferred.md) for precise
+coverage and limitations.
+
 To Do refreshes every five minutes; manual refresh remains available. Microsoft
 Calendar and To Do requests share a per-account queue and throttle cooldown in
 Athena. A provider `Retry-After` delay (seconds or HTTP date) is honored; missing

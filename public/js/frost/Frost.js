@@ -6,10 +6,10 @@ import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHom
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=3';
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=24';
 import { createMediaWidget } from './mediaWidgets.js?v=10';
-import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=11';
-import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=19';
+import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=12';
+import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=20';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=35';
-import { createCallsWidget } from './callsWidget.js?v=9';
+import { createCallsWidget } from './callsWidget.js?v=10';
 import { widgetIcon } from './widgetIcons.js?v=7';
 import { solarPhase } from './solarPhase.js?v=1';
 import { resizeIcon } from './resizeIcon.js?v=2';

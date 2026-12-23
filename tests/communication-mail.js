@@ -81,6 +81,97 @@ test('concurrent sends admit only one reviewed dispatch and changed credentials 
   assert.equal(sent, 1);
 });
 
+test('RSVP persists before dispatch and unknown responses cannot be replayed', async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const db = new PGlite();
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+    const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
+    const accounts = { withAccount: async (_id, _capability, run) => run(account), list: async () => [] };
+    let calls = 0;
+    const providers = { microsoft: { capabilities: { rsvp: true }, execute: async () => {
+      const rows = await db.query("SELECT state FROM frost_effects WHERE state = 'attempting'");
+      assert.equal(rows.rows.length, 1);
+      calls++;
+      throw new Error('response lost');
+    } } };
+    const service = createMailService({ accounts, providers, effects });
+    const input = mailInput('rsvp', { messageId: 'invitation-1', response: 'accept', revision: '"rev"', confirmed: true,
+      actionId: require('node:crypto').randomUUID() });
+    await assert.rejects(service.execute(input, context), { code: 'mail-write-unconfirmed-do-not-retry' });
+    assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
+    await assert.rejects(service.execute(input, context), { code: 'frost-effect-unknown' });
+    await assert.rejects(service.execute({ ...input, revision: '"new-rev"', actionId: require('node:crypto').randomUUID() }, context),
+      { code: 'frost-effect-unresolved' });
+    assert.equal(calls, 1);
+  } finally { await db.close(); }
+});
+
+test('mail mutations use ledger action IDs and unresolved writes block a second dispatch', async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { randomUUID } = require('node:crypto');
+  const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const db = new PGlite();
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+    const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
+    let failDispatch = false, calls = 0, activeActionId;
+    const service = createMailService({ accounts: fakeAccounts(), effects, providers: fixtureProvider(async () => {
+      assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id = $1', [activeActionId])).rows[0].state,
+        'attempting', 'The effect must be persisted before provider dispatch');
+      calls++;
+      if (failDispatch) throw new Error('synthetic response lost');
+      return { messageId: 'message-1' };
+    }) });
+    const completed = mailInput('mark', { messageId: 'message-1', unread: false, actionId: randomUUID() });
+    activeActionId = completed.actionId;
+    await service.execute(completed, context);
+    assert.equal((await db.query('SELECT state, tool FROM frost_effects WHERE action_id = $1', [completed.actionId]))
+      .rows[0].state, 'succeeded');
+    assert.equal((await db.query('SELECT tool FROM frost_effects WHERE action_id = $1', [completed.actionId]))
+      .rows[0].tool, 'mail.mutate');
+
+    failDispatch = true;
+    const uncertain = { ...completed, actionId: randomUUID() };
+    activeActionId = uncertain.actionId;
+    await assert.rejects(service.execute(uncertain, context), { code: 'mail-write-unconfirmed-do-not-retry' });
+    assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id = $1', [uncertain.actionId]))
+      .rows[0].state, 'unknown');
+    const attempts = calls;
+    await assert.rejects(service.execute(uncertain, context), { code: 'frost-effect-unknown' });
+    await assert.rejects(service.execute({ ...uncertain, actionId: randomUUID() }, context), { code: 'frost-effect-unresolved' });
+    assert.equal(calls, attempts);
+    assert.throws(() => validateMailRequest(mailInput('mark', { messageId: 'message-1', unread: false })),
+      { code: 'mail-action-required' });
+  } finally { await db.close(); }
+});
+
+test('identical reviewed sends are distinct only after earlier outcomes are confirmed', async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const db = new PGlite();
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+    const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
+    let calls = 0;
+    const service = createMailService({ accounts: fakeAccounts(), effects, providers: fixtureProvider(async () => {
+      calls++;
+      if (calls === 3) throw new Error('receipt lost');
+      return { messageId: 'message-' + calls };
+    }) });
+    const review = () => service.execute(mailInput('review', { draft: draft() }), context);
+    const send = async item => service.execute(mailInput('send', { reviewId: item.reviewId }), context);
+    await send(await review());
+    await send(await review());
+    await assert.rejects(send(await review()), { code: 'mail-write-unconfirmed-do-not-retry' });
+    await assert.rejects(send(await review()), { code: 'frost-effect-unresolved' });
+    assert.equal(calls, 3);
+    const rows = (await db.query('SELECT state FROM frost_effects ORDER BY created_at')).rows;
+    assert.deepEqual(rows.map(row => row.state), ['succeeded', 'succeeded', 'unknown']);
+  } finally { await db.close(); }
+});
+
 test('Microsoft requires verified personal tenant before any network call', async () => {
   let requests = 0;
   const providers = createMailProviders({ fetchImpl: async () => { requests++; throw new Error('must not fetch'); } });
@@ -641,7 +732,8 @@ test('folder, flag and RSVP inputs reject unsafe or incomplete mutations', () =>
     mailInput('rsvp', { messageId: 'm1', response: 'accept', confirmed: false, revision: '"v1"' }),
     mailInput('rsvp', { messageId: 'm1', response: 'accept', confirmed: true, revision: 'v1\r\nHeader: injected' }),
   ]) assert.throws(() => validateMailRequest(input));
-  assert.equal(validateMailRequest(mailInput('folderCreate', { name: 'Projects' })).name, 'Projects');
+  assert.equal(validateMailRequest(mailInput('folderCreate', { name: 'Projects',
+    actionId: require('node:crypto').randomUUID() })).name, 'Projects');
 });
 
 test('Graph exposes real list status/count metadata and confirms flags and folder edits', async () => {

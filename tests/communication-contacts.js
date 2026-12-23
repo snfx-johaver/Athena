@@ -57,7 +57,8 @@ function harness(overrides = {}) {
         apple: { username: 'operator@example.test', password: 'server-only-password', addressBookUrl: appleUrl } });
     },
   };
-  const service = createContactsService({ accounts, journal, providerFactory: ({ account }) => providers[account.id] });
+  const service = createContactsService({ accounts, journal, effects: overrides.effects,
+    providerFactory: ({ account }) => providers[account.id] });
   return { service, journal, calls, store, providers, accounts, run: body => service.execute(body, { assertCurrent: current }) };
 }
 test('validation only exposes writable provider fields and rejects ambiguous loss', () => {
@@ -256,6 +257,53 @@ test('CRUD verifies reads, persists request receipts, requires current authority
   const denied = await h.service.execute({ ...input, requestId: 'revocation' }, { assertCurrent: () => { if (revoked) throw new Error('revoked'); } });
   assert.equal(denied.status, 'uncertain');
   assert(!h.calls.includes('source:delete'));
+});
+test('contact writes claim the PostgreSQL ledger and keep unknown mutations locked', async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { randomUUID } = require('node:crypto');
+  const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const db = new PGlite();
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+    const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
+    const h = harness({ effects });
+    const input = { operation: 'create', accountId: 'destination', requestId: randomUUID(),
+      data: { givenName: 'Grace' } };
+    let activeActionId = input.requestId;
+    const create = h.providers.destination.create;
+    h.providers.destination.create = async data => {
+      assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id = $1', [activeActionId])).rows[0].state,
+        'attempting', 'The effect must be persisted before provider dispatch');
+      return create(data);
+    };
+    const completed = await h.run(input);
+    assert.equal(completed.confirmed, true);
+    assert.equal((await db.query("SELECT state, tool FROM frost_effects")).rows[0].state, 'succeeded');
+    assert.equal((await db.query("SELECT tool FROM frost_effects")).rows[0].tool, 'contacts.mutate');
+
+    const plan = await planMove(h);
+    activeActionId = plan.planId;
+    const moved = await h.run({ operation: 'transfer-commit', planId: plan.planId,
+      decisions: { emails: 'discard', 'extra:PHOTO': 'discard' } });
+    assert.equal(moved.confirmed, true);
+    assert.deepEqual((await db.query('SELECT state, tool FROM frost_effects WHERE action_id = $1', [plan.planId])).rows,
+      [{ state: 'succeeded', tool: 'contacts.mutate' }]);
+
+    h.providers.destination.create = async () => {
+      activeActionId = uncertain.requestId;
+      assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id = $1', [activeActionId])).rows[0].state,
+        'attempting', 'The effect must be persisted before provider dispatch');
+      h.calls.push('destination:create-uncertain');
+      throw new Error('synthetic response lost');
+    };
+    const uncertain = { ...input, requestId: randomUUID(), data: { givenName: 'Ada' } };
+    assert.equal((await h.run(uncertain)).confirmed, false);
+    assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id = $1', [uncertain.requestId]))
+      .rows[0].state, 'unknown');
+    const writes = h.calls.filter(call => call.includes(':create')).length;
+    await assert.rejects(h.run({ ...uncertain, requestId: randomUUID() }), { code: 'frost-effect-unresolved' });
+    assert.equal(h.calls.filter(call => call.includes(':create')).length, writes);
+  } finally { await db.close(); }
 });
 test('real adapters run through the shared account service with verified CRUD, including reordered structured fields', async () => {
   for (const provider of ['google', 'microsoft', 'apple']) {

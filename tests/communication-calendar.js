@@ -1,6 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { PGlite } = require('@electric-sql/pglite');
+const { createFrostEffectsStore } = require('../lib/frostEffects');
 const { createCommunicationCalendarService, validateEvent } = require('../lib/communicationCalendar');
 let passed = 0;
 const check = async (name, run) => { await run(); console.log('  passed: ' + name); passed++; };
@@ -127,6 +132,73 @@ async function main() {
       assert.equal(f.requests.filter(request => request.method === 'DELETE').length, 1);
       assert.equal(f.requests.at(-1).method, 'GET');
     }
+  });
+  await check('Apple writes persist before dispatch and an unknown outcome cannot be replayed', async () => {
+    const db = new PGlite();
+    try {
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
+      const accounts = { list: async () => [{ id: 'personal', provider: 'apple', capabilities: ['calendar'] }],
+        withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'apple' }) };
+      let writes = 0;
+      const service = createCommunicationCalendarService({ accounts, effects, apple: async (_account, input) => {
+        const rows = await db.query("SELECT state FROM frost_effects WHERE state = 'attempting'");
+        assert.equal(rows.rows.length, 1);
+        writes++;
+        if (input.event.summary === change.summary) throw new Error('receipt lost');
+        return { verified: true, event: { id: 'fixture-event' } };
+      } });
+      const input = { accountId: 'personal', calendarId: 'primary', operation: 'create', confirmed: true, event: change, actionId: randomUUID() };
+      await assert.rejects(service.execute(input), /receipt lost/);
+      assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
+      await assert.rejects(service.execute(input), { code: 'frost-effect-unknown' });
+      await assert.rejects(service.execute({ ...input, actionId: randomUUID() }), { code: 'frost-effect-unresolved' });
+      const result = await service.execute({ ...input, actionId: randomUUID(), event: { ...change, summary: 'Different appointment' } });
+      assert.equal(result.verified, true);
+      assert.equal(writes, 2);
+      assert.equal((await db.query("SELECT count(*)::int AS count FROM frost_effects WHERE state = 'succeeded'")).rows[0].count, 1);
+    } finally { await db.close(); }
+  });
+  await check('unconfirmed Google readback becomes unknown and blocks a second write', async () => {
+    const db = new PGlite();
+    try {
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
+      const accounts = { list: async () => [{ id: 'personal', provider: 'google', capabilities: ['calendar'] }],
+        withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'google', accessToken: 'fixture' }) };
+      let writes = 0;
+      const service = createCommunicationCalendarService({ accounts, effects, fetchImpl: async (_url, init) => {
+        if (init.method === 'POST') { writes++; return reply(googleEvent()); }
+        throw new Error('readback unavailable');
+      } });
+      const input = { accountId: 'personal', calendarId: 'primary', operation: 'create', confirmed: true, event: change, actionId: randomUUID() };
+      await assert.rejects(service.execute(input), /readback failed/);
+      const row = (await db.query('SELECT state, external_ref FROM frost_effects')).rows[0];
+      assert.equal(row.state, 'unknown'); assert.equal(row.external_ref, 'event-1');
+      await assert.rejects(service.execute(input), { code: 'frost-effect-unknown' });
+      await assert.rejects(service.execute({ ...input, actionId: randomUUID() }), { code: 'frost-effect-unresolved' });
+      assert.equal(writes, 1);
+    } finally { await db.close(); }
+  });
+  await check('distinct identical confirmed calendar actions retain separate identities', async () => {
+    const db = new PGlite();
+    try {
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
+      const accounts = { list: async () => [{ id: 'personal', provider: 'apple', capabilities: ['calendar'] }],
+        withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'apple' }) };
+      let writes = 0;
+      const service = createCommunicationCalendarService({ accounts, effects,
+        apple: async () => ({ verified: true, event: { id: String(++writes) } }) });
+      const input = { accountId: 'personal', calendarId: 'primary', operation: 'create', confirmed: true, event: change, actionId: randomUUID() };
+      await assert.rejects(service.execute({ ...input, actionId: undefined }), /action ID/);
+      assert.equal(writes, 0);
+      await service.execute(input);
+      await assert.rejects(service.execute(input), { code: 'frost-effect-already-attempted' });
+      await service.execute({ ...input, actionId: randomUUID() });
+      assert.equal(writes, 2);
+      assert.equal((await db.query("SELECT count(*)::int AS count FROM frost_effects WHERE state = 'succeeded'")).rows[0].count, 2);
+    } finally { await db.close(); }
   });
   console.log(`\n${passed} Communication Calendar checks passed.`);
 }

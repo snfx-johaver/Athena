@@ -80,6 +80,11 @@ try {
       fs.readFileSync(path.join(buildRoot, 'extensions', plugin, name)),
       fs.readFileSync(path.join(repository, 'integrations', 'openclaw', plugin, name)));
   }
+  const loadCallsEngine = spawnSync(process.execPath, ['-e',
+    'if(typeof require(process.argv[1]).createCallEngine!=="function")throw Error("Missing packaged calls engine");',
+    path.join(buildRoot, 'extensions', 'snfx-calls', 'engine.cjs')],
+  { encoding: 'utf8', timeout: 10000 });
+  assert.equal(loadCallsEngine.status, 0, `Calls engine must load from the installed bundle: ${loadCallsEngine.stderr}`);
   const keeper = path.join(buildRoot, 'extensions', 'snfx-keeper-native');
   for (const [name, bytes] of keeperNativeSources()) {
     assert.deepEqual(fs.readFileSync(path.join(keeper, ...name.split('/'))), bytes);

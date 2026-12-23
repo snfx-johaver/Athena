@@ -14,7 +14,78 @@ const exactId = input => {
   return input.draftId;
 };
 
-export function createMessagingSender({ store, getEntry, sources, now = Date.now,
+export function bindMessagingSendTool(tool, context) {
+  const prepared = new WeakMap(), finalized = new WeakMap();
+  function verify(bound, toolCallId, signal) {
+    signal?.throwIfAborted();
+    if (typeof bound?.runId !== 'string'
+        || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(bound.runId)
+        || typeof toolCallId !== 'string' || !/^[\x21-\x7e]{1,255}$/.test(toolCallId)
+        || typeof bound.assertInvocationCurrent !== 'function') fail('current-message-invocation-required');
+    bound.assertInvocationCurrent();
+  }
+  return {
+    ...tool,
+    prepareBeforeToolCallParams(input, { toolCallId, hookContext, signal } = {}) {
+      if (!context?.sessionId || hookContext?.agentId !== context.agentId
+          || hookContext.sessionKey !== context.sessionKey || hookContext.sessionId !== context.sessionId
+          || context.runId !== undefined && context.runId !== hookContext.runId) fail('current-message-invocation-required');
+      const bound = { ...context, runId: hookContext.runId };
+      verify(bound, toolCallId, signal);
+      exactId(input);
+      const params = JSON.parse(JSON.stringify(input));
+      prepared.set(params, { context: bound, toolCallId, signal, encoded: JSON.stringify(params) });
+      return params;
+    },
+    finalizeBeforeToolCallParams(input, original) {
+      const binding = prepared.get(original);
+      prepared.delete(original);
+      if (!binding || JSON.stringify(input) !== binding.encoded) fail('current-message-invocation-required');
+      verify(binding.context, binding.toolCallId, binding.signal);
+      const params = JSON.parse(binding.encoded);
+      finalized.set(params, binding);
+      return params;
+    },
+    async execute(toolCallId, input, signal) {
+      const binding = finalized.get(input);
+      finalized.delete(input);
+      if (!binding || binding.toolCallId !== toolCallId) fail('current-message-invocation-required');
+      const combined = signal && binding.signal ? AbortSignal.any([signal, binding.signal]) : signal || binding.signal;
+      verify(binding.context, toolCallId, combined);
+      return tool.execute(toolCallId, input, combined, binding.context);
+    },
+  };
+}
+
+export function createMessagingEffects({ baseUrl, bearer, fetchImpl = globalThis.fetch }) {
+  async function request(operation, input) {
+    if (!/^https?:\/\//.test(baseUrl || '') || typeof bearer !== 'string' || !bearer) {
+      throw Object.assign(new Error('Frost effects PostgreSQL bridge is not configured'), { code: 'effects-bridge-unconfigured' });
+    }
+    const response = await fetchImpl(baseUrl.replace(/\/$/, '') + '/api/communication/native/frost-effects', {
+      method: 'POST', redirect: 'error',
+      headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation, ...input }), signal: AbortSignal.timeout(10000),
+    });
+    let body;
+    try { body = await response.json(); } catch { throw Object.assign(new Error('effects-bridge-invalid-receipt'), { code: 'effects-bridge-invalid-receipt' }); }
+    if (!response.ok || body?.source !== 'frost-effects') {
+      throw Object.assign(new Error(body?.message || 'Frost effects PostgreSQL write was not confirmed'), {
+        code: body?.code || 'effects-write-unavailable',
+      });
+    }
+    return body.effect;
+  }
+  return {
+    begin: input => request('begin', input),
+    attempting: idempotencyKey => request('attempting', { idempotencyKey }),
+    settle: (idempotencyKey, state, options = {}) => request('settle', { idempotencyKey, state,
+      externalRef: options.externalRef || null, lastError: options.lastError || null }),
+    get: idempotencyKey => request('get', { idempotencyKey }),
+  };
+}
+
+export function createMessagingSender({ store, effects = null, getEntry, sources, now = Date.now,
   consumeTimeoutMs = 2000, normalizeChannel }) {
   const approvals = new Map();
   function current(context, signal, requireOwner = true) {
@@ -140,17 +211,61 @@ export function createMessagingSender({ store, getEntry, sources, now = Date.now
         if (live.state.revision !== draft.grantRevision || draft.expiresAt <= now()
             || sources.describe(draft.channel, context, live.grant).hash !== draft.sourceHash) fail('message-approval-stale');
       };
-      let prepared;
+      let prepared, attempted = false;
+      const effectArgs = { draftId: id, channel: draft.channel, recipient: draft.recipient, message: draft.message };
+      const effectKeyValue = digest(['messaging.send', context.runId, callId]);
+      const actionId = `${effectKeyValue.slice(0, 8)}-${effectKeyValue.slice(8, 12)}-5${effectKeyValue.slice(13, 16)}`
+        + `-8${effectKeyValue.slice(17, 20)}-${effectKeyValue.slice(20, 32)}`;
       try {
         prepared = await within(sources.prepare(source, draft, context, activeSignal, check),
           8000, 'message-source-prepare-timeout');
         check();
         await within(store.consumeDraft(id, draft.fingerprint, check, now()), consumeTimeoutMs, 'message-consumption-timeout');
         check();
+        if (effects) {
+          await effects.begin({
+            actionId,
+            idempotencyKey: effectKeyValue,
+            taskId: context.runId,
+            toolCallId: callId,
+            tool: 'messaging.send',
+            argsHash: digest(effectArgs),
+            args: effectArgs,
+          });
+          await effects.attempting(effectKeyValue);
+          attempted = true;
+        }
         // This is the tool's own awaited execution boundary, not a best-effort hook.
-        await prepared.dispatch(check);
-        return { status: 'dispatched', channel: draft.channel, attemptId: id, receipt: 'source-accepted',
-          retryAllowed: false };
+        const dispatchReceipt = await prepared.dispatch(check);
+        if (effects) {
+          attempted = false;
+          try {
+            await effects.settle(effectKeyValue, 'unknown', {
+              externalRef: dispatchReceipt?.messageId || null,
+              lastError: 'The source accepted the message but delivery was not confirmed',
+            });
+          } catch (error) {
+            throw Object.assign(new Error('Message delivery and ledger settlement are unconfirmed; do not retry', { cause: error }), {
+              code: 'message-outcome-unknown-approval-consumed-do-not-retry',
+            });
+          }
+        }
+        return { status: 'unknown', channel: draft.channel, attemptId: id, receipt: 'source-accepted',
+          notice: 'Delivery could not be confirmed. Do not resend automatically.', retryAllowed: false };
+      } catch (error) {
+        if (effects && attempted) {
+          try {
+            await effects.settle(effectKeyValue, 'unknown', {
+              lastError: 'Messaging dispatch outcome was not confirmed',
+            });
+          } catch (settlementError) {
+            throw new AggregateError([error, settlementError], 'Messaging outcome and ledger settlement are unconfirmed');
+          }
+          throw Object.assign(new Error('Message delivery could not be confirmed; do not resend automatically', { cause: error }), {
+            code: 'message-outcome-unknown-approval-consumed-do-not-retry',
+          });
+        }
+        throw error;
       } finally {
         deadline.abort();
         await prepared?.close();
