@@ -1,10 +1,9 @@
 # OpenClaw deployment integration
 
 ATHENA routes Chat and voice turns per-turn using the owner-approved
-[routing decision](../../docs/decisions/2026-12-20-athena-turn-routing.md).
-Talk binds to tool-free `frost-voice` on local
-`qwen3-4b-instruct-2507`; `frost-mind` handles tool and multi-step work and
-delegates to the six personas. The older `frost-core/` staged-rebuild candidate
+[Frost Option B architecture](../../docs/frost-reference-architecture.md).
+One `frost` agent handles all non-template turns and delegates long or
+multi-step work to the six personas. The older `frost-core/` staged-rebuild candidate
 and its v4 guidance are historical, not current routing authority. Generation
 stages private config/skill assets but never activates a runtime or recreates
 jobs. Preserve private identity/voice guidance, existing native auth
@@ -721,7 +720,7 @@ privacy merely to validate installation.
 Council personas and isolated rehearsal generator. It does not transplant
 legacy policies, reset production or change unrelated site features.
 The private integration snapshot stays separate from active staging files.
-See [Frost rebuild](../../docs/frost-rebuild.md) for current limitations,
+See [Frost reference architecture](../../docs/frost-reference-architecture.md) for current limitations,
 critical migration work and the approval-required production cutover.
 
 ### Native response efficiency
@@ -1526,7 +1525,7 @@ each effect synchronously inside native retained admission. Keeper starts
 `fetch` there; UniFi completes pinned TLS first and calls `req.end(payload)`
 there. The native prepare hook is awaited; finalization stays synchronous.
 Live policy, lifecycle, source/run revocation and escaped-reader refusals
-remain mandatory. [Qualification and activation limits](../../docs/frost-rebuild.md#openclaw-2026113-source-and-disposable-runtime-qualification)
+remain mandatory. [Frost reference architecture](../../docs/frost-reference-architecture.md)
 distinguish this source/runtime evidence from production readiness.
 
 The pinned `upgrade-runtime.Dockerfile` builds `agent-run-authority.cjs` and

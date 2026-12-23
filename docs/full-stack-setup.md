@@ -114,72 +114,22 @@ Optional private `ATHENA_LLAMA_WARMER_BASE_URL` and
 `ATHENA_LLAMA_WARMER_API_KEY` may supply redacted credentials only for
 the exact same configured endpoint; no redirect or provider fallback is used.
 
-### Optional V1 voice/mind split
+### Option B Frost routing
 
-`docker-compose.voice.yml` is an explicit overlay for the selected Native AI
-deployment, not part of the core app/PostgreSQL/Redis install. Merge it with the
-reviewed instance Compose topology; the Gateway must share its `application`
-network. It adds only `llama-voice`, not a replacement for the existing local
-27B mind server. No source installer or signed app update implicitly provisions
-or upgrades this independent service.
+In the Option B target, ATHENA routes every turn through `lib/turnRouter.js`
+with fixed rules and no model call. Greetings, time/date, weather, rain,
+household reads, calendar reads and canonical Keeper recall use templates.
+Everything else goes to one `frost` agent on the local 27B slot 0. Talk,
+`/api/ai/chat`, realtime `runAgentTurn` and native `startNativeTurn` use the
+same router. The target does not establish that the migration is deployed.
 
-In private Compose configuration, select `ATHENA_VOICE_IMAGE_TAG` (a reviewed
-stock `server-cuda` build), its `ATHENA_VOICE_IMAGE_SHA256` (64 hex characters),
-`ATHENA_VOICE_GGUF` (an existing absolute file path to the selected
-Qwen3-4B-Instruct-2507 GGUF), `ATHENA_VOICE_GPU_ID`, and the existing
-`ATHENA_ICON_PATH`. The model is mounted read-only and never downloaded by
-Athena. Validate the selected stock build's flags and healthcheck `curl`
-availability before starting it.
+`frost` answers simple turns directly, including tools and widgets. Long or
+multi-step work uses stock `sessions_spawn` to GRID, HEARTH, ATLAS, NEXUS,
+FORGE or KEEPER on slot 1, and results announce back to the originating chat
+or voice session.
 
-The server remains running with one 8192-token slot, `--cache-prompt` enabled
-and a bounded 256 MiB RAM prompt cache. Prompt cache is an inference
-optimization, not conversation history or durable cross-restart state. The
-service has no published host port, no native tool executor, no model router
-or automatic model eviction/fallback. Its API is
-`http://llama-voice:8080/v1`, serving `qwen3-4b-instruct-2507` with
-`enable_thinking:false`. See the stock
-[server options](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md).
-
-The roster owner must configure the separate `llama-voice` OpenAI-compatible
-provider at that endpoint and bind `frost-voice` to
-`llama-voice/qwen3-4b-instruct-2507`, thinking off. Keep `frost-mind` on the
-explicit existing local 27B provider/model. Set `talk.agentId` to `frost-voice`;
-do not grant `frost-voice` tools or `sessions_spawn`. Preserve the existing
-mind-to-six-specialists grants. These native config deltas are not applied by
-this overlay.
-
-**Integration gate:** stock subagents inherit the requester's effective tool
-ceiling. A successful spawn-policy hook or `allowAgents` check does not prove
-that mind or HEARTH receives its own tools. Before activating this split, run
-the installed-stock qualification described under
-[native tool ceilings](openclaw-gateway.md) against the selected roster and
-observe both child inventories. Do not widen voice/mind tools, add an Athena
-executor, or patch core to work around an inherited-ceiling denial.
-
-ATHENA routes every turn per-turn through `lib/turnRouter.js` using rules and
-no model call. Greeting, time/date, weather, rain, household reads (including
-office temperature), calendar reads (today/tomorrow/this week) and canonical
-Keeper recall are answered by templates without a model. Tool, household
-action, calendar reasoning, mail, Keeper write/synthesis, web and multi-step
-turns go to `frost-mind`; other turns go to `frost-voice`. Every ingress path
-(`/api/ai/chat`, realtime `runAgentTurn`, and native `startNativeTurn`) uses
-the same router and fast paths.
-
-`frost-voice` uses local `qwen3-4b-instruct-2507`, thinking off, with no tools
-and no `sessions_spawn`. If it errors or has no first token within six seconds,
-ATHENA re-sends that turn to `frost-mind` once and logs the fallback. Each turn
-gets a fresh context containing only the last six plain dialogue turns, never
-earlier tool results; preserve shared Tool Search. `frost-mind` uses Keeper
-context, plans and delegates only to GRID, HEARTH, ATLAS, NEXUS, FORGE and
-KEEPER, then combines structured results. Keeper turn proposals are reviewed
-only by Joris, bound to his owner account; frost-mind and dreaming may propose,
-but agents never approve for him. Lasting/security actions still require
-`ask_user` approval.
-
-The former `test:voice-split` and `openclaw-conversation` checks describe the
-superseded voice-delegation contract; they do not validate ATHENA routing.
 Before deployment, use the existing read-only GPU telemetry in an approved
-non-production environment with both selected models loaded and a
+non-production environment with the selected local models and services loaded and a
 representative bounded turn. Record used/total memory and headroom on the
 selected GPU, including the 27B context and other resident consumers. An
 offline fixture or model file size is not a capacity measurement; absent such

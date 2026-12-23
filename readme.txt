@@ -2119,6 +2119,7 @@ snfx-online/
     frost-native-entry.js   Native chat and voice admission
     frost-calendar.js       Calendar reads, settings, native commands and selection lifecycle
     frost-rebuild.js        Native guidance and staging
+    frost-option-b-docs.js  Frost Option B documentation guard
     frost-request-journey.js Native request journey projection
     frost-runtime-presentation.js Native widget presentation
      household-fast-path.js  Household fast path template and receipt controls

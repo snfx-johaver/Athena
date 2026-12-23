@@ -111,13 +111,11 @@ async function main() {
   });
   check(() => {
     const architecture = fs.readFileSync(path.join(__dirname, '../docs/architecture/frost-target-architecture.md'), 'utf8');
-    assert.match(architecture, /Chat and voice:.*tool-free.*qwen3-4b-instruct-2507/);
-    assert.match(architecture, /Agent \(NEXUS, ATLAS, ENVOY, CURATOR, AUREUS, PULSE\):.*at most 15 tools.*local 27B primary.*no automatic fallbacks/);
-    assert.match(architecture, /Code \(FORGE\)/);
-    assert.match(architecture, /SENTINEL and ECHO are passive agents.*only write destination is the GRID queue/);
-    assert.match(architecture, /GRID and KEEPER are services, not agents/);
-    assert.doesNotMatch(architecture, /Personas still execute as separate identities instead of contextual lenses/);
-    assert.match(architecture, /not proof of effective policy or deployment/);
+    const reference = fs.readFileSync(path.join(__dirname, '../docs/frost-reference-architecture.md'), 'utf8');
+    assert.match(architecture, /\]\(\.\.\/frost-reference-architecture\.md\)/);
+    assert.match(reference, /Everything else goes to one agent, `frost`/);
+    assert.match(reference, /FORGE is always frontier and the\n  graph worker is always local/);
+    assert.match(reference, /not evidence that the migration or deployment has been completed/);
   });
   check(() => {
     assertUniqueGuidance(nativeFiles);
