@@ -2807,6 +2807,10 @@ checks and durable one-use consumption before I/O. Initial requests, model
 flags or edited drafts are not approval. Groups, attachments, implicit targets,
 raw mutations and unqualified adapters remain unsupported. Never retry an
 uncertain dispatch without a fresh user request, new draft and approval.
+The native turn and tool-call IDs bind the ledger action before dispatch.
+Source acceptance or a message ID is not a delivery confirmation: the action
+remains `unknown`, the result says delivery is unconfirmed, and no automatic
+resend is allowed.
 
 ### Source and host qualification
 

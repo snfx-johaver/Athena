@@ -14,6 +14,49 @@ const exactId = input => {
   return input.draftId;
 };
 
+export function bindMessagingSendTool(tool, context) {
+  const prepared = new WeakMap(), finalized = new WeakMap();
+  function verify(bound, toolCallId, signal) {
+    signal?.throwIfAborted();
+    if (typeof bound?.runId !== 'string'
+        || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(bound.runId)
+        || typeof toolCallId !== 'string' || !/^[\x21-\x7e]{1,255}$/.test(toolCallId)
+        || typeof bound.assertInvocationCurrent !== 'function') fail('current-message-invocation-required');
+    bound.assertInvocationCurrent();
+  }
+  return {
+    ...tool,
+    prepareBeforeToolCallParams(input, { toolCallId, hookContext, signal } = {}) {
+      if (!context?.sessionId || hookContext?.agentId !== context.agentId
+          || hookContext.sessionKey !== context.sessionKey || hookContext.sessionId !== context.sessionId
+          || context.runId !== undefined && context.runId !== hookContext.runId) fail('current-message-invocation-required');
+      const bound = { ...context, runId: hookContext.runId };
+      verify(bound, toolCallId, signal);
+      exactId(input);
+      const params = JSON.parse(JSON.stringify(input));
+      prepared.set(params, { context: bound, toolCallId, signal, encoded: JSON.stringify(params) });
+      return params;
+    },
+    finalizeBeforeToolCallParams(input, original) {
+      const binding = prepared.get(original);
+      prepared.delete(original);
+      if (!binding || JSON.stringify(input) !== binding.encoded) fail('current-message-invocation-required');
+      verify(binding.context, binding.toolCallId, binding.signal);
+      const params = JSON.parse(binding.encoded);
+      finalized.set(params, binding);
+      return params;
+    },
+    async execute(toolCallId, input, signal) {
+      const binding = finalized.get(input);
+      finalized.delete(input);
+      if (!binding || binding.toolCallId !== toolCallId) fail('current-message-invocation-required');
+      const combined = signal && binding.signal ? AbortSignal.any([signal, binding.signal]) : signal || binding.signal;
+      verify(binding.context, toolCallId, combined);
+      return tool.execute(toolCallId, input, combined, binding.context);
+    },
+  };
+}
+
 export function createMessagingEffects({ baseUrl, bearer, fetchImpl = globalThis.fetch }) {
   async function request(operation, input) {
     if (!/^https?:\/\//.test(baseUrl || '') || typeof bearer !== 'string' || !bearer) {
@@ -170,7 +213,9 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
       };
       let prepared, attempted = false;
       const effectArgs = { draftId: id, channel: draft.channel, recipient: draft.recipient, message: draft.message };
-      const effectKeyValue = digest(['messaging.send', draft.channel, draft.recipient, draft.message, id]);
+      const effectKeyValue = digest(['messaging.send', context.runId, callId]);
+      const actionId = `${effectKeyValue.slice(0, 8)}-${effectKeyValue.slice(8, 12)}-5${effectKeyValue.slice(13, 16)}`
+        + `-8${effectKeyValue.slice(17, 20)}-${effectKeyValue.slice(20, 32)}`;
       try {
         prepared = await within(sources.prepare(source, draft, context, activeSignal, check),
           8000, 'message-source-prepare-timeout');
@@ -179,9 +224,10 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
         check();
         if (effects) {
           await effects.begin({
-            actionId: id,
+            actionId,
             idempotencyKey: effectKeyValue,
-            taskId: context.sessionKey,
+            taskId: context.runId,
+            toolCallId: callId,
             tool: 'messaging.send',
             argsHash: digest(effectArgs),
             args: effectArgs,
@@ -191,11 +237,21 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
         }
         // This is the tool's own awaited execution boundary, not a best-effort hook.
         const dispatchReceipt = await prepared.dispatch(check);
-        if (effects) await effects.settle(effectKeyValue, 'succeeded', {
-          externalRef: dispatchReceipt?.messageId || null,
-        });
-        return { status: 'dispatched', channel: draft.channel, attemptId: id, receipt: 'source-accepted',
-          retryAllowed: false };
+        if (effects) {
+          attempted = false;
+          try {
+            await effects.settle(effectKeyValue, 'unknown', {
+              externalRef: dispatchReceipt?.messageId || null,
+              lastError: 'The source accepted the message but delivery was not confirmed',
+            });
+          } catch (error) {
+            throw Object.assign(new Error('Message delivery and ledger settlement are unconfirmed; do not retry', { cause: error }), {
+              code: 'message-outcome-unknown-approval-consumed-do-not-retry',
+            });
+          }
+        }
+        return { status: 'unknown', channel: draft.channel, attemptId: id, receipt: 'source-accepted',
+          notice: 'Delivery could not be confirmed. Do not resend automatically.', retryAllowed: false };
       } catch (error) {
         if (effects && attempted) {
           try {
@@ -205,6 +261,9 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
           } catch (settlementError) {
             throw new AggregateError([error, settlementError], 'Messaging outcome and ledger settlement are unconfirmed');
           }
+          throw Object.assign(new Error('Message delivery could not be confirmed; do not resend automatically', { cause: error }), {
+            code: 'message-outcome-unknown-approval-consumed-do-not-retry',
+          });
         }
         throw error;
       } finally {
