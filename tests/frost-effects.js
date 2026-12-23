@@ -28,6 +28,26 @@ async function checkLegacyUpgrade() {
     await assert.rejects(store.begin({ taskId: null, actionId: '00000000-0000-4000-8000-000000000098',
       idempotencyKey: 'new-upgrade', tool: 'mail.send', guardArgs: { body: 'test' } }),
     { code: 'frost-effect-conflict' });
+    let legacyDispatches = 0;
+    async function legacyWriter(tool) {
+      await db.query(`INSERT INTO frost_effects
+        (action_id, idempotency_key, task_id, tool, args_hash, state, attempt_count)
+        VALUES ($1,$2,$3,$4,$5,'intended',0)
+        ON CONFLICT (idempotency_key) DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
+        WHERE frost_effects.tool = EXCLUDED.tool AND frost_effects.args_hash = EXCLUDED.args_hash
+          AND frost_effects.task_id IS NOT DISTINCT FROM EXCLUDED.task_id
+        RETURNING *`,
+      ['00000000-0000-4000-8000-000000000097', `legacy-${tool}`, 'older-process', tool, 'old']);
+      legacyDispatches++;
+    }
+    for (const tool of ['mail.send', 'mail.rsvp', 'calendar.create', 'calendar.update', 'calendar.delete']) {
+      await assert.rejects(legacyWriter(tool), { code: '23514' },
+        'An older ledger writer must fail before dispatch');
+    }
+    assert.equal(legacyDispatches, 0);
+    await db.query("UPDATE frost_effects SET args_hash='retained' WHERE idempotency_key='legacy-upgrade'");
+    assert.equal((await db.query("SELECT state FROM frost_effects WHERE idempotency_key='legacy-upgrade'")).rows[0].state,
+      'unknown', 'Existing unresolved records remain available for reconciliation');
   } finally {
     await db.close();
   }
@@ -126,10 +146,6 @@ async function main() {
   await assert.rejects(store.begin(loser), { code: 'frost-effect-unresolved' });
   await store.reconcile(winner.idempotencyKey, async () => ({ confirmed: true, state: 'succeeded', externalRef: 'confirmed' }));
   assert.equal((await store.begin(loser)).action_id, loser.actionId, 'Distinct identical actions can follow a confirmed outcome');
-  await store.begin({ actionId: '00000000-0000-4000-8000-000000000006', idempotencyKey: 'legacy',
-    taskId: 'legacy-owner', tool: 'mail.send', args: {} });
-  await assert.rejects(store.begin({ ...intent('00000000-0000-4000-8000-000000000007'), taskId: 'legacy-owner' }),
-    { code: 'frost-effect-conflict' }, 'A pre-guard unresolved row prevents new attempts in its scope');
   console.log('Frost effects ledger: ok');
 }
 

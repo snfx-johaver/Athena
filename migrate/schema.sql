@@ -748,6 +748,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_frost_effects_unresolved_guard
   ON frost_effects(COALESCE(task_id, ''), tool, guard_hash)
   WHERE guard_hash IS NOT NULL AND state IN ('intended', 'attempting', 'unknown');
 
+CREATE OR REPLACE FUNCTION frost_effects_require_guard() RETURNS trigger AS $$
+BEGIN
+  IF NEW.guard_hash IS NULL AND NEW.tool IN
+    ('calendar.create', 'calendar.update', 'calendar.delete', 'mail.send', 'mail.rsvp') THEN
+    RAISE EXCEPTION 'Effect guard required for this tool' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS frost_effects_require_guard ON frost_effects;
+CREATE TRIGGER frost_effects_require_guard BEFORE INSERT ON frost_effects
+  FOR EACH ROW EXECUTE FUNCTION frost_effects_require_guard();
+
 ALTER TABLE frost_board_actions DROP CONSTRAINT IF EXISTS frost_board_actions_authorization_mode_check;
 ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_authorization_mode_check
   CHECK (authorization_mode IN ('feedback', 'observe', 'prepare', 'execute'));
