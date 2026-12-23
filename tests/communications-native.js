@@ -1111,6 +1111,15 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
     assert.equal(typeof sendTool.prepareBeforeToolCallParams, 'function');
     assert.equal(typeof sendTool.finalizeBeforeToolCallParams, 'function');
     await assert.rejects(sendTool.execute('fixture-call', { draftId: caller.sessionId }), /current-message-invocation/);
+    const hookContext = { agentId: f.context.agentId, sessionKey: f.context.sessionKey,
+      sessionId: f.context.sessionId, runId: f.context.runId };
+    const input = { draftId: caller.sessionId };
+    assert.deepEqual(policies[0].evaluate({ toolName: 'messaging_send', params: input }, f.context),
+      { block: true, blockReason: 'message-app-approval-receipt-required' });
+    const prepared = sendTool.prepareBeforeToolCallParams(input, { toolCallId: 'fixture-call', hookContext });
+    const finalized = sendTool.finalizeBeforeToolCallParams(prepared, prepared);
+    await assert.rejects(sendTool.execute('fixture-call', finalized), /message-app-approval-receipt-required/);
+    assert.equal(writes, 0, 'Unreceipted sending must not mutate state');
     assert.deepEqual(tools.get('messaging_readiness').parameters,
       { type: 'object', additionalProperties: false, properties: {} });
     await assert.rejects(tools.get('messaging_readiness').execute('readiness', { channel: 'signal' }),

@@ -191,18 +191,20 @@ async function main() {
     assert.throws(() => patchConfig({ ...base, plugins: { $include: './plugins.json5' } }, options), /\$include/);
   });
 
-  await test('v4.1 routes every Chat turn to frost-mind, which owns UniFi alongside legacy main', async () => {
+  await test('Chat routes to Frost without silently widening legacy UniFi ownership', async () => {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const match = app.match(/function resolveMcpTurnRoute\(\) \{[^]*?\n      \}/);
     assert.ok(match, 'actual client router exists');
     const resolve = vm.runInNewContext(`${match[0]}\nresolveMcpTurnRoute;`, { Promise });
     for (const text of ['Report UniFi Network health', 'Turn off the office lights']) {
-      assert.equal(JSON.stringify(await resolve(text)), JSON.stringify({ route: 'agent', provider: 'openclaw', agentId: 'frost-mind' }));
+      assert.equal(JSON.stringify(await resolve(text)), JSON.stringify({ route: 'agent', provider: 'openclaw', agentId: 'frost' }));
     }
     const { ownsUnifi } = await import('../integrations/openclaw/snfx-unifi/controls.mjs');
     const configuration = { authorityMode: 'frost-primary' };
     for (const agentId of ['main', 'frost-mind']) assert.equal(ownsUnifi(agentId, configuration), true, agentId);
-    for (const agentId of ['frost-voice', 'grid', 'scout', undefined]) assert.equal(ownsUnifi(agentId, configuration), false, String(agentId));
+    for (const agentId of ['frost', 'frost-voice', 'grid', 'scout', undefined]) assert.equal(ownsUnifi(agentId, configuration), false, String(agentId));
+    assert.equal(ownsUnifi('frost', {}), false, 'Frost authority remains opt-in');
+    assert.equal(ownsUnifi('grid', {}), true, 'Default authority remains GRID-owned');
   });
 
   await test('Actual UniFi SSE error event renders the server reason and is persisted, not "couldn\'t reach the server"', async () => {
