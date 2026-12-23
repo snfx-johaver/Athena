@@ -60,7 +60,9 @@ export function callStatistics(calls) {
   return { count: calls.length, outcomes, days, seconds, timedCalls };
 }
 export function removableCall(call) {
-  return call.state !== 'unknown' && (call.phase === 'prepared' && !call.callId || call.phase === 'started' && call.terminal);
+  return call.state !== 'unknown' && !['attempting', 'unknown'].includes(call.ledger?.state)
+    && (call.phase === 'prepared' && !call.callId && !call.ledger
+      || call.phase === 'started' && call.terminal);
 }
 export function createCallsWidget(options = {}) {
   const doc = options.document || document;
@@ -419,6 +421,18 @@ export function createCallsWidget(options = {}) {
     state.setAttribute('role', 'status');
     durationNode = node('time', 'frost-calls-duration');
     card.append(state, durationNode);
+    if (call.ledger) {
+      card.append(node('small', 'communication-coverage', `Ledger action ID · ${call.ledger.actionId}`),
+        node('small', 'communication-coverage', `Ledger idempotency key · ${call.ledger.idempotencyKey}`),
+        node('small', 'communication-coverage', `Ledger state · ${call.ledger.state}`));
+      if (call.ledger.manualResolution) {
+        card.append(node('small', 'communication-coverage', `Owner resolution · ${call.ledger.manualResolution}`));
+      }
+      if (call.ledger.externalRef) {
+        card.append(node('small', 'communication-coverage', `Twilio Call SID · ${call.ledger.externalRef}`));
+      }
+    }
+    if (call.error) card.append(node('p', 'frost-calls-error', call.error));
     durationBase = { seconds: call.durationSeconds, at: Date.now(), live: !admin && !!call.startedAt && !call.terminal && call.state !== 'unknown' };
     updateDuration();
     orb.dataset.state = call.state;
@@ -429,15 +443,19 @@ export function createCallsWidget(options = {}) {
       details.open = true;
       card.append(node('p', '', call.request.objective), details);
       if (!admin) {
-        const controls = node('div', 'frost-native-toolbar');
-        controls.append(button('Edit brief', () => edit(call.request)));
-        const start = button('Start call', () => void mutate('start', { id: call.id, revision: call.revision }), 'is-primary');
-        start.setAttribute('data-call-start', 'true');
-        controls.append(start); card.append(controls);
-        card.append(node('small', '', 'Start authorizes this external telephone call and its normal provider charges.'));
+        const canStart = !call.ledger || call.ledger.state === 'intended';
+        if (canStart) {
+          const controls = node('div', 'frost-native-toolbar');
+          if (!call.ledger) controls.append(button('Edit brief', () => edit(call.request)));
+          const start = button('Start call', () => void mutate('start', { id: call.id, revision: call.revision }), 'is-primary');
+          start.setAttribute('data-call-start', 'true');
+          controls.append(start); card.append(controls);
+          card.append(node('small', '', 'Start authorizes this external telephone call and its normal provider charges.'));
+        } else if (!call.error) {
+          card.append(node('p', 'frost-calls-error', 'This call action is already recorded in the ledger. Do not retry; prepare a new brief instead.'));
+        }
       }
     } else {
-      if (call.error) card.append(node('p', 'frost-calls-error', call.error));
       if (call.phase === 'dispatching' && !admin) {
         card.append(node('p', 'frost-calls-error', 'Initiation was not confirmed. Do not retry. Inspect and end any call in OpenClaw and Twilio first.'));
         const verified = node('input'); verified.type = 'checkbox';
@@ -515,7 +533,8 @@ export function createCallsWidget(options = {}) {
         if (!transcript.transcript?.length) transcriptDetails.append(node('p', '', 'No delivered transcript lines yet.'));
       }
       card.append(transcriptDetails);
-      if (!admin && (call.terminal || call.phase === 'reconciled')) card.append(button('Prepare follow-up call', () => edit(call.request)));
+      if (!admin && !['attempting', 'unknown'].includes(call.ledger?.state)
+          && (call.terminal || call.phase === 'reconciled')) card.append(button('Prepare follow-up call', () => edit(call.request)));
     }
     current.append(card); disable();
   }
@@ -532,7 +551,8 @@ export function createCallsWidget(options = {}) {
     } catch (error) { if (generation === currentGeneration) tell(error.message, true); }
   }
   function renderHistory() {
-    const nextSignature = JSON.stringify(calls.map(call => [call.id, call.state, call.report, call.durationSeconds]));
+    const nextSignature = JSON.stringify(calls.map(call => [call.id, call.state, call.report, call.durationSeconds,
+      call.ledger?.state, call.ledger?.externalRef]));
     if (history.dataset.signature === nextSignature) return;
     history.dataset.signature = nextSignature; history.replaceChildren();
     if (!calls.length) history.append(node('p', 'frost-native-message', administratorHistory()

@@ -128,11 +128,35 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       durationSeconds: call && (!terminal || Number.isFinite(call.endedAt))
         ? Math.max(0, Math.floor(((call.endedAt || now()) - call.startedAt) / 1000)) : null,
       terminal: Boolean(terminal), report: report || null,
-      reportStatus: row.reportStatus || 'pending', cancelledByUser: row.cancelledByUser === true };
+      reportStatus: row.reportStatus || 'pending', cancelledByUser: row.cancelledByUser === true, ledger: null };
+  }
+  async function withLedger(row, receipt) {
+    const key = row.effectIdempotencyKey;
+    if (!key) return receipt;
+    if (!effects || typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) {
+      fail('call-ledger-conflict', 'Call ledger identity could not be verified.', 409);
+    }
+    const effect = await effects.get(key);
+    if (!effect || effect.action_id !== row.id || effect.idempotency_key !== key || effect.tool !== 'twilio.call'
+        || !['intended', 'attempting', 'succeeded', 'failed', 'unknown'].includes(effect.state)
+        || effect.external_ref != null && (typeof effect.external_ref !== 'string'
+          || !/^CA[0-9a-f]{32}$/i.test(effect.external_ref))
+        || effect.manual_resolution != null && effect.manual_resolution !== effect.state) {
+      fail('call-ledger-conflict', 'Call ledger receipt could not be verified.', 409);
+    }
+    const result = { ...receipt, ledger: { actionId: effect.action_id, idempotencyKey: key, state: effect.state,
+      externalRef: effect.external_ref || null, manualResolution: effect.manual_resolution || null } };
+    if (row.phase === 'prepared' && ['attempting', 'unknown'].includes(effect.state)) {
+      return { ...result, state: 'unknown', error: 'This call action may already have been attempted. Do not retry it.' };
+    }
+    if (row.phase === 'prepared' && ['succeeded', 'failed'].includes(effect.state)) {
+      return { ...result, state: 'reconciled', error: 'This call action is already resolved in the ledger. Prepare a new brief instead.' };
+    }
+    return result;
   }
   async function start(id, revision, identity) {
-    const observation = await owned(id, identity);
-    const row = observation.value;
+    let observation = await owned(id, identity);
+    let row = observation.value;
     if (row.revision !== revision) fail('call-review-conflict', 'The reviewed brief changed. Refresh before starting.', 409);
     if (row.phase !== 'prepared') return snapshotOne(row, identity);
     const ready = await readiness();
@@ -154,6 +178,9 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
         tool: 'twilio.call',
         argsHash: argsHash(effectArgs),
       });
+      await change(id, observation, { ...row, effectIdempotencyKey: effectKeyValue });
+      observation = await owned(id, identity);
+      row = observation.value;
       await effects.attempting(effectKeyValue);
     }
     // Atomic global admission is retained across restarts and uncertain RPC receipts.
@@ -163,6 +190,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       fail('call-dispatch-unknown', 'Another call initiation is reserved or unresolved. Refresh or inspect native status.', 409);
     }
     const dispatched = { ...row, phase: 'dispatching', dispatchedAt: now(),
+      ...(effectKeyValue ? { effectIdempotencyKey: effectKeyValue } : {}),
       callSessionKey: `agent:${identity.agentId}:voice:athena:${id}` };
     try {
       const entries = (await store.entries()).map(entry => entry.value);
@@ -226,7 +254,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     return { messages, complete: false };
   }
   async function snapshotOne(row, identity, includeTranscript = false) {
-    if (!row.callId) return { ...view(row), transcript: [], transcriptComplete: true };
+    if (!row.callId) return withLedger(row, { ...view(row), transcript: [], transcriptComplete: true });
     const raw = await rpc('voicecall.status', { callId: row.callId });
     const call = raw?.found === false && row.terminalCall ? row.terminalCall : raw?.call;
     if ((!row.terminalCall && raw?.found !== true) || call?.callId !== row.callId || !STATES.has(call.state)
@@ -238,10 +266,10 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
         const key = effectKey({ taskId: row.id, step: 'voicecall.initiate', args: effectArgs });
         manuallyResolved = await markUnknown(key, 'Native call status could not confirm the Twilio call outcome');
       }
-      return { ...view(row), state: manuallyResolved ? 'reconciled' : 'unknown',
+      return withLedger(row, { ...view(row), state: manuallyResolved ? 'reconciled' : 'unknown',
         error: manuallyResolved ? 'The owner resolved this effect; native call status is unavailable.'
           : 'Native call status is unavailable. No redial is authorized.',
-        transcript: [], transcriptComplete: false };
+        transcript: [], transcriptComplete: false });
     }
     if (TERMINAL.has(call.state) && !row.terminalCall) {
       const observation = await owned(row.id, identity);
@@ -255,9 +283,9 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
         if (!evidence?.confirmed || !/^CA[0-9a-f]{32}$/i.test(evidence.externalRef || '')
             || !['succeeded', 'failed'].includes(evidence.state)) {
           const manuallyResolved = await markUnknown(key, 'Twilio call outcome could not be confirmed');
-          return { ...view(row, call), state: manuallyResolved ? 'reconciled' : 'unknown',
+          return withLedger(row, { ...view(row, call), state: manuallyResolved ? 'reconciled' : 'unknown',
             error: manuallyResolved ? 'The owner resolved this effect; Twilio outcome was not independently confirmed.'
-              : 'Twilio outcome is unconfirmed. No redial is authorized.', transcript: [], transcriptComplete: false };
+              : 'Twilio outcome is unconfirmed. No redial is authorized.', transcript: [], transcriptComplete: false });
         }
         await settleEvidence(key, evidence);
       }
@@ -295,12 +323,12 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
         row = (await owned(row.id, identity)).value;
       }
     }
-    return { ...view(row, call), transcript: includeTranscript ? transcriptLines(messages, row.callId) : [], transcriptComplete: complete,
+    return withLedger(row, { ...view(row, call), transcript: includeTranscript ? transcriptLines(messages, row.callId) : [], transcriptComplete: complete,
       ...(TERMINAL.has(call.state) && !row.report ? {
         fallbackOutcome: row.cancelledByUser ? 'cancelled' : ['error', 'failed'].includes(call.state) ? 'failed'
           : ['no-answer', 'busy', 'voicemail'].includes(call.state) ? 'unavailable' : 'follow-up-needed',
       } : {}),
-      transcriptNotice: 'Final speech arrives in native batches, not word by word. Missing delivery is not silence.' };
+      transcriptNotice: 'Final speech arrives in native batches, not word by word. Missing delivery is not silence.' });
   }
   async function snapshot(identity) {
     const rows = (await store.entries()).map(entry => entry.value).filter(row => matches(row, identity) && row.phase !== 'removed')
@@ -360,7 +388,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       fail('call-dispatch-unknown', 'Call reconciliation could not release its admission lock.', 502);
     }
     await change(id, observation, { ...row, phase: 'reconciled', reconciledAt: now() });
-    return view({ ...row, phase: 'reconciled' });
+    return withLedger(row, view({ ...row, phase: 'reconciled' }));
   }
   function retainedScope() {
     if (!/^[a-z0-9_-]{1,80}$/i.test(historyAgentId || '')) fail('call-owner-unavailable', 'Configure the owning Frost agent before reading deployment call history.', 409);
@@ -410,20 +438,27 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     const entries = await store.entries();
     assertHistoryCurrent();
     if (!Array.isArray(entries) || entries.length > 500) fail('call-history-unavailable', 'The retained-call store exceeds its qualified scan bound.', 502);
-    const rows = entries.map(entry => entry.value).filter(row => row?.agentId === historyAgentId && row.phase !== 'removed')
-      .map(row => retainedView(row)).filter(call => (!filters.search
+    const rows = [];
+    for (const entry of entries) {
+      const row = entry.value;
+      if (row?.agentId !== historyAgentId || row.phase === 'removed') continue;
+      const call = retainedView(row);
+      if ((!filters.search
         || [call.request.destinationName, call.request.telephoneNumber, call.request.objective, call.report?.summary]
           .filter(Boolean).join('\n').toLowerCase().includes(filters.search))
         && (!filters.state || call.state === filters.state)
         && (!filters.outcome || (call.report?.outcome || 'pending') === filters.outcome)
         && (!filters.after || call.createdAt >= Date.parse(filters.after))
-        && (!filters.before || call.createdAt < Date.parse(filters.before)))
-      .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
-    const afterCursor = rows.filter(row => !cursor || row.createdAt < cursor.createdAt
-      || row.createdAt === cursor.createdAt && row.id.localeCompare(cursor.id) < 0);
-    const calls = afterCursor.slice(0, limit), last = calls.at(-1);
+        && (!filters.before || call.createdAt < Date.parse(filters.before))) rows.push({ row, call });
+    }
+    rows.sort((a, b) => b.call.createdAt - a.call.createdAt || b.call.id.localeCompare(a.call.id));
+    const afterCursor = rows.filter(({ call }) => !cursor || call.createdAt < cursor.createdAt
+      || call.createdAt === cursor.createdAt && call.id.localeCompare(cursor.id) < 0);
+    const selected = afterCursor.slice(0, limit), last = selected.at(-1);
+    const calls = [];
+    for (const item of selected) calls.push(await withLedger(item.row, item.call));
     const nextCursor = afterCursor.length > limit ? Buffer.from(JSON.stringify({
-      id: last.id, createdAt: last.createdAt, filterHash,
+      id: last.call.id, createdAt: last.call.createdAt, filterHash,
     })).toString('base64url') : null;
     return { source: 'frost-calls-history', operation: 'list', scope, provider: PROVIDER_HISTORY, calls,
       page: { limit, returned: calls.length, matching: rows.length, nextCursor } };
@@ -437,7 +472,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       assertHistoryCurrent();
       const status = raw?.found === false ? row.terminalCall : raw?.found === true ? raw.call : null;
       if (status?.callId === row.callId && STATES.has(status.state) && Number.isFinite(status.startedAt)) {
-        call = { ...call, ...view(row, status) };
+        call = await withLedger(row, { ...call, ...view(row, status) });
       } else call = { ...call, state: 'unknown', terminal: false, error: 'Current native call status is unavailable. No action or redial is authorized.' };
       let authorized = false;
       try {
@@ -464,6 +499,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
           + (call.transcript.length !== lines.length ? ' Transcript output bound reached.' : '');
       }
     } else { call.transcriptComplete = true; call.transcriptNotice = 'No carrier call or transcript is attached to this local record.'; }
+    if (!call.ledger) call = await withLedger(row, call);
     await retainedRow(id);
     assertHistoryCurrent();
     return { source: 'frost-calls-history', operation: 'detail', scope, provider: PROVIDER_HISTORY, call };
@@ -478,8 +514,12 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       if (!record || Object.keys(record).some(key => !['id', 'revision'].includes(key))) fail('invalid-call-removal', 'Invalid local record selection.');
       const observation = await resolve(record.id);
       const row = observation.value;
+      const ledgerReceipt = await withLedger(row, view(row, row.terminalCall));
+      if (['attempting', 'unknown'].includes(ledgerReceipt.ledger?.state)) {
+        fail('call-removal-blocked', 'An unresolved ledger effect is locked. Resolve it before removing this local record.', 409);
+      }
       if (row.revision !== record.revision || await store.lookup('dial-lock') === row.id
-          || !(!terminalOnly && row.phase === 'prepared' && !row.callId || row.phase === 'started'
+          || !(!terminalOnly && row.phase === 'prepared' && !row.callId && !row.effectIdempotencyKey || row.phase === 'started'
             && UUID.test(row.callId || '') && row.terminalCall?.callId === row.callId
             && Number.isFinite(row.terminalCall.startedAt) && TERMINAL.has(row.terminalCall.state))) {
         fail('call-removal-blocked', 'Only reviewed unused briefs or confirmed ended calls can be removed. Active and uncertain calls are retained.', 409);

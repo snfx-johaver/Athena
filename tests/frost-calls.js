@@ -110,7 +110,9 @@ test('a later explicit call releases only a matching owner-resolved native lock'
   let dispatches = 0;
   const effects = {
     async begin(input) {
-      if (!rows.has(input.idempotencyKey)) rows.set(input.idempotencyKey, { action_id: input.actionId, state: 'intended' });
+      if (!rows.has(input.idempotencyKey)) rows.set(input.idempotencyKey, { action_id: input.actionId,
+        idempotency_key: input.idempotencyKey, tool: input.tool, state: 'intended',
+        external_ref: null, manual_resolution: null });
     },
     async attempting(key) {
       const effect = rows.get(key);
@@ -145,7 +147,9 @@ test('a manually resolved call stays inspectable without inventing provider conf
   const f = fixture();
   const rows = new Map();
   const effects = {
-    async begin(input) { rows.set(input.idempotencyKey, { action_id: input.actionId, state: 'intended' }); },
+    async begin(input) { rows.set(input.idempotencyKey, { action_id: input.actionId,
+      idempotency_key: input.idempotencyKey, tool: input.tool, state: 'intended',
+      external_ref: null, manual_resolution: null }); },
     async attempting(key) { rows.get(key).state = 'attempting'; },
     async settle(key, state) { rows.get(key).state = state; },
     async get(key) { return rows.get(key); },
@@ -163,6 +167,21 @@ test('a manually resolved call stays inspectable without inventing provider conf
   assert.equal(detail.state, 'reconciled');
   assert.match(detail.error, /owner resolved.*not independently confirmed/i);
   assert.equal(f.initiations(), 2);
+});
+test('unknown call ledger effects block local history removal', async () => {
+  const f = fixture(), key = 'f'.repeat(64), callId = randomUUID();
+  const effects = { async get(idempotencyKey) {
+    assert.equal(idempotencyKey, key);
+    return { action_id: brief.id, idempotency_key: key, tool: 'twilio.call',
+      state: 'unknown', external_ref: null, manual_resolution: null };
+  } };
+  const engine = createCallEngine({ store: f.store, effects, config: f.config,
+    readiness: async () => ({ ready: true }), rpc: f.engineRpc });
+  const brief = await engine.prepare(request, identity);
+  Object.assign(f.rows.get(brief.id).value, { phase: 'started', callId, effectIdempotencyKey: key,
+    terminalCall: { callId, state: 'completed', startedAt: Date.now() - 1000, endedAt: Date.now() } });
+  await assert.rejects(engine.removeLocal([{ id: brief.id, revision: brief.revision }], identity), /unresolved ledger effect/);
+  assert.notEqual(f.rows.get(brief.id).value.phase, 'removed');
 });
 test('readiness, ownership, revision, concurrency and hourly limits fail before outbound effects', async () => {
   const f = fixture({ notReady: true });
@@ -292,6 +311,15 @@ test('authenticated browser receipts reject extra secret fields at every provide
   const f = fixture(); const prepared = await f.engine.prepare(request, identity);
   const receipt = { source: 'frost-calls', operation: 'prepare', ...prepared };
   assert.equal(projectCallReceipt('prepare', receipt).id, prepared.id);
+  const ledgerReceipt = { ...receipt, ledger: { actionId: prepared.id, idempotencyKey: 'a'.repeat(64),
+    state: 'unknown', externalRef: null, manualResolution: null } };
+  assert.equal(projectCallReceipt('prepare', ledgerReceipt).ledger.state, 'unknown');
+  assert.throws(() => projectCallReceipt('prepare', { ...ledgerReceipt,
+    ledger: { ...ledgerReceipt.ledger, actionId: randomUUID() } }), /could not be confirmed/);
+  assert.throws(() => projectCallReceipt('prepare', { ...ledgerReceipt,
+    ledger: { ...ledgerReceipt.ledger, externalRef: randomUUID() } }), /could not be confirmed/);
+  assert.throws(() => projectCallReceipt('prepare', { ...ledgerReceipt,
+    ledger: { ...ledgerReceipt.ledger, state: 'reconciled' } }), /could not be confirmed/);
   assert.throws(() => projectCallReceipt('prepare', { ...receipt, authToken: 'tripwire' }), /could not be confirmed/);
   assert.throws(() => projectCallReceipt('prepare', { ...receipt, request: { ...request, apiKey: 'tripwire' } }), /Invalid call brief fields/);
   assert.throws(() => projectCallReceipt('prepare', { ...receipt,
@@ -400,8 +428,19 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
   const f = fixture(); let factory;
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({ ok: true,
-    json: async () => ({ source: 'frost-effects', effect: { state: 'attempting' } }) });
+  const effectRows = new Map();
+  globalThis.fetch = async (_target, options) => {
+    const input = JSON.parse(options.body);
+    let effect = effectRows.get(input.idempotencyKey);
+    if (input.operation === 'begin') {
+      effect = { action_id: input.actionId, idempotency_key: input.idempotencyKey, tool: input.tool,
+        state: 'intended', external_ref: null, manual_resolution: null };
+    } else if (input.operation === 'attempting') effect = { ...effect, state: 'attempting' };
+    else if (input.operation === 'settle') effect = { ...effect, state: input.state,
+      external_ref: input.externalRef || effect.external_ref };
+    effectRows.set(input.idempotencyKey, effect);
+    return { ok: true, json: async () => ({ source: 'frost-effects', effect }) };
+  };
   const calls = [];
   let current = true, retiredSession = false, retireDuringRead = false;
   const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
@@ -540,7 +579,11 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
         hasCurrentClientAuthority: () => true, respond(ok, payload, error) { result = { ok, payload, error }; } });
       return result;
     };
-    assert.equal((await start(brief)).ok, true);
+    const started = await start(brief);
+    assert.equal(started.ok, true);
+    assert.deepEqual(started.payload.ledger, { actionId: brief.id,
+      idempotencyKey: (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key,
+      state: 'attempting', externalRef: null, manualResolution: null });
     const nativeStatus = { provider: 'twilio', direction: 'outbound', providerCallId: sid };
     f.setStatusOverrides(nativeStatus);
     assert.equal(dispatches, 1);
@@ -564,6 +607,14 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     assert.equal((await reconcile()).ok, false);
     assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
     assert.equal(await f.store.lookup('dial-lock'), brief.id);
+    const unknownSnapshot = (await tool.execute('snapshot', { operation: 'snapshot' })).structuredContent.calls[0];
+    assert.equal(unknownSnapshot.ledger.state, 'unknown');
+    assert.equal(unknownSnapshot.ledger.externalRef, null);
+    assert.equal(unknownSnapshot.error, undefined, 'An active native call remains visible without inventing a Twilio SID');
+    const retryReceipt = await start(brief);
+    assert.equal(retryReceipt.ok, true);
+    assert.equal(retryReceipt.payload.ledger.state, 'unknown');
+    assert.equal(dispatches, 1, 'An unknown effect cannot be resent');
     const key = (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key;
     const forged = await originalFetch(url + '/api/communication/native/frost-effects', {
       method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
@@ -595,7 +646,11 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
     assert.equal(await f.store.lookup('dial-lock'), brief.id);
     evidenceAvailable = true;
-    assert.equal((await reconcile()).ok, true);
+    const reconciled = await reconcile();
+    assert.equal(reconciled.ok, true);
+    assert.equal(reconciled.payload.ledger.state, 'succeeded');
+    assert.equal(reconciled.payload.ledger.externalRef, sid);
+    assert.notEqual(reconciled.payload.callId, sid, 'The native call UUID is distinct from the Twilio Call SID');
     const row = (await db.query('SELECT state, external_ref FROM frost_effects')).rows[0];
     assert.equal(row.state, 'succeeded'); assert.equal(row.external_ref, sid);
     assert.equal(await f.store.lookup('dial-lock'), undefined);
