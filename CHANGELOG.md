@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.136.0](https://github.com/snfx-johaver/Athena/compare/v5.135.3...v5.136.0) (2026-12-23)
+
+
+### Added
+
+* relocate agent boards into site sections ([#893](https://github.com/snfx-johaver/Athena/issues/893)) ([b4475f8](https://github.com/snfx-johaver/Athena/commit/b4475f81f84dd80524d2e1a417cbff9373b796a5))
+
 ## [5.135.3](https://github.com/snfx-johaver/Athena/compare/v5.135.2...v5.135.3) (2026-12-22)
 
 
