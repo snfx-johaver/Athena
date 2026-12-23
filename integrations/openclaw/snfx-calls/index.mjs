@@ -202,17 +202,20 @@ export default definePluginEntry({
       name: 'frost_call', description: 'Prepare a reviewed telephone call in the existing Frost Calls widget, or inspect recent calls. '
         + 'Use only explicitly supplied/authorized profile facts. Resolve the real business and E.164 number with existing tools; '
         + 'ask for missing consequential details, not harmless conversational choices. Never invent booking dates or identity. '
-        + 'Prepare first and return the compact brief and approval boundaries. Use start only when the user already explicitly '
-        + 'instructed Frost to place this call and all consequential details are supplied; otherwise leave it for the Calls Start control. '
-        + 'Start requires the exact prepared id and revision. Never retry an unconfirmed dial or bypass the lane with voice_call or CLI. '
+        + 'Prepare first and return the compact brief and approval boundaries. This tool cannot start a call; '
+        + 'leave the reviewed brief for the user in the Calls widget. Never retry an unconfirmed dial or bypass the lane with voice_call or CLI. '
         + requests.POLICY,
       parameters: { type: 'object', additionalProperties: false, required: ['operation'], properties: {
-        operation: { type: 'string', enum: ['prepare', 'snapshot', 'start'] }, request: requests.requestSchema,
-        id: { type: 'string', format: 'uuid' }, revision: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        operation: { type: 'string', enum: ['prepare', 'snapshot'] }, request: requests.requestSchema,
       } },
       async execute(_id, input, signal) {
         signal?.throwIfAborted();
         context.assertInvocationCurrent();
+        if (!input || !['prepare', 'snapshot'].includes(input.operation)
+            || Object.keys(input).some(key => !['operation', 'request'].includes(key))
+            || input.operation === 'snapshot' && Object.hasOwn(input, 'request')) {
+          requests.fail('invalid-call-operation', 'This tool can only prepare or inspect calls.');
+        }
         const assertCurrent = () => { signal?.throwIfAborted(); context.assertInvocationCurrent(); };
         const call = async (method, params) => {
           assertCurrent();
@@ -226,8 +229,7 @@ export default definePluginEntry({
         context.assertInvocationCurrent();
         const engine = createEngine(call, assertCurrent);
         const result = input.operation === 'prepare' ? await engine.prepare(input.request, identity)
-          : input.operation === 'start' ? await engine.start(input.id, input.revision, identity)
-            : input.operation === 'snapshot' ? await engine.snapshot(identity) : requests.fail('invalid-call-operation', 'Unsupported operation.');
+          : await engine.snapshot(identity);
         const receipt = { source: 'frost-calls', ...result };
         return { structuredContent: receipt, content: [{ type: 'text', text: JSON.stringify(receipt) }] };
       },

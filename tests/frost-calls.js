@@ -271,7 +271,7 @@ test('Calls route exposes safe actionable readiness and owning-agent errors', as
     assert.doesNotMatch(result.message, /private-provider-detail/);
   }
 });
-test('external Calls tool prepares and starts through caller-bound SDK admission, never privileged plugin RPC', async () => {
+test('external Calls tool prepares through caller-bound SDK admission and cannot start a call', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
@@ -309,11 +309,13 @@ test('external Calls tool prepares and starts through caller-bound SDK admission
   const result = await tool.execute('fixture', { operation: 'prepare', request });
   assert.equal(result.structuredContent.request.telephoneNumber, request.telephoneNumber);
   assert.equal(f.initiations(), 0);
-  const started = await tool.execute('fixture-start', { operation: 'start',
-    id: result.structuredContent.id, revision: result.structuredContent.revision });
-  assert.equal(started.structuredContent.callId, f.callId);
-  assert.equal(f.initiations(), 1);
-  assert(calls.includes('voicecall.initiate'));
+  assert.equal((await tool.execute('fixture-snapshot', { operation: 'snapshot' })).structuredContent.calls.length, 1);
+  assert.deepEqual(tool.parameters.properties.operation.enum, ['prepare', 'snapshot']);
+  await assert.rejects(tool.execute('fixture-start', { operation: 'start',
+    id: result.structuredContent.id, revision: result.structuredContent.revision }), /only prepare or inspect/);
+  await assert.rejects(tool.execute('fixture-extra', { operation: 'snapshot', request }), /only prepare or inspect/);
+  assert.equal(f.initiations(), 0);
+  assert.ok(!calls.includes('voicecall.initiate'));
   const controller = new AbortController(); controller.abort();
   const beforeAbort = calls.length;
   await assert.rejects(tool.execute('fixture-aborted', { operation: 'prepare', request }, controller.signal), { name: 'AbortError' });

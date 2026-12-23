@@ -161,9 +161,8 @@ are unchanged.
 
 Natural-language requests are drafted into the **existing Frost composer**,
 where the owning agent resolves the destination and consequential details.
-`frost_call` prepares the typed brief. The compact review can be edited and
-started directly. An already explicit instruction with all consequential
-details may start through the same native tool without a second confirmation.
+`frost_call` prepares the typed brief but cannot start a call. The compact
+review can be edited and started from the Calls widget by the user.
 Follow-up calls prepare a new review; no failed, cancelled or completed call
 is automatically redialed. A pre-call edit creates a new immutable brief.
 
