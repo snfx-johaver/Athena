@@ -1,4 +1,5 @@
-import { assertCaller, digest, fail, object, sameBinding, within } from './access.mjs';
+import { randomUUID } from 'node:crypto';
+import { assertCaller, digest, effectHash, fail, object, sameBinding, within } from './access.mjs';
 import boundary from './boundary.cjs';
 
 export const communicationOperation = boundary.communicationOperation;
@@ -189,7 +190,11 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
           allowedDecisions: ['allow-once', 'deny'],
           onResolution(resolution) {
             if (approvals.get(key) !== token) return;
-            if (resolution === 'allow-once' && now() < token.expiresAt) token.approved = true;
+            if (resolution === 'allow-once' && now() < token.expiresAt) {
+              token.approved = true;
+              token.approvedAt = new Date(now()).toISOString();
+              token.receiptId = randomUUID();
+            }
             else approvals.delete(key);
           },
         } };
@@ -223,14 +228,30 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
         await within(store.consumeDraft(id, draft.fingerprint, check, now()), consumeTimeoutMs, 'message-consumption-timeout');
         check();
         if (effects) {
+          const approvalReceipt = {
+            version: 1,
+            receiptId: token.receiptId,
+            source: 'openclaw.plugin-approval',
+            decision: 'allow-once',
+            approvedAt: token.approvedAt,
+            actionHash: effectHash(effectArgs),
+            binding: {
+              agentId: context.agentId,
+              sessionKey: context.sessionKey,
+              sessionId: context.sessionId,
+              runId: context.runId,
+              toolCallId: callId,
+            },
+          };
           await effects.begin({
             actionId,
             idempotencyKey: effectKeyValue,
             taskId: context.runId,
             toolCallId: callId,
             tool: 'messaging.send',
-            argsHash: digest(effectArgs),
+            argsHash: effectHash(effectArgs),
             args: effectArgs,
+            approvalReceipt,
           });
           await effects.attempting(effectKeyValue);
           attempted = true;
