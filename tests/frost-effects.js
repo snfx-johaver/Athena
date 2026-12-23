@@ -131,10 +131,14 @@ async function main() {
     { code: 'frost-effect-conflict' });
   const thirdKey = effectKey({ taskId: 'task-2', step: 'send', args: {} });
   await store.begin({ idempotencyKey: thirdKey, taskId: 'task-2', tool: 'send', args: {} });
-  const concurrent = await Promise.allSettled([store.attempting(thirdKey), store.attempting(thirdKey)]);
+  const concurrent = await Promise.allSettled([store.attempting(thirdKey), secondProcess.attempting(thirdKey)]);
   assert.equal(concurrent.filter(result => result.status === 'fulfilled').length, 1);
   assert.equal(concurrent.filter(result => result.status === 'rejected').length, 1);
-  await store.settle(thirdKey, 'unknown');
+  const restartedStore = createFrostEffectsStore(() => pool);
+  await assert.rejects(restartedStore.attempting(thirdKey), { code: 'frost-effect-in-progress' },
+    'An interrupted claim cannot be dispatched again by a new store instance');
+  await restartedStore.settle(thirdKey, 'unknown');
+  await assert.rejects(secondProcess.attempting(thirdKey), { code: 'frost-effect-unknown' });
   await assert.rejects(store.settle(thirdKey, 'succeeded'), { code: 'frost-effect-conflict' });
   await assert.rejects(store.attempting(thirdKey), { code: 'frost-effect-unknown' });
   assert.equal((await store.get(thirdKey)).state, 'unknown');
