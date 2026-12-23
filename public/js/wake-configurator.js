@@ -388,6 +388,8 @@
           headers: { ...csrf(), 'Content-Type': 'application/json' }, body: JSON.stringify({
             config, triggerMode: document.getElementById('int-voice-trigger-mode').value,
             preListenerSilenceMs: document.getElementById('int-prelistener-silence').value,
+            followUpEnabled: document.getElementById('int-voice-follow-up-enabled').checked,
+            followUpSeconds: document.getElementById('int-voice-follow-up-seconds').value,
           }) });
         state.config = result.config;
         state.savedModelId = result.config.modelId;

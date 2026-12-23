@@ -1120,9 +1120,14 @@ test('wake trigger can be saved beside its control and survives a reload', async
   }
   const root = element('div'), top = element('div'), status = element('div');
   const trigger = element('select'), silence = element('input');
+  const followUpEnabled = element('input'), followUpSeconds = element('input');
+  followUpEnabled.checked = true;
+  followUpSeconds.value = '8';
   const controls = {
     'wake-configurator': root, 'wake-save-top': top, 'wake-config-status': status,
     'int-voice-trigger-mode': trigger, 'int-prelistener-silence': silence,
+    'int-voice-follow-up-enabled': followUpEnabled,
+    'int-voice-follow-up-seconds': followUpSeconds,
   };
   function descendants(parent) { return [parent, ...parent.children.flatMap(descendants)]; }
   const window = { FrostWakeProfiles: profiles, snfxAdminCsrfToken: 'fixture' };

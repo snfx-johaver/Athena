@@ -14,7 +14,7 @@ async function main() {
   const body = source.slice(start, end);
   const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
   for (const id of ['int-frost-runtime-status', 'int-frost-runtime-refresh']) assert.ok(html.includes(`id="${id}"`));
-  assert.match(source, /async function loadIntegrations\(\) \{(?:\s+(?:if \(moduleInstalled\('social'\)\) )?void loadSocialReportAccess\('google'\);)?(?:\s+void loadNativeInventorySettings\(\);)?\s+void refreshForgeHealth\(\);\s+integrationsLoaded = false;\s+document.getElementById\('save-follow-up-btn'\).disabled = true;\s+await refreshFrostRuntime\(\)/);
+  assert.match(source, /async function loadIntegrations\(\) \{(?:\s+(?:if \(moduleInstalled\('social'\)\) )?void loadSocialReportAccess\('google'\);)?(?:\s+void loadNativeInventorySettings\(\);)?\s+void refreshForgeHealth\(\);\s+integrationsLoaded = false;\s+await refreshFrostRuntime\(\)/);
   assert.match(source, /updateArchIntegrationStatus\(refreshed\);\s+void refreshFrostRuntime\(\)/);
   for (const secret of ['openclawPassword', 'localaiKey', 'openaiApiKey']) {
     assert.ok(source.includes(`if (!data.${secret}) delete data.${secret};`), 'Blank secrets must remain unchanged');
@@ -139,7 +139,7 @@ async function main() {
   assert.match(getElement('int-runtime-save-status').textContent, /saving is disabled/);
   assert.ok(source.includes('JSON.stringify(filterFrostIntegrationPayload(data, frostNativeMode))'));
   const loadStart = source.indexOf('  async function loadIntegrations() {');
-  const loadEnd = source.indexOf('\n  function collectFollowUpSettings()', loadStart);
+  const loadEnd = source.indexOf('\n  // The badge deliberately', loadStart);
   assert.ok(loadStart > 0 && loadEnd > loadStart);
   const errors = [];
   const reportLoads = [];
@@ -206,7 +206,6 @@ async function main() {
     'A failed catalogue must not silently erase the saved model on the next integration save');
   assert.match(getElement('int-forge-model-status').textContent, /Saved selection retained/);
   loadContext.fetch = workingFetch;
-  vm.runInContext(source.match(/^  function collectFollowUpSettings\([^]*?^  \}/m)[0], loadContext);
   assert.equal(getElement('int-openai-key').value, '', 'Speech key keeps blank-means-unchanged behavior');
   assert.equal(getElement('int-localai-url').value, retained.localaiUrl, 'Writing assistant endpoint remains editable');
   retained.llamaUrl = 'http://canonical-llama.invalid/';
@@ -282,43 +281,8 @@ async function main() {
   assert.equal(loadContext.integrationsLoaded, true, 'A successful reload recovers the form');
   assert.equal(getElement('save-integrations-btn').disabled, false);
   assert.equal(getElement('int-localai-url').value, retained.localaiUrl);
-  vm.runInContext(source.match(/^  async function saveFollowUpSettings\([^]*?^  \}/m)[0], loadContext);
-  assert.match(html.slice(html.indexOf('id="panel-music"')), /id="save-follow-up-btn"/);
-  let wakeFailure = false, mismatch = false;
-  const wakeWrites = [];
-  getElement('int-voice-trigger-mode').value = 'speech-then-confirm';
-  getElement('int-prelistener-silence').value = '0600';
-  getElement('int-voice-follow-up-enabled').checked = false;
-  getElement('int-voice-follow-up-seconds').value = '012';
-  loadContext.fetch = async (_url, options = {}) => {
-    if (options.method === 'PUT') {
-      wakeWrites.push(JSON.parse(options.body));
-      return { ok: !wakeFailure, json: async () => wakeFailure
-        ? { error: 'fixture rejected follow-up settings' } : { success: true } };
-    }
-    return { ok: true, json: async () => ({
-      ...wakeWrites.at(-1), voiceFollowUpSeconds: '12',
-      ...(mismatch ? { voiceFollowUpEnabled: true } : {}),
-    }) };
-  };
-  await loadContext.saveFollowUpSettings();
-  assert.deepEqual(wakeWrites[0], {
-    voiceFollowUpEnabled: false, voiceFollowUpSeconds: '012',
-  }, 'The local follow-up save cannot overwrite trigger, pre-listener, phrase cards or unrelated integrations');
-  assert.equal(getElement('follow-up-status').className, 'status-msg success');
-  wakeFailure = true;
-  await loadContext.saveFollowUpSettings();
-  assert.match(getElement('follow-up-status').textContent, /fixture rejected/);
-  assert.equal(getElement('follow-up-status').className, 'status-msg error');
-  wakeFailure = false;
-  mismatch = true;
-  await loadContext.saveFollowUpSettings();
-  assert.match(getElement('follow-up-status').textContent, /did not match/);
-  assert.equal(getElement('follow-up-status').className, 'status-msg error');
-  const priorWakeWrites = wakeWrites.length;
-  loadContext.integrationsLoaded = false;
-  await loadContext.saveFollowUpSettings();
-  assert.equal(wakeWrites.length, priorWakeWrites, 'An unloaded follow-up form cannot overwrite saved values');
+  assert.doesNotMatch(html.slice(html.indexOf('id="panel-music"')), /id="save-follow-up-btn"/);
+  assert.doesNotMatch(source, /saveFollowUpSettings|save-follow-up-btn/);
   const saveSource = source.slice(saveStart, saveEnd);
   const unguardedSave = saveSource.replace('if (!integrationsLoaded)', 'if (false)');
   assert.notEqual(unguardedSave, saveSource);
@@ -331,6 +295,45 @@ async function main() {
   await save();
   assert.throws(() => assert.equal(saves.length, expectedSaves),
     'Planted missing-load guard must fail the no-write acceptance');
+
+  const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+  const normalizeStart = server.indexOf('function normalizeSettingsStore(settings) {');
+  const normalizeEnd = server.indexOf('\nfunction publicGaId(', normalizeStart);
+  const getStart = server.indexOf("app.get('/api/admin/settings'");
+  const getEnd = server.indexOf("app.put('/api/admin/settings'", getStart);
+  assert.ok(normalizeStart >= 0 && normalizeEnd > normalizeStart && getStart >= 0 && getEnd > getStart);
+  let stored = {
+    gaId: 'fixture-ga',
+    integrations: {
+      ...retired, cloudProvider: 'openclaw', webSearchDefaultEnabled: true,
+      webSearchAutoDefaultMigrated: true, openclawEnabled: true,
+    },
+  };
+  const originalIntegrations = structuredClone(stored.integrations);
+  let settingsGet;
+  let writes = 0;
+  let result;
+  const settingsContext = vm.createContext({
+    app: { get: (_route, ...handlers) => { settingsGet = handlers.at(-1); } },
+    requireAuth() {}, readJSON: () => structuredClone(stored),
+    persistSettingsForRequest: async (_req, _res, value) => {
+      stored = structuredClone(value); writes++; return true;
+    },
+    instancePresentationSettings: null, redactSettingsCredentials: value => value,
+    siteTime: { resolve: () => ({}) },
+    logger: { DEFAULT_VOICE_TEXT_RETENTION_DAYS: 30, validateVoiceTextRetentionDays: value => value },
+    console,
+  });
+  vm.runInContext(server.slice(normalizeStart, normalizeEnd), settingsContext);
+  vm.runInContext(server.slice(getStart, getEnd), settingsContext);
+  await settingsGet({}, { json: value => { result = value; }, status: () => { throw new Error('Unexpected GET failure'); } });
+  assert.equal(writes, 1, 'Exercise normalization through the persisting GET path');
+  assert.deepEqual(stored.integrations, { ...originalIntegrations, gaId: 'fixture-ga' },
+    'Normalization must preserve existing runtime integrations when it writes another migration');
+  assert.equal(result.integrations.cloudProvider, 'openclaw');
+  await settingsGet({}, { json: value => { result = value; }, status: () => { throw new Error('Unexpected GET failure'); } });
+  assert.equal(writes, 1, 'A subsequent GET must not rewrite preserved settings');
+
   console.log('Frost Admin runtime evidence, loaded-form gating, retained settings and planted failure controls passed.');
 }
 

@@ -222,6 +222,16 @@ async function main() {
     assert.deepEqual(stored.householdAreaAliases, {});
     assert.deepEqual(stored.householdTemperatureEntities, {});
     assert.equal(writes, 4);
+    stored.frost = { runtimeMode: 'frontier', backgroundTasks: true };
+    const obsolete = response();
+    await put({ body: { frost: { runtimeMode: 'local' } }, session: { username: 'fixture' } }, obsolete);
+    assert.equal(obsolete.statusCode, 400, 'The removed global preference cannot be written');
+    assert.equal(writes, 4);
+    const background = response();
+    await put({ body: { frost: { backgroundTasks: false } }, session: { username: 'fixture' } }, background);
+    assert.equal(background.body.success, true);
+    assert.equal(stored.frost.backgroundTasks, false);
+    assert.equal(stored.frost.runtimeMode, 'frontier', 'Background saves must not delete existing data');
   });
   await check('clock hands and digital rows share site parts and every entrypoint loads the formatter first', () => {
     const frost = read('public/js/frost/Frost.js');
