@@ -230,7 +230,7 @@ test('explicit personal-chat consent admits new WhatsApp and Signal callers with
     const approval = sender.evaluate(event, f.context).requireApproval;
     assert.ok(approval);
     approval.onResolution('allow-once');
-    assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+    assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
   }
   assert.equal(f.sent(), 2);
   const next = { ...f.entries.get(f.context.sessionKey), sessionId: '00000000-0000-4000-8000-000000000005' };
@@ -353,7 +353,7 @@ test('persisted draft is side-effect-free and genuine approval displays the comp
   assert.equal(f.sent(), 0);
   await assert.rejects(sender.draft(f.context, { ...draftInput(), message: 'x'.repeat(600) }), /complete-preview-limit/);
 });
-test('messaging persists intended/attempting before transport and settles the provider message ID', async () => {
+test('messaging persists before transport and retains an unconfirmed source receipt as unknown', async () => {
   const f = await fixture(), calls = [];
   const effects = {
     async begin(input) { calls.push(['begin', input]); return input; },
@@ -367,12 +367,61 @@ test('messaging persists intended/attempting before transport and settles the pr
     assert.deepEqual(calls.map(call => call[0]), ['begin', 'attempting']);
     return { messageId: 'provider-message-1' };
   }, async close() {} });
-  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+  const receipt = await sender.send(f.context, event.params, f.context.toolCallId);
+  assert.equal(receipt.status, 'unknown');
+  assert.equal(receipt.retryAllowed, false);
+  assert.match(receipt.notice, /Delivery could not be confirmed/);
   assert.equal(calls[0][0], 'begin');
+  assert.equal(calls[0][1].taskId, f.context.runId);
+  assert.equal(calls[0][1].toolCallId, f.context.toolCallId);
+  assert.notEqual(calls[0][1].actionId, draft.draftId);
   assert.equal(calls[1][0], 'attempting');
   assert.equal(calls[2][0], 'settle');
-  assert.equal(calls[2][2], 'succeeded');
+  assert.equal(calls[2][2], 'unknown');
   assert.equal(calls[2][3].externalRef, 'provider-message-1');
+});
+test('messaging tool binds the stock per-call turn and rejects changed or replayed invocations', async () => {
+  const { bindMessagingSendTool } = await load('send-policy.mjs');
+  const f = await fixture(), base = { ...f.context };
+  delete base.runId; delete base.toolCallId;
+  const id = '00000000-0000-4000-8000-000000000010', callId = 'fixture-tool-1';
+  let executions = 0;
+  const tool = bindMessagingSendTool({ async execute(id, input, signal, bound) {
+    executions++; return { id, input, runId: bound.runId };
+  } }, base);
+  const hookContext = { agentId: base.agentId, sessionKey: base.sessionKey, sessionId: base.sessionId, runId: f.context.runId };
+  assert.throws(() => tool.prepareBeforeToolCallParams({ draftId: id }, { toolCallId: callId }), /current-message-invocation/);
+  assert.throws(() => tool.prepareBeforeToolCallParams({ draftId: id }, {
+    toolCallId: callId, hookContext: { ...hookContext, sessionId: source.sessionId },
+  }), /current-message-invocation/);
+  const prepared = tool.prepareBeforeToolCallParams({ draftId: id }, { toolCallId: callId, hookContext });
+  assert.throws(() => tool.finalizeBeforeToolCallParams({ draftId: caller.sessionId }, prepared), /current-message-invocation/);
+  const original = tool.prepareBeforeToolCallParams({ draftId: id }, { toolCallId: callId, hookContext });
+  const input = tool.finalizeBeforeToolCallParams(original, original);
+  const result = await tool.execute(callId, input);
+  assert.equal(result.runId, hookContext.runId);
+  assert.equal(executions, 1);
+  await assert.rejects(tool.execute(callId, input), /current-message-invocation/);
+  const next = tool.prepareBeforeToolCallParams({ draftId: id }, { toolCallId: callId, hookContext });
+  const bound = tool.finalizeBeforeToolCallParams(next, next);
+  await assert.rejects(tool.execute('different', bound), /current-message-invocation/);
+  assert.equal(executions, 1);
+});
+test('a lost settlement after source acceptance reports unknown without a second settlement or send', async () => {
+  const f = await fixture();
+  let settlements = 0, dispatches = 0;
+  const effects = { async begin() {}, async attempting() {}, async settle() {
+    settlements++; throw new Error('ledger response unavailable');
+  } };
+  const sender = f.sender({ effects }), { event } = await staged(f, sender);
+  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+  f.sources.prepare = async () => ({ async dispatch(check) {
+    check(); dispatches++; return { messageId: 'source-only' };
+  }, async close() {} });
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /delivery and ledger settlement are unconfirmed/);
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
+  assert.equal(dispatches, 1);
+  assert.equal(settlements, 1);
 });
 test('messaging uses the real effects HTTP route and blocks lost or unavailable writes', async () => {
   const { PGlite } = require('@electric-sql/pglite');
@@ -404,15 +453,36 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
       sends++;
       throw new Error('provider receipt lost');
     }, async close() {} });
-    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /provider receipt lost/);
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /delivery could not be confirmed/);
     assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
     await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
-    const next = await fixture(), nextSender = next.sender({ effects }), stagedNext = await staged(next, nextSender);
+    const replay = await fixture(), replaySender = replay.sender({ effects }), replayDraft = await staged(replay, replaySender);
+    replaySender.evaluate(replayDraft.event, replay.context).requireApproval.onResolution('allow-once');
+    replay.sources.prepare = async () => ({ async dispatch() { sends++; }, async close() {} });
+    await assert.rejects(replaySender.send(replay.context, replayDraft.event.params, replay.context.toolCallId));
+    assert.equal(sends, 1, 'The same turn and tool call cannot dispatch a second draft');
+    const accepted = await fixture();
+    accepted.context.toolCallId = 'accepted-call';
+    const acceptedSender = accepted.sender({ effects }), acceptedDraft = await staged(accepted, acceptedSender);
+    acceptedSender.evaluate(acceptedDraft.event, accepted.context).requireApproval.onResolution('allow-once');
+    accepted.sources.prepare = async () => ({ async dispatch(check) {
+      check(); sends++; return { messageId: 'source-only-receipt' };
+    }, async close() {} });
+    const acceptedResult = await acceptedSender.send(accepted.context, acceptedDraft.event.params, accepted.context.toolCallId);
+    assert.equal(acceptedResult.status, 'unknown');
+    const acceptedRow = await store.get((await db.query("SELECT idempotency_key FROM frost_effects WHERE external_ref='source-only-receipt'")).rows[0].idempotency_key);
+    assert.equal(acceptedRow.state, 'unknown');
+    assert.equal(acceptedRow.task_id, accepted.context.runId);
+    assert.equal(acceptedRow.tool_call_id, accepted.context.toolCallId);
+    await assert.rejects(acceptedSender.send(accepted.context, acceptedDraft.event.params, accepted.context.toolCallId));
+    const next = await fixture();
+    next.context.toolCallId = 'unavailable-call';
+    const nextSender = next.sender({ effects }), stagedNext = await staged(next, nextSender);
     nextSender.evaluate(stagedNext.event, next.context).requireApproval.onResolution('allow-once');
     next.sources.prepare = async () => ({ async dispatch() { sends++; }, async close() {} });
     unavailable = true;
     await assert.rejects(nextSender.send(next.context, stagedNext.event.params, next.context.toolCallId));
-    assert.equal(sends, 1, 'Unknown outcomes and database errors never trigger another dispatch');
+    assert.equal(sends, 2, 'Unknown outcomes and database errors never trigger another dispatch');
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
 });
 test('human allow-once is durably consumed inside execute before dispatch and cannot replay across restarts', async () => {
@@ -424,7 +494,7 @@ test('human allow-once is durably consumed inside execute before dispatch and ca
     assert.equal(f.store.status().attemptCount, 1);
     assert.equal(f.store.read().drafts[draft.draftId], undefined);
   }, async close() {} });
-  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
   assert.equal(f.store.status().attemptCount, 1);
   assert.equal(sender.evaluate(event, f.context).block, true);
   assert.equal(f.sender().evaluate(event, f.context).block, true);
@@ -495,7 +565,7 @@ test('alternate native/MCP mutations, groups, implicit targets and attachments c
   ]) await assert.rejects(sender.draft(f.context, input));
   const { event } = await staged(f, sender, { channel: 'signal', recipient: '+15555550123', message: 'Signal fixture' });
   sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
-  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
   assert.equal(f.sent(), 1);
   const canonical = f.sender({ normalizeChannel: value => ({ wa: 'whatsapp', discord: 'discord' })[value] });
   for (const channel of ['wa', 'current', 'last', 'unknown']) {
@@ -597,7 +667,7 @@ test('supported Signal adapter retains exact source account/direct target and fi
     const sender = f.sender({ sources });
     const { event } = await staged(f, sender, { channel: 'signal', recipient: '+15555550123', message: 'Synthetic Signal draft' });
     sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
-    if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+    if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
     else await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), error =>
       error.message === 'message-outcome-unknown-approval-consumed-do-not-retry');
     assert.equal(io, mode === 'stale-at-handoff' ? 0 : 1);
@@ -635,7 +705,7 @@ test('official MCP transport permits one exact approved source call, blocks retr
     const sender = f.sender({ sources }), { event } = await staged(f, sender);
     assert.equal(posts, 0);
     sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
-    if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+    if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
     else await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), error =>
       !/private source|fixture\.invalid|15555550123/.test(error.message));
     assert.equal(posts, mode === 'stale-at-network' ? 0 : 1);
@@ -986,6 +1056,10 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
     assert.equal(hooks.has('before_tool_call'), false);
     assert.equal(tools.size, 6);
     assert.deepEqual([...tools.keys()].sort(), [...manifest.contracts.tools].sort());
+    const sendTool = tools.get('messaging_send');
+    assert.equal(typeof sendTool.prepareBeforeToolCallParams, 'function');
+    assert.equal(typeof sendTool.finalizeBeforeToolCallParams, 'function');
+    await assert.rejects(sendTool.execute('fixture-call', { draftId: caller.sessionId }), /current-message-invocation/);
     assert.deepEqual(tools.get('messaging_readiness').parameters,
       { type: 'object', additionalProperties: false, properties: {} });
     await assert.rejects(tools.get('messaging_readiness').execute('readiness', { channel: 'signal' }),

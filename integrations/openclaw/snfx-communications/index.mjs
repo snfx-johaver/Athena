@@ -7,7 +7,7 @@ import { normalizeChannelId } from 'openclaw/plugin-sdk/channel-targets';
 import { withFileLock } from 'openclaw/plugin-sdk/file-lock';
 import { assertCaller, createAccessStore, fail, personalCaller, sameBinding } from './access.mjs';
 import { createSignalReader, HISTORY_SCHEMA, isSignalSource } from './history.mjs';
-import { createMessagingSender, createMessagingEffects } from './send-policy.mjs';
+import { bindMessagingSendTool, createMessagingSender, createMessagingEffects } from './send-policy.mjs';
 import { createMessagingSources } from './sources.mjs';
 import { createMessagingReadiness } from './readiness.mjs';
 import { createMessagingPromptHook } from './prompt.mjs';
@@ -105,18 +105,18 @@ export default definePluginEntry({
         return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
       },
     }) }, { optional: true, names: ['messaging_draft'] });
-    api.registerTool({ contextVersion: 2, create: context => ({
+    api.registerTool({ contextVersion: 2, create: context => bindMessagingSendTool({
       name: 'messaging_send',
       description: 'Send one persisted messaging_draft only after subsequent native human allow-once approval. '
         + 'Exact channel/recipient/body, current owner authority, expiry, source binding and durable one-use '
         + 'consumption are enforced inside execute. Never retry an uncertain dispatch; create a new draft only on a new user request.',
       parameters: { type: 'object', additionalProperties: false, required: ['draftId'],
         properties: { draftId: { type: 'string', format: 'uuid' } } },
-      async execute(callId, input, signal) {
-        const result = await send.send(context, input, callId, signal);
+      async execute(callId, input, signal, boundContext) {
+        const result = await send.send(boundContext, input, callId, signal);
         return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
       },
-    }) }, { optional: true, names: ['messaging_send'] });
+    }, context) }, { optional: true, names: ['messaging_send'] });
     api.registerTool({ contextVersion: 2, create: context => ({
       name: 'signal_history_read',
       description: 'Read up to 20 text messages from explicitly owner-authorized personal Signal conversations '

@@ -78,6 +78,12 @@ async function main() {
   assert.equal((await secondProcess.reconcile(key, async () => null)).state, 'attempting');
   assert.equal((await secondProcess.reconcile(key, async () => ({ confirmed: false }))).state, 'attempting');
   assert.equal((await store.get(key)).state, 'attempting', 'Another process must not recover a live attempt without evidence');
+  const invocation = { actionId: '00000000-0000-4000-8000-000000000008',
+    idempotencyKey: 'invocation-key', taskId: 'turn-1', toolCallId: 'call-1', tool: 'messaging.send', args: {} };
+  await store.begin(invocation);
+  await assert.rejects(store.begin({ ...invocation, actionId: '00000000-0000-4000-8000-000000000009',
+    idempotencyKey: 'different-key' }), { code: 'frost-effect-conflict' });
+  await assert.rejects(store.begin({ ...invocation, taskId: null }), /valid turn and tool call/);
   await store.settle(key, 'unknown');
   await assert.rejects(store.attempting(key), { code: 'frost-effect-unknown' });
 
