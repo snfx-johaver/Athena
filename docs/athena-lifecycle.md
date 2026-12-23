@@ -167,6 +167,12 @@ observed OCI `sourceRevision`. Rollback records the verified restored identity
 while retaining the attempted target. Publisher and exported Docker identities
 may legitimately differ; the existing `releaseImageId` resolution remains
 authoritative. Do not rewrite receipts with guessed current values.
+Completed checkpoints also record `checkpointBytes` and `checkpointDurationMs`.
+Bytes are the logical sizes of regular files in the checkpoint, including staging
+files and the manifest, counting hard-linked files once; directory overhead is
+excluded. Symlinks and unsupported entries fail checkpoint measurement. Duration
+uses a monotonic clock and includes archive creation, checksums and measurement.
+The operation journal holds the latest operation, not an append-only history.
 Advancing app code alone does not advance the separately maintained operator;
 build/qualify its packaged executor from the selected source and install it
 through the operator-owned deployment procedure.

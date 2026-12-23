@@ -1625,6 +1625,53 @@ async function main() {
       assert.equal((await fetch(url + '/apply', { method: 'POST', headers, body: JSON.stringify({ version: release.version }) })).status, 202);
     } finally { await new Promise(resolve => server.close(resolve)); }
   });
+  await test('checkpoint journal measures staged files and hard links for updates and named backups', async () => {
+    for (const kind of ['update', 'named']) {
+      const i = instance(`checkpoint-metrics-${kind}`);
+      const snapshot = i.driver.snapshot;
+      i.driver.snapshot = dir => {
+        snapshot(dir);
+        const staging = path.join(dir, 'mounts');
+        fs.mkdirSync(staging);
+        fs.writeFileSync(path.join(staging, 'staged.tar.gz'), 'staged content');
+        fs.linkSync(path.join(staging, 'staged.tar.gz'), path.join(staging, 'hard-link'));
+      };
+      if (kind === 'update') {
+        enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+        await i.updater.tick();
+      } else {
+        await i.updater.backup('named-checkpoint');
+      }
+      const op = readJson(path.join(i.root, 'status', 'operation.json'));
+      const dir = path.join(i.root, 'recovery', op.checkpoint);
+      const expected = ['app-image.tar', 'database.dump', 'state.tar.gz', 'checkpoint.json',
+        path.join('mounts', 'staged.tar.gz')]
+        .reduce((sum, file) => sum + fs.statSync(path.join(dir, file)).size, 0);
+      assert.equal(op.checkpointBytes, expected, 'nested staging is included and hard-linked bytes are counted once');
+      assert(Number.isFinite(op.checkpointDurationMs) && op.checkpointDurationMs >= 0);
+      assert.equal(op.state, kind === 'update' ? 'succeeded' : 'checkpoint_created');
+    }
+  });
+  await test('checkpoint measurement rejects links without traversing them', async () => {
+    const i = instance('checkpoint-metrics-symlink');
+    const outside = path.join(i.root, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'untouched'), 'outside checkpoint');
+    const snapshot = i.driver.snapshot;
+    i.driver.snapshot = dir => {
+      snapshot(dir);
+      fs.symlinkSync(outside, path.join(dir, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+    };
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+    await assert.rejects(i.updater.tick(), /symlink or unsupported entry/);
+    const op = readJson(path.join(i.root, 'status', 'operation.json'));
+    assert.equal(op.state, 'recovery_required');
+    assert.equal(op.failure.reasonCode, 'CHECKPOINT_INCOMPLETE');
+    assert.equal(op.failure.step, 'checkpoint');
+    assert.equal(op.checkpointBytes, undefined);
+    assert(!i.events.includes('migrate'));
+    assert.equal(fs.readFileSync(path.join(outside, 'untouched'), 'utf8'), 'outside checkpoint');
+  });
   await test('host durable success orders backup before migration and records verified version', async () => {
     const i = instance('success');
     enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
