@@ -9,8 +9,8 @@ const { buildNativeCandidate } = require('../integrations/openclaw/build-native-
 
 const ROOT = path.resolve(__dirname, '..');
 const NATIVE_IMAGE = 'ghcr.io/openclaw/openclaw:2026.12.5-browser@sha256:5cdcda49254f75780549e2f5e93323a926190ec44e3a181e55c278bad7fc58c0';
-const GUIDANCE = ['AGENTS.md', 'SOUL.md', 'IDENTITY.md', 'USER.md', 'FROST.md',
-  'frost-writing.md', 'frost-toolsuse.md', 'frost-memory-strategy.md', 'frost-calls.md'];
+const GUIDANCE = ['AGENTS.md', 'SOUL.md', 'IDENTITY.md', 'USER.md',
+  'frost-writing.md', 'frost-calls.md'];
 const PLUGINS = {
   'snfx-media': ['index.mjs', 'openclaw.plugin.json', 'client.cjs', 'cast.py', 'cast-requirements.txt'],
   'snfx-todo': ['index.mjs', 'openclaw.plugin.json', 'client.cjs'],

@@ -36,17 +36,8 @@
     }
   },
   "agents": {
-    "frost-voice": {
-      "mandate": "Frost Chat and voice: greetings, small talk, time, weather, simple fresh facts and clarification; hand everything else to frost-mind once.",
-      "decisionBoundary": "No direct effects, private source reads, persona selection or model override. Fresh context with last six plain dialogue turns, no old tool results.",
-      "runtimes": ["openclaw"],
-      "operations": { "turn.resolve": { "capability": "task.update", "approval": "observe" } },
-      "tools": { "openclaw": ["web_search", "weather", "time", "sessions_spawn"] },
-      "skills": { "openclaw": [] },
-      "handoffs": [{ "to": "frost-mind", "when": "anything outside the direct conversational allowlist" }]
-    },
-    "frost-mind": {
-      "mandate": "Keeper context first, plan, answer or spawn the six personas, combine structured evidence and stop when sufficient.",
+    "frost": {
+      "mandate": "Answer simple turns directly, use tools, and spawn the six personas for long work; combine structured evidence and stop when sufficient.",
       "decisionBoundary": "Lasting/security actions need ask_user approval in the app. No automatic frontier fallback or tool-supplied model override.",
       "runtimes": ["openclaw"],
       "operations": {
@@ -54,7 +45,7 @@
         "task.route": { "capability": "task.update", "approval": "prepare" },
         "result.summarize": { "capability": "draft.create", "approval": "observe" }
       },
-      "tools": { "openclaw": ["sessions_spawn", "sessions_list", "sessions_history", "sessions_send", "subagents", "ask_user", "keeper_semantic_search"] },
+      "tools": { "openclaw": ["sessions_spawn", "sessions_list", "sessions_history", "sessions_send", "subagents", "ask_user", "keeper_semantic_search", "web_search", "weather", "time"] },
       "skills": { "openclaw": ["execution-contract"] },
       "handoffs": [
         { "to": "grid", "when": "infrastructure, security or Frost quality" },

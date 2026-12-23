@@ -691,7 +691,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
       assert.strictEqual(headers['X-SNFX-Privacy-Label'], local ? 'Local template' : 'Agent runtime');
       assert.strictEqual(headers['X-SNFX-Routing-Reason'], scenario.expected);
       assert.strictEqual(headers['X-SNFX-AI-Label'], scenario.expected === 'greeting'
-        ? 'Athena / greeting template' : local ? 'Athena / Keeper recall template' : 'OpenClaw / frost-mind');
+        ? 'Athena / greeting template' : local ? 'Athena / Keeper recall template' : 'OpenClaw / Frost');
     });
   }
   const mutated = route.replace('setExecutionVisibilityHeaders(res, fastReply?.text || recallTemplate ?',

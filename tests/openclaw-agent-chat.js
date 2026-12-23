@@ -113,7 +113,7 @@ function fakePackages(scenario = {}) {
         auth: { role: 'operator', scopes: ['operator.read', 'operator.write', 'operator.approvals'] },
         snapshot: {
           health: {
-            agents: [{ agentId: 'main', name: 'Frost', isDefault: true }, { agentId: 'frost-mind', name: 'Frost' }],
+            agents: [{ agentId: 'frost', name: 'Frost', isDefault: true }],
           },
         },
       });
@@ -2964,7 +2964,7 @@ async function httpTurnFixture(options = {}) {
       const rotatedKey = scenario.agentCalls[1].sessionKey;
       assert.strictEqual(scenario.agentCalls[0].sessionKey, baseKey);
       assert.notStrictEqual(rotatedKey, baseKey);
-      assert.match(rotatedKey, /^agent:frost-mind:snfx-web-[a-f0-9]{32}-r-[a-f0-9]{32}$/);
+      assert.match(rotatedKey, /^agent:frost:snfx-web-[a-f0-9]{32}-r-[a-f0-9]{32}$/);
 
       const later = await runOpenclawAgentTurn(options);
       assert.strictEqual(later.ok, true);
@@ -3051,7 +3051,7 @@ async function httpTurnFixture(options = {}) {
     const client = scenario.clients[0];
     assert.deepStrictEqual(client.options.scopes, ['operator.read', 'operator.write']);
     assert.strictEqual(client.options.mode, 'backend');
-    assert.strictEqual(scenario.agentParams.agentId, 'frost-mind');
+    assert.strictEqual(scenario.agentParams.agentId, 'frost');
     assert.strictEqual(scenario.agentParams.message, 'Say hello.');
     assert.strictEqual(scenario.agentParams.extraSystemPrompt, 'Be concise.');
     assert.strictEqual(scenario.agentParams.sessionKey, sessionKeyFor('session-cookie-value'));
@@ -4203,7 +4203,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(result.text, 'OPENCLAW TALK OK');
     assert.strictEqual(result.agentName, 'Frost');
     assert.deepStrictEqual(deltas, ['OPENCLAW ', 'TALK OK']);
-    assert.strictEqual(scenario.talkParams.agentId, 'frost-mind');
+    assert.strictEqual(scenario.talkParams.agentId, 'frost');
     assert.strictEqual(
       scenario.talkParams.message,
       talkVoiceMessage(messages, messages[1])
@@ -4386,10 +4386,10 @@ async function httpTurnFixture(options = {}) {
     });
     assert.strictEqual(outcome.transportError, undefined);
     assert.strictEqual(outcome.calls.length, 1);
-    assert.strictEqual(outcome.calls[0].agentId, 'frost-voice');
+    assert.strictEqual(outcome.calls[0].agentId, 'frost');
     assert.strictEqual(outcome.calls[0].liveRequestKey, 'conversation-owner');
     assert.match(outcome.calls[0].sessionId, /^conversation-owner:voice:[0-9a-f-]{36}$/);
-    assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / frost-mind');
+    assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / Frost');
     assert.match(outcome.output, /measured reply/);
     assert.doesNotMatch(outcome.output, /SNFX_EXECUTION_RECEIPT/);
     assert.strictEqual(outcome.timingLogs.length, 1);
@@ -4443,7 +4443,7 @@ async function httpTurnFixture(options = {}) {
       }
       const write = await httpTurnFixture({ prompt: 'Add an event to my calendar tomorrow', handleFastPath });
       assert.equal(write.calls.length, 1);
-      assert.equal(write.calls[0].agentId, 'frost-mind');
+      assert.equal(write.calls[0].agentId, 'frost');
     } finally {
       weatherCache.close();
     }
@@ -4472,7 +4472,7 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(text, 'measured reply');
       assert.strictEqual(outcome.cancelled, false);
       assert.deepStrictEqual(metadata, [{ terminalOutcome: 'success' }]);
-      assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / frost-mind');
+      assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / Frost');
       assert.match(appJs, /response\.headers\.get\('X-SNFX-AI-Label'\)/);
     });
   }
@@ -4738,7 +4738,7 @@ async function httpTurnFixture(options = {}) {
       weatherFastPath: async text => { weatherCalls++; return text === 'weather now' ? { text: 'Weather unavailable.' } : null; },
       runConversation: async options => { calls++; return { ok: true, text: options.keeperContext ? 'Synthesized' : 'Native' }; },
     });
-    const task = taskFor('frost-mind');
+    const task = taskFor('frost');
     const answer = await adapter.startNativeTurn(task);
     assert.strictEqual(answer.text, 'Volgens Keeper: "The office is painted blue."');
     assert.strictEqual(answer.answerSource, 'keeper-recall-template');
@@ -4748,20 +4748,21 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(weather.text, 'Weather unavailable.');
     assert.strictEqual(weather.answerSource, 'weather-fast-path');
     assert.strictEqual(calls, 0);
-    for (const objective of ['Hey Frost, what do you remember about Maple Office, please?',
-      'weather now', 'Hey Frost, turn on the light']) {
-      const answer = await adapter.startNativeTurn({ ...taskFor('frost-voice'), objective });
-      assert.strictEqual(answer.text, 'Native', objective);
+    for (const [objective, expected] of [['Hey Frost, what do you remember about Maple Office, please?',
+      'Volgens Keeper: "The office is painted blue."'], ['weather now', 'Weather unavailable.'],
+    ['Hey Frost, turn on the light', 'Native']]) {
+      const answer = await adapter.startNativeTurn({ ...taskFor('frost'), objective });
+      assert.strictEqual(answer.text, expected, objective);
     }
-    assert.strictEqual(calls, 3, 'non-clock voice requests enter the native voice session');
+    assert.strictEqual(calls, 1, 'only a turn without an eligible direct answer enters the native session');
     rows = [{ ...planted, similarity: 0.6 }];
     assert.strictEqual((await adapter.startNativeTurn(taskFor('frost-mind'))).text, 'Synthesized');
-    assert.strictEqual(calls, 4);
+    assert.strictEqual(calls, 2);
     rows = [{ ...planted, similarity: 0.3 }];
     const empty = await adapter.startNativeTurn(taskFor('frost-mind'));
     assert.strictEqual(empty.text, "I don't know");
     assert.strictEqual(empty.answerSource, 'keeper-recall-unknown');
-    assert.strictEqual(calls, 4);
+    assert.strictEqual(calls, 2);
     const unavailable = await createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
     }).startNativeTurn(taskFor('frost-mind'));
@@ -4778,7 +4779,7 @@ async function httpTurnFixture(options = {}) {
     ]) await adapter.startNativeTurn(task);
     assert.strictEqual(searchCalls, priorSearch);
     assert.strictEqual(weatherCalls, priorWeather);
-    assert.strictEqual(calls, 9);
+    assert.strictEqual(calls, 7);
   });
 
   await check('exact Keeper fact is available to chat and the native adapter', async () => {
@@ -4860,26 +4861,26 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(clock.answerSource, 'clock-fast-path');
     assert.strictEqual(clock.nativeSubmission.state, 'not_submitted');
     const voice = { ...task, repository_context: { nativeAgent: {
-      ...task.repository_context.nativeAgent, agentId: 'frost-voice', sessionKey: 'agent:frost-voice:fixture',
+      ...task.repository_context.nativeAgent, agentId: 'frost', sessionKey: 'agent:frost:fixture',
     } } };
-    assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Gaat het morgen regenen?' })).text,
-      'Native');
+    assert.match((await adapter.startNativeTurn({ ...voice, objective: 'Gaat het morgen regenen?' })).text,
+      /70%/);
     assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Hoe laat is het?' })).answerSource,
       'clock-fast-path');
     household = true;
     assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, 'Household');
-    assert.strictEqual(models, 1);
+    assert.strictEqual(models, 0);
     const householdCallsBeforeCalendar = householdCalls.length;
     for (const objective of ["What's on my calendar tomorrow?", 'Wat staat er morgen in mijn agenda?']) {
       assert.strictEqual((await adapter.startNativeTurn({ ...task, objective })).text, 'Native');
     }
     assert.strictEqual(householdCalls.length, householdCallsBeforeCalendar,
       'calendar reads bypass the household integration and enter Frost Mind');
-    assert.strictEqual(models, 3);
+    assert.strictEqual(models, 2);
     const write = 'Add a meeting to my calendar tomorrow';
     assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: write })).text, 'Native');
     assert.strictEqual(householdCalls.at(-1), write, 'calendar writes retain the existing fast-path check');
-    assert.strictEqual(models, 4);
+    assert.strictEqual(models, 3);
   });
 
   await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {
@@ -4907,22 +4908,21 @@ async function httpTurnFixture(options = {}) {
       keeperRecall: { status: 'injected', context: 'A prior decision.' },
     });
     assert.strictEqual(outcome.calls.length, 1);
-    assert.strictEqual(outcome.calls[0].agentId, 'frost-voice');
+    assert.strictEqual(outcome.calls[0].agentId, 'frost');
     assert(outcome.timingLogs[0].recall.elapsedMs > 0);
-    assert.strictEqual(outcome.calls[0].timeoutMs, 6000);
+    assert(outcome.calls[0].timeoutMs > 0 && outcome.calls[0].timeoutMs <= 3000);
     assert.match(outcome.output, /measured reply/);
     assert.match(outcome.output, /"terminalOutcome":"success"/);
   });
 
-  await check('Keeper voice model failure falls back to frost-mind and returns I don\'t know', async () => {
+  await check('Keeper recall failure does not retry through a different model agent', async () => {
     const outcome = await httpTurnFixture({
       prompt: 'What did we decide earlier?',
       keeperRecall: { status: 'injected', context: 'Private Keeper fact: office temperature is 21 C.' },
       result: { ok: false, reason: 'model_timeout', summary: 'Generic upstream timeout' },
     });
-    assert.strictEqual(outcome.calls.length, 2);
-    assert.strictEqual(outcome.calls[0].agentId, 'frost-voice');
-    assert.strictEqual(outcome.calls[1].agentId, 'frost-mind');
+    assert.strictEqual(outcome.calls.length, 1);
+    assert.strictEqual(outcome.calls[0].agentId, 'frost');
     assert.strictEqual(outcome.calls[0].keeperContext.includes('office temperature is 21 C'), true);
     assert.strictEqual(outcome.status, 200);
     assert.match(outcome.output, /I don't know/);

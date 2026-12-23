@@ -49,7 +49,7 @@ async function backend() {
       row('main', 'agent:main:signal:dm:fixture', { channel: 'signal', lastInteractionAt: 5 }),
       row('forge', 'agent:forge:subagent:worker', { classification: 'subagent' }),
       row('main', 'agent:main:cron:job', { classification: 'cron' }),
-      row('frost-mind', 'agent:frost-mind:fixture', { displayName: 'Frost Mind chat', lastInteractionAt: 15 }),
+      row('frost', 'agent:frost:fixture', { displayName: 'Frost chat', lastInteractionAt: 15 }),
     ];
     const runId = crypto.randomUUID();
     const history = [
@@ -69,15 +69,14 @@ async function backend() {
     let checkoutRefreshing = false;
     const request = async (method, params) => {
       calls.push({ method, params });
-      if (method === 'agents.list') return { defaultId: 'main',
-        agents: [{ id: 'main', name: 'Frost', identity: { avatarUrl: 'PRIVATE_BLOB' } },
-          { id: 'forge', name: 'Forge' }, { id: 'hearth', name: 'HEARTH' }, { id: 'frost-mind', name: 'Frost Mind' },
-          { id: 'atlas', name: 'ATLAS' }, { id: 'envoy', name: 'ENVOY' },
-          { id: 'curator', name: 'CURATOR' }, { id: 'nexus', name: 'NEXUS' }] };
+      if (method === 'agents.list') return { defaultId: 'frost',
+        agents: [{ id: 'frost', name: 'Frost', identity: { avatarUrl: 'PRIVATE_BLOB' } },
+          { id: 'forge', name: 'Forge' }, { id: 'grid', name: 'GRID' }, { id: 'hearth', name: 'HEARTH' },
+          { id: 'atlas', name: 'ATLAS' }, { id: 'nexus', name: 'NEXUS' }, { id: 'keeper', name: 'KEEPER' }] };
       if (method === 'projects.list') return { projects: [{ id: 'workspace:fixture-main',
         displayName: 'Fixture repository', source: 'workspace', repoRoot: '/PRIVATE_PROJECT_ROOT' }] };
       if (method === 'projects.checkoutOptions') {
-        assert.deepEqual(params, { projectId: 'workspace:fixture-main', agentId: 'main' });
+        assert.deepEqual(params, { projectId: 'workspace:fixture-main', agentId: 'forge' });
         return { current: true, worktree: worktreeAvailable, refreshing: checkoutRefreshing };
       }
       if (method === 'sessions.list') {
@@ -98,6 +97,7 @@ async function backend() {
         let target = rows.find(r => r.key === params.key);
         if (!target) { target = row(params.agentId, params.key, { displayName: params.displayName }); rows.push(target); }
         if (params.category === 'frost-code') {
+          target.category = params.category;
           target.modelProvider = 'quick-provider';
           target.model = 'quick-model';
         }
@@ -149,8 +149,8 @@ async function backend() {
       validateModel: async () => ({ ok: true }),
     });
     const list = await service.list('alice');
-    assert.equal(list.latestFrost.agentId, 'frost-mind', 'The latest Frost chat belongs to the native frost-mind agent');
-    assert.equal(list.frostAgentId, 'frost-mind');
+    assert.equal(list.latestFrost.agentId, 'frost', 'The latest Frost chat belongs to the single native Frost agent');
+    assert.equal(list.frostAgentId, 'frost');
     assert(list.conversations.some(value => value.id === old.id),
       'Adopt the exact existing local/native mapping of a legacy main session, never clone it');
     assert.equal(list.conversations.length, 4);
@@ -189,19 +189,12 @@ async function backend() {
     rows[0].model = 'quick-model';
     rows[1].modelProvider = 'forge-provider';
     rows[1].model = 'different-default';
-    const lookupStart = calls.length;
-    assert.equal(await service.quickEffectiveModel('alice', old.id), 'quick-provider/quick-model');
-    assert.deepEqual(calls.slice(lookupStart).map(call => call.method), ['sessions.describe', 'agents.list']);
-    await assert.rejects(service.quickEffectiveModel('alice', list.conversations[0].id),
-      error => error.status === 409);
+    await assert.rejects(service.quickEffectiveModel('alice', old.id), error => error.status === 409);
     assert.equal(await service.conversationModel('alice', list.conversations[0].id),
       'forge-provider/different-default', 'non-default Agent Auto reads its own bound session model');
     await assert.rejects(service.conversationModel('bob', list.conversations[0].id),
       error => error.status === 404);
     await assert.rejects(service.quickEffectiveModel('bob', old.id), error => error.status === 404);
-    delete rows[0].model;
-    await assert.rejects(service.quickEffectiveModel('alice', old.id), error => error.status === 503);
-    delete rows[0].modelProvider;
     delete rows[1].modelProvider;
     delete rows[1].model;
     const native = await nativeConversationBinding(old.id, 'alice', repository.getMetadata);
@@ -223,7 +216,7 @@ async function backend() {
     assert.equal((await service.get('alice', old.id, { offset: 3 })).hasMore, false);
     assert.equal((await service.trace('alice', old.id, runId)).status, 'available');
     assert.equal((await service.trace('alice', old.id, crypto.randomUUID())).status, 'unavailable');
-    const hearthRow = row('frost-mind', 'agent:frost-mind:handoff-source');
+    const hearthRow = row('frost', 'agent:frost:handoff-source');
     rows.push(hearthRow);
     const hearthConversation = await repository.bindNative('alice', {
       ...hearthRow, title: 'HEARTH Chat',
@@ -231,22 +224,22 @@ async function backend() {
     const source = { taskId: crypto.randomUUID(), runId, sessionKey: hearthRow.key,
       sessionId: hearthRow.sessionId, objective: 'The exact original request for this source run' };
     const historyReads = calls.filter(call => call.method === 'chat.history').length;
-    const handoffHistory = await service.readHandoffContext('alice', hearthConversation.id, 'frost-mind', source);
+    const handoffHistory = await service.readHandoffContext('alice', hearthConversation.id, 'frost', source);
     assert.deepEqual(handoffHistory.messages, [{ role: 'user', content: source.objective }]);
     assert.equal(handoffHistory.sourceRunId, runId);
     assert.equal(handoffHistory.sourceTaskId, source.taskId);
     assert.equal(calls.filter(call => call.method === 'chat.history').length, historyReads,
       'unscoped later Chat history is never copied into an earlier source handoff');
-    assert.equal(handoffHistory.sourceAgentId, 'frost-mind');
+    assert.equal(handoffHistory.sourceAgentId, 'frost');
     const longRequest = 'Keep this first constraint. ' + 'x'.repeat(2000) + ' Keep this final constraint.';
-    const longContext = await service.readHandoffContext('alice', hearthConversation.id, 'frost-mind',
+    const longContext = await service.readHandoffContext('alice', hearthConversation.id, 'frost',
       { ...source, objective: longRequest });
     assert.equal(longContext.messages[0].content, longRequest, 'the entire accepted source request is preserved');
-    await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'frost-mind',
+    await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'frost',
       { ...source, sessionId: 'subsequent-session' }), error => error.status === 409);
     await assert.rejects(service.readHandoffContext('alice', hearthConversation.id, 'atlas'),
       error => error.status === 400);
-    await assert.rejects(service.readHandoffContext('alice', old.id, 'frost-mind'),
+    await assert.rejects(service.readHandoffContext('alice', old.id, 'frost'),
       error => error.status === 409);
     assert.equal(await repository.append('alice', old.id, { role: 'user', content: 'Do not mirror this locally' }), null);
     assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_chat_messages')).rows[0].count, 0,
@@ -254,10 +247,14 @@ async function backend() {
     const firstLoadCalls = calls.length;
     const firstLoad = await service.create('alice', { agentId: 'main', experience: 'code', creationId: crypto.randomUUID() });
     const firstLoadCreate = calls.slice(firstLoadCalls).find(call => call.method === 'sessions.create');
+    assert.equal(firstLoadCreate.params.agentId, 'forge');
     assert.equal(firstLoadCreate.params.worktree, true);
     assert.equal(firstLoadCreate.params.worktreeSource, 'empty');
     assert(!calls.slice(firstLoadCalls).some(call => ['projects.list', 'projects.checkoutOptions', 'chat.send'].includes(call.method)));
     assert.equal(await service.quickEffectiveModel('alice', firstLoad.id), 'quick-provider/quick-model');
+    const firstLoadRow = rows.find(row => row.category === 'frost-code');
+    delete firstLoadRow.model;
+    await assert.rejects(service.quickEffectiveModel('alice', firstLoad.id), error => error.status === 503);
     unexpectedStart = true;
     await assert.rejects(service.create('alice', { agentId: 'main', experience: 'code', creationId: crypto.randomUUID() }),
       error => error.status === 502 && /creation was not confirmed/.test(error.message));
@@ -466,14 +463,14 @@ async function browserState() {
   vm.runInNewContext(names.map(shipped).join('\n') + '\n' + startup[0], c);
   assert(requests[0].url.includes('/native-conversations?'));
   requests[0].reply({ conversations: [{ id: ids[1], title: 'Newest persona', agentId: 'forge' }],
-    agents: [{ id: 'main', name: 'Frost' }, { id: 'forge', name: 'Forge' }], frostAgentId: 'main',
-    latestFrost: { id: ids[0], title: '<img src=x onerror=bad()>', agentId: 'main', isMain: true }, hasMore: false });
+    agents: [{ id: 'frost', name: 'Frost' }, { id: 'forge', name: 'Forge' }], frostAgentId: 'frost',
+    latestFrost: { id: ids[0], title: '<img src=x onerror=bad()>', agentId: 'frost', isMain: true }, hasMore: false });
   await flush();
   assert.equal(requests[1].url, '/api/frost/native-conversations/' + ids[0], 'Restore the explicitly mapped Chat session');
   requests[1].reply({ conversation: { id: ids[0], native: true, mode: 'agent', provider: 'openclaw',
-    agentId: 'main', title: 'Native Frost', messages: [{ id: 'answer', role: 'assistant', content: 'Actual native answer' }] } });
+    agentId: 'frost', title: 'Native Frost', messages: [{ id: 'answer', role: 'assistant', content: 'Actual native answer' }] } });
   await c.historyReady;
-  assert.equal(c.currentNativeAgentId, 'main');
+  assert.equal(c.currentNativeAgentId, 'frost');
   assert.equal(c.messagesEl.children[0].textContent, 'Actual native answer');
   assert.equal(c.historyList.querySelectorAll('.frost-history-agent').length, 2);
   assert.equal(c.historyList.querySelectorAll('.frost-history-item')[1].children[0].textContent,
@@ -543,8 +540,8 @@ async function browserState() {
   const freshRequests = requests.length;
   vm.runInNewContext(startup[0], c);
   requests.at(-1).reply({ conversations: [{ id: ids[1], title: 'Heavy Agent session', agentId: 'forge' }],
-    agents: [{ id: 'main', name: 'Frost' }, { id: 'forge', name: 'Forge' }], frostAgentId: 'main',
-    latestFrost: { id: ids[0], title: 'Heavy historical main', agentId: 'main', isMain: true }, hasMore: false });
+    agents: [{ id: 'frost', name: 'Frost' }, { id: 'forge', name: 'Forge' }], frostAgentId: 'frost',
+    latestFrost: { id: ids[0], title: 'Heavy historical Frost', agentId: 'frost', isMain: true }, hasMore: false });
   await c.historyReady;
   assert.equal(requests.length, freshRequests + 1, 'Fresh Chat never opens latest historical or other experience history');
   assert.equal(c.currentConversationId, '', 'First send will create a dedicated Chat session');

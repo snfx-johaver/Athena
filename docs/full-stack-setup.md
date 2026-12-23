@@ -135,6 +135,10 @@ selected GPU, including the 27B context and other resident consumers. An
 offline fixture or model file size is not a capacity measurement; absent such
 evidence, headroom remains unmeasured rather than zero or passed.
 
+Code conversations use `forge` and a frontier model. Opening Code is frontier
+consent. Native Talk configuration must set `talk.agentId` to `frost`. Whisper
+and XTTS remain speech services, not conversational agents.
+
 ### Existing private settings migration
 
 Do not run an apply against production state merely to install source.

@@ -54,8 +54,8 @@ async function openclaw(options) {
       }
       if (method === 'sessions.patch') {
         if (params.thinkingLevel === 'off') {
-          assert.equal(params.agentId, 'frost-voice');
-          assert.equal(session.agentId, 'frost-voice');
+          assert.equal(params.agentId, 'frost');
+          assert.equal(session.agentId, 'frost');
           assert.equal(params.key, session.key);
           assert.equal(params.expectedSessionId, session.sessionId);
           session.thinkingLevel = 'off';
@@ -143,10 +143,10 @@ async function main() {
     getGatewayEnv: () => ({}), pkg: { version: 'test' },
     async runOpenclawConversation(input) {
       phrasing.push(input);
-      assert.equal(input.agentId, 'frost-voice');
+      assert.equal(input.agentId, 'frost');
       assert.equal(input.backgroundTask, true);
       assert.equal(input.supervisorLease, undefined, 'the conversation owns wording run registration');
-      assert.equal(input.liveRequestKey, 'task-voice:' + taskId);
+      assert.equal(input.liveRequestKey, 'task-frost:' + taskId);
       return { ok: true, text: 'Fresh Frost wording.' };
     },
   });
@@ -171,14 +171,14 @@ async function main() {
     for (const surface of ['text', 'voice']) {
       const before = gatewayCalls;
       const sends = rpc.filter(call => call.method === 'chat.send').length;
-      const expectedAgent = surface === 'text' ? 'frost-voice' : 'frost-mind';
+      const expectedAgent = 'frost';
       const messages = [{ role: 'assistant', content: 'Earlier dialogue.' },
         { role: 'user', content: surface === 'text' ? 'Tell me a short story.' : 'Plan a fun evening.' }];
       const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ surface, messages, provider: 'local', model: 'must-not-select-this',
           mcp: true, webSearch: true }) });
       assert.equal(response.status, 200);
-      assert.equal(response.headers.get('x-snfx-ai-label'), 'OpenClaw / frost-mind');
+      assert.equal(response.headers.get('x-snfx-ai-label'), 'OpenClaw / Frost');
       assert.match(await response.text(), /Stub Frost answer/);
       assert.equal(gatewayCalls - before, 1, `${surface}: exactly one OpenClaw call`);
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
@@ -189,19 +189,16 @@ async function main() {
     }
     const physicalKeys = rpc.filter(call => call.method === 'chat.send').map(call => call.params.sessionKey);
     assert.equal(new Set(physicalKeys).size, 2, 'Chat and voice receive fresh physical contexts');
-    assert.ok(physicalKeys[0].startsWith('agent:frost-voice:'));
-    assert.ok(physicalKeys[1].startsWith('agent:frost-mind:'));
+    assert.ok(physicalKeys[0].startsWith('agent:frost:'));
+    assert.ok(physicalKeys[1].startsWith('agent:frost:'));
     assert.equal(rpc.filter(call => call.method === 'chat.history').length, 0,
       'fresh Chat turns never read prior native history');
     const modelResets = rpc.filter(call => call.method === 'sessions.patch');
     assert.equal(modelResets.length, 2);
-    assert.ok(modelResets.some(call => call.params.agentId === 'frost-voice'
-      && call.params.key.startsWith('agent:frost-voice:')
+    assert.ok(modelResets.every(call => call.params.agentId === 'frost'
+      && call.params.key.startsWith('agent:frost:')
       && typeof call.params.expectedSessionId === 'string'
-      && call.params.thinkingLevel === 'off'));
-    assert.ok(modelResets.some(call => call.params.agentId === 'frost-mind'
-      && call.params.key.startsWith('agent:frost-mind:')
-      && typeof call.params.expectedSessionId === 'string'
+      && call.params.thinkingLevel === undefined
       && call.params.model === null));
     const callsBeforeInvalid = gatewayCalls;
     const invalid = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -225,8 +222,8 @@ async function main() {
     const fallback = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: [{ role: 'user', content: 'Tell me a short story.' }] }) });
     assert.match(await fallback.text(), /native_submission_unknown/);
-    assert.deepEqual(gatewayAgents.slice(beforeFallback), ['frost-voice', 'frost-mind'],
-      'failed voice turn falls back to frost-mind once');
+    assert.deepEqual(gatewayAgents.slice(beforeFallback), ['frost'],
+      'an uncertain voice turn is not retried through another agent');
 
     failAcceptance = 'lost';
     const leaseRunId = crypto.randomUUID();
@@ -234,7 +231,7 @@ async function main() {
       ready() { this.readyCount++; }, async end() { this.ended = true; } };
     const sendsBeforeLeaseControl = rpc.filter(call => call.method === 'chat.send').length;
     const leaseControl = await openclaw({
-      agentId: 'frost-voice', reservedRunId: leaseRunId,
+      agentId: 'frost', reservedRunId: leaseRunId,
       sessionId: 'voice-lease-control', liveRequestKey: 'voice-lease-control', supervisorLease: voiceLease,
       messages: [{ role: 'user', content: 'Unknown outcome lease control.' }],
     });
@@ -252,7 +249,7 @@ async function main() {
         body: JSON.stringify(voiceBody) });
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { taskId, correlationId: voiceTask.correlation_id,
-        runId: voiceTask.repository_context.nativeAgent.runId, agentId: 'frost-voice', text: 'Fresh Frost wording.' });
+        runId: voiceTask.repository_context.nativeAgent.runId, agentId: 'frost', text: 'Fresh Frost wording.' });
     }
     assert.equal(phrasing.length, 1, 'duplicate completion polls reuse the same phrasing');
     assert.match(phrasing[0].messages[0].content, /Authoritative stored result/);
@@ -265,8 +262,8 @@ async function main() {
   } finally { await new Promise(resolve => listener.close(resolve)); }
 
   const conversationId = crypto.randomUUID();
-  const logical = { mode: 'agent', native_agent_id: 'frost-mind',
-    native_session_key: sessionKeyFor('logical', 'frost-mind'), native_session_id: 'logical-physical',
+  const logical = { mode: 'agent', native_agent_id: 'frost',
+    native_session_key: sessionKeyFor('logical', 'frost'), native_session_id: 'logical-physical',
     dialogue: Array.from({ length: 16 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: `Dialogue ${index}` })) };
   const makeContext = turnId => nativeAgentContext({
     objective: 'Current unchanged request.', mode: 'native-agent', experience: 'chat', conversationId, turnId,
@@ -274,7 +271,7 @@ async function main() {
   const first = (await makeContext(crypto.randomUUID())).context.nativeAgent;
   const second = (await makeContext(crypto.randomUUID())).context.nativeAgent;
   assert.ok(validNativeBinding(first));
-  assert.equal(first.agentId, 'frost-mind');
+  assert.equal(first.agentId, 'frost');
   assert.notEqual(first.sessionKey, logical.native_session_key);
   assert.notEqual(first.sessionKey, second.sessionKey);
   assert.equal(first.conversationId, conversationId);
@@ -285,7 +282,7 @@ async function main() {
   let borrowedEnded = false;
   failAcceptance = false;
   assert.equal((await openclaw({ reservedRunId: crypto.randomUUID(), sessionId: 'borrowed-lease',
-    agentId: 'frost-voice', supervisorLease: {
+    agentId: 'frost', supervisorLease: {
       ready: () => { borrowedReady++; }, end: () => { borrowedEnded = true; },
     }, messages: [{ role: 'user', content: 'Borrowed lease control.' }] })).ok, true);
   assert.ok(borrowedReady > 0);
@@ -293,7 +290,7 @@ async function main() {
   const wordingRunId = crypto.randomUUID();
   const sendsBeforeWording = rpc.filter(call => call.method === 'chat.send').length;
   assert.equal((await openclaw({ reservedRunId: wordingRunId, sessionId: 'wording-registration',
-    agentId: 'frost-voice', backgroundTask: true,
+    agentId: 'frost', backgroundTask: true,
     messages: [{ role: 'user', content: 'Phrase the authoritative task result.' }] })).ok, true);
   const wordingSend = rpc.filter(call => call.method === 'chat.send').at(-1);
   assert.equal(rpc.filter(call => call.method === 'chat.send').length, sendsBeforeWording + 1);
@@ -303,14 +300,14 @@ async function main() {
   const progressLease = { readyCount: 0, signal: new AbortController().signal,
     ready() { this.readyCount++; }, async end() {} };
   assert.equal((await openclaw({ reservedRunId: crypto.randomUUID(), sessionId: 'progress-control',
-    agentId: 'frost-voice', supervisorLease: progressLease,
+    agentId: 'frost', supervisorLease: progressLease,
     messages: [{ role: 'user', content: 'Progress control.' }] })).ok, true);
   checkProgress = false;
 
   const realtimeStart = serverSource.indexOf('        runAgentTurn: async (turn) => {');
   const realtimeEnd = serverSource.indexOf('        synthesize:', realtimeStart);
   assert.ok(realtimeStart > 0 && realtimeEnd > realtimeStart);
-  for (const talkAgentId of ['frost-voice', 'frost-mind']) {
+  for (const talkAgentId of ['frost']) {
     const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
       crypto, dialogue: [], sessionId: 'realtime-logical', talkAgentId, process: { env: {} },
       classifyTurn,
@@ -329,7 +326,7 @@ async function main() {
       })).ok, true);
       assert.equal(gatewayCalls - before, 1);
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
-      assert.equal(lastOptions.agentId, turn === 0 ? 'frost-voice' : 'frost-mind');
+      assert.equal(lastOptions.agentId, 'frost');
       assert.equal(lastOptions.messages.length, 2 * turn + 1);
       assert.equal(lastOptions.liveRequestKey, 'realtime-logical');
       realtimeKeys.push(lastOptions.sessionId);

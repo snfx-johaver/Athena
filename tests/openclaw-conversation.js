@@ -171,14 +171,13 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.deepEqual(absent, []);
   });
 
-  await check('G1 voice sends one fresh thinking-off native turn with only six plain dialogue messages', async () => {
-    const f = fixture({ agentId: 'frost-voice', describe: { session: null } });
+  await check('Frost voice turns carry only six plain dialogue messages into the shared Chat agent', async () => {
+    const f = fixture({ agentId: 'frost', describe: { session: null } });
     const dialogue = Array.from({ length: 10 }, (_, index) =>
       ({ role: index % 2 ? 'assistant' : 'user', content: `plain-dialogue-${index}` }));
     const result = await runConversation({
-      ...f.options, agentId: 'frost-voice', sessionId: 'official-fixture', reservedRunId: 'reserved-run',
-      timeoutMs: 20000, model: 'frontier/ignored',
-      keeperContext: 'old-private-tool-evidence',
+      ...f.options, agentId: 'frost', sessionId: 'official-fixture', reservedRunId: 'reserved-run',
+      timeoutMs: 20000, experienceEnvelope: { experience: 'chat' },
       conversationDialogue: [...dialogue,
         { role: 'tool', content: 'old-private-tool-evidence' },
         { role: 'assistant', content: 'old-private-tool-evidence', tool_calls: [{}] }],
@@ -191,49 +190,49 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.ok(sent.message.endsWith('Current user message:\nCheck the calendar and then ask HEARTH about the lights.'));
     assert.deepEqual(JSON.parse(sent.message.split('\n')[1]), dialogue.slice(-6));
     assert.doesNotMatch(sent.message, /old-private-tool-evidence|plain-dialogue-3/);
-    assert.equal(sent.workContext, undefined);
-    assert.equal(sent.agentId, 'frost-voice');
+    assert.equal(sent.agentId, 'frost');
     const patch = f.calls.find(call => call.method === 'sessions.patch').params;
-    assert.equal(patch.thinkingLevel, 'off');
+    assert.equal(patch.model, null, 'the configured Frost model stays authoritative');
     assert.equal(patch.expectedSessionId, 'created-session');
-    assert.equal(Object.hasOwn(patch, 'model'), false, 'the configured local voice model stays authoritative');
-    assert.equal(f.calls.find(call => call.method === 'sessions.create').params.category, 'frost-voice-turn');
+    assert.equal(patch.thinkingLevel, undefined, 'voice does not impose a separate agent setting');
+    assert.equal(sent.workContext.page, 'frost-chat');
+    assert.equal(f.calls.find(call => call.method === 'sessions.create').params.category, 'frost-chat');
   });
-  await check('G1 voice refuses stale sessions and unverified thinking-off without model dispatch', async () => {
-    for (const kind of ['existing', 'borrowed', 'missing', 'thinking-not-confirmed']) {
-      const f = fixture({ agentId: 'frost-voice',
-        ...(kind === 'existing' ? {} : { describe: { session: kind === 'missing' ? undefined : null } }),
-        ...(kind === 'thinking-not-confirmed' ? { preference: { ok: true,
-          key: sessionKeyFor('official-fixture', 'frost-voice'), entry: { sessionId: 'created-session' } } } : {}) });
-      const result = await runConversation({
-        ...f.options, agentId: 'frost-voice', sessionId: 'official-fixture', reservedRunId: 'reserved-run',
-        ...(kind === 'borrowed' ? { nativeSession: { agentId: 'frost-voice',
-          sessionKey: sessionKeyFor('official-fixture', 'frost-voice'), sessionId: 'borrowed' } } : {}),
-        messages: [{ role: 'user', content: 'Check the calendar.' }],
-      }, { sessionKeyFor, readAgentConfig: () => ({ configured: true, password: 'fixture' }) });
-      assert.equal(result.ok, false, kind);
-      assert.equal(result.code, kind === 'thinking-not-confirmed'
-        ? 'native_thinking_setting_unverified' : 'native_voice_session_not_fresh', kind);
-      assert.equal(f.calls.some(call => call.method === 'chat.send'), false, kind);
-    }
+  await check('Frost voice continues its owned native session without creating a split-agent session', async () => {
+    const agentId = 'frost';
+    const sessionKey = sessionKeyFor('official-fixture', agentId);
+    const f = fixture({ agentId, describe: { session: {
+      key: sessionKey, sessionId: 'physical-session', modelProvider: 'llama', model: 'qwen3.8:27b',
+    } } });
+    Object.assign(f.task.repository_context.nativeAgent, { binding: 'native-chat-turn-v1', agentId });
+    const result = await runConversation({
+      ...f.options, agentId, sessionId: 'official-fixture', reservedRunId: 'reserved-run',
+      nativeSession: { agentId, sessionKey, sessionId: 'physical-session' },
+      messages: [{ role: 'user', content: 'Check the calendar.' }],
+    }, { sessionKeyFor, readAgentConfig: () => ({ configured: true, password: 'fixture' }) });
+    assert.equal(result.ok, true, result.summary);
+    assert.equal(f.calls.find(call => call.method === 'sessions.describe').params.key, sessionKey);
+    assert.equal(f.calls.some(call => call.method === 'chat.send'), true);
+    assert.equal(f.calls.some(call => call.method === 'sessions.create'), false);
+    assert.equal(f.calls.some(call => call.method === 'sessions.patch'), false);
   });
   await check('pure Chat greetings use a local template without submitting a native turn', async () => {
-    const f = fixture({ agentId: 'frost-mind' });
+    const f = fixture({ agentId: 'frost' });
     const native = f.task.repository_context.nativeAgent;
     native.binding = 'native-chat-turn-v1';
-    native.agentId = 'frost-mind';
+    native.agentId = 'frost';
     native.envelope = { experience: 'chat' };
     f.task.objective = 'Hallo!';
     const result = await f.run();
-    assert.equal(result.text, 'Hallo!');
+    assert.equal(result.text, 'Hallo!', JSON.stringify(result));
     assert.equal(result.protocol, 'athena-template-v1');
     assert.deepEqual(result.nativeSubmission, { runId: native.runId, state: 'not_submitted' });
     assert.equal(f.calls.length, 0);
 
     for (const [objective, answer] of [['Hoi Frost', 'Hallo!'], ['Good morning', 'Hello!']]) {
-      const greeting = fixture({ agentId: 'frost-mind' });
+      const greeting = fixture({ agentId: 'frost' });
       Object.assign(greeting.task.repository_context.nativeAgent, {
-        binding: 'native-chat-turn-v1', agentId: 'frost-mind', envelope: { experience: 'chat' },
+        binding: 'native-chat-turn-v1', agentId: 'frost', envelope: { experience: 'chat' },
       });
       greeting.task.objective = objective;
       assert.equal((await greeting.run()).text, answer);
@@ -241,17 +240,17 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     }
 
     for (const objective of ['Hallo, wat is de tijd?', 'Hallo frost, hoe gaat het?', 'hello there']) {
-      const other = fixture({ agentId: 'frost-mind' });
+      const other = fixture({ agentId: 'frost' });
       Object.assign(other.task.repository_context.nativeAgent, {
-        binding: 'native-chat-turn-v1', agentId: 'frost-mind', envelope: { experience: 'chat' },
+        binding: 'native-chat-turn-v1', agentId: 'frost', envelope: { experience: 'chat' },
       });
       other.task.objective = objective;
       assert.equal((await other.run()).text, 'Runtime-owned reply');
       assert.ok(other.calls.some(call => call.method === 'chat.send'));
     }
-    const attached = fixture({ agentId: 'frost-mind' });
+    const attached = fixture({ agentId: 'frost' });
     Object.assign(attached.task.repository_context.nativeAgent, {
-      binding: 'native-chat-turn-v1', agentId: 'frost-mind', envelope: { experience: 'chat' },
+      binding: 'native-chat-turn-v1', agentId: 'frost', envelope: { experience: 'chat' },
       attachments: [{ type: 'text', content: 'fixture' }],
     });
     attached.task.objective = 'Hallo';
@@ -259,9 +258,9 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.ok(attached.calls.some(call => call.method === 'chat.send'));
 
     for (const variant of ['background', 'handoff', 'parent', 'model', 'scope', 'other-agent']) {
-      const other = fixture({ agentId: 'frost-mind' });
+      const other = fixture({ agentId: 'frost' });
       const binding = other.task.repository_context.nativeAgent;
-      Object.assign(binding, { binding: 'native-chat-turn-v1', agentId: 'frost-mind',
+      Object.assign(binding, { binding: 'native-chat-turn-v1', agentId: 'frost',
         envelope: { experience: 'chat' } });
       other.task.objective = 'Hallo';
       if (variant === 'background') binding.executionMode = 'background';
@@ -273,17 +272,17 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.notEqual((await other.run()).protocol, 'athena-template-v1', variant);
     }
   });
-  await check('Keeper recall reaches the frost-mind chat.send workContext and unknown states stay explicit', async () => {
+  await check('Keeper recall reaches the Frost chat.send workContext and unknown states stay explicit', async () => {
     for (const [name, keeperContext, expected] of [
       ['retrieved fact', buildKeeperRecallWorkContext({
         status: 'injected',
         context: 'Private Keeper recall evidence: office temperature preference is 21 C.',
       }), 'office temperature'],
     ]) {
-      const f = fixture({ agentId: 'frost-mind' });
+      const f = fixture({ agentId: 'frost' });
       const result = await runConversation({
         ...f.options,
-        agentId: 'frost-mind',
+        agentId: 'frost',
         sessionId: 'official-fixture',
         reservedRunId: 'reserved-run',
         timeoutMs: 20_000,
@@ -308,8 +307,8 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const base = make('x').length - 1;
     const selection = make('x'.repeat(640 - base));
     assert.equal(selection.length, 640);
-    const f = fixture({ agentId: 'frost-mind' });
-    const options = { ...f.options, agentId: 'frost-mind', sessionId: 'official-fixture',
+    const f = fixture({ agentId: 'frost' });
+    const options = { ...f.options, agentId: 'frost', sessionId: 'official-fixture',
       reservedRunId: 'reserved-run', timeoutMs: 20_000, keeperContext: selection,
       messages: [{ role: 'user', content: 'What did we decide earlier?' }] };
     const dependencies = { sessionKeyFor,
@@ -325,7 +324,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       const invalid = { ...sent, workContext: { ...sent.workContext, selection: selection + 'x' } };
       assert.equal(validate(invalid), false, 'stock schema must reject 641 characters');
     }
-    const rejected = fixture({ agentId: 'frost-mind' });
+    const rejected = fixture({ agentId: 'frost' });
     const response = await runConversation({ ...options, ...rejected.options, keeperContext: selection + 'x' }, dependencies);
     assert.equal(response.ok, false);
     assert.equal(rejected.calls.some(call => call.method === 'chat.send'), false);
@@ -344,8 +343,8 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
   });
   await check('delegated replies select the bound final receipt instead of interim acknowledgements', async () => {
     const text = 'There are 497 trailing zeros. The completed child result agrees with the independent check.';
-    for (const agentId of ['main', 'frost-voice']) {
-      const voice = agentId === 'frost-voice';
+    for (const agentId of ['main', 'frost']) {
+      const voice = agentId === 'frost';
       const f = fixture({ agentId, progress: 'sessions_spawn',
         ...(voice ? { describe: { session: null } } : {}),
         spawnResult: { status: 'accepted', runId: 'child-run', childSessionKey: 'native-child' },
@@ -537,10 +536,10 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     }
   });
   await check('a receiptless hook-handled visible reply is accepted only with the live-chat opt-in', async () => {
-    const session = { key: 'agent:frost-mind:s', sessionId: 'sid', lifecycleRevision: 'l', sessionModelRevision: 'm' };
+    const session = { key: 'agent:frost:s', sessionId: 'sid', lifecycleRevision: 'l', sessionModelRevision: 'm' };
     const request = async method => method === 'sessions.describe' ? { session }
       : { runId: 'r1', status: 'ok', terminalReply: { disposition: 'visible', text: 'Het is 8 graden.' } };
-    const binding = { sessionKey: session.key, agentId: 'frost-mind', runId: 'r1', sessionId: 'sid' };
+    const binding = { sessionKey: session.key, agentId: 'frost', runId: 'r1', sessionId: 'sid' };
     const strict = await readSettledConversationOutcome(request, binding);
     assert.notEqual(strict.status, 'reply_observed');
     const live = await readSettledConversationOutcome(request, { ...binding, allowUnreceipted: true });

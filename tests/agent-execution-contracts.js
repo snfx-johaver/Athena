@@ -154,7 +154,7 @@ check('shared turn resolution admits conversation, handoff and blocked outcomes 
 
 check('every canonical Council agent has a bounded execution contract', () => {
   const canonical = [
-    'frost-voice', 'frost-mind', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper',
+    'frost', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper',
   ];
   assert.deepStrictEqual(canonical.filter((id) => !contracts.agents[id]), []);
   for (const id of canonical) {
@@ -168,7 +168,9 @@ check('every canonical Council agent has a bounded execution contract', () => {
 
 check('runtime aliases resolve without creating duplicate identities', () => {
   assert.strictEqual(contractFor('keeper-life', 'openclaw').id, 'keeper');
-  assert.strictEqual(contractFor('main', 'openclaw').id, 'frost-mind');
+  assert.strictEqual(contractFor('main', 'openclaw').id, 'frost');
+  assert.strictEqual(contractFor('frost-mind', 'openclaw').id, 'frost');
+  assert.strictEqual(contractFor('frost-voice', 'openclaw'), null);
   assert.strictEqual(contractFor('grid', 'copilot'), null);
   assert.strictEqual(contractFor('hub', 'openclaw'), null);
   assert.strictEqual(contractFor('hub', 'copilot'), null);
@@ -827,7 +829,7 @@ check('board actions are constrained by agent ownership and authorization', () =
     boardActionPermission('atlas', 'scout', 'linkedin.scheduler.draft', 'prepare').error,
     /runtime is not allowed/,
   );
-  assert.ok(contracts.agents['frost-mind'].handoffs.some(handoff => handoff.to === 'atlas'));
+  assert.ok(contracts.agents.frost.handoffs.some(handoff => handoff.to === 'atlas'));
   assert.ok(contracts.agents.atlas.skills.openclaw.includes('envoy-linkedin'));
   assert.strictEqual(
     boardActionPermission('atlas', 'openclaw', 'linkedin.scheduler.draft', 'prepare').ok,
@@ -878,7 +880,7 @@ check('personal mail/calendar declaration belongs to NEXUS without moving other 
   }
   assert.ok(contracts.agents.nexus.tools.openclaw.includes('communication_read'));
   assert.match(contracts.agents.nexus.decisionBoundary, /lasting actions need app approval/);
-  const routes = new Map(contracts.agents['frost-mind'].handoffs.map(handoff => [handoff.to, handoff.when]));
+  const routes = new Map(contracts.agents.frost.handoffs.map(handoff => [handoff.to, handoff.when]));
   assert.match(routes.get('nexus'), /executive tasks and brief/);
   assert.match(routes.get('atlas'), /research, communication or social/);
   for (const retired of ['echo', 'sentinel', 'curator', 'aureus', 'pulse', 'envoy']) {

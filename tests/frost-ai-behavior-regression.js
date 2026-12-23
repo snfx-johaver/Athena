@@ -172,7 +172,7 @@ for (const required of [
 }
 
 assert.doesNotMatch(app, /fetch\('\/api\/ai\/route'/,
-  'v5.122.0: ATHENA no longer classifies semantic MCP turns; frost-mind owns routing');
+  'v5.122.0: ATHENA no longer classifies semantic MCP turns; Frost owns routing');
 assert.doesNotMatch(server, /app\.post\('\/api\/ai\/route'/,
   'the model-classified route endpoint is gone from the server');
 assert.match(homeAssistant, /Call route_home_assistant exactly once/,

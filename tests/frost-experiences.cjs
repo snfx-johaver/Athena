@@ -154,7 +154,7 @@ async function main() {
       nativeHistoryLoadError: false, currentConversationId: '', browserConversationGeneration: 0,
       pendingConversationCreation: null, pendingConversationCreates: new Set(),
       currentConversationTitle: '', interactionMode: 'agent', currentProvider: 'openclaw',
-      selectedOpenclawModel: '', currentNativeAgentId: 'main',
+      selectedOpenclawModel: '', currentNativeAgentId: 'forge',
       nativeProjectSelect: { value: 'stale-quick-project' }, createNativeTurnId: () => first,
       conversationApi: () => '/api/frost/native-conversations', historyHeaders: () => ({}),
       rememberExperienceSession() {}, activeConversationStore: { write() {} },
@@ -168,6 +168,7 @@ async function main() {
     if (codePath === 'deliver') {
       assert.equal(await context.ensureConversation('First Deliver request'), first);
       assert.equal(created.length, 1, 'Deliver works without ever opening Quick');
+      assert.equal(created[0].agentId, 'forge', 'Code Deliver binds to FORGE');
       assert(!Object.hasOwn(created[0], 'projectId'), 'Deliver cannot inherit a hidden Quick project');
     } else {
       await assert.rejects(context.ensureConversation('Quick'), /Code models are unavailable/);
@@ -175,6 +176,7 @@ async function main() {
       await assert.rejects(context.ensureConversation('Quick'), /Native projects are unavailable/);
       context.nativeProjectsReady = true;
       assert.equal(await context.ensureConversation('Quick'), first);
+      assert.equal(created[0].agentId, 'forge', 'Code Quick binds to FORGE');
       assert.equal(created[0].projectId, 'stale-quick-project', 'Quick retains its selected native project');
     }
   }

@@ -818,10 +818,15 @@ function memoryRepository() {
           attachments: [{ type, origin: 'file', fileName: 'capture.png', mimeType: 'image/png', content: 'YQ==' }] };
         const service = createAgentFabric({
           env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
-          readConversation: async () => ({ mode: 'agent' }),
+          readConversation: async () => ({
+            mode: 'agent', provider: 'openclaw',
+            native_agent_id: experience === 'code' ? 'forge' : 'main',
+            native_session_key: experience === 'code' ? 'agent:forge:fixture' : 'agent:main:fixture',
+            native_session_id: 'native-session',
+          }),
           validateModel: async (model, agentId, signal, requirements) => {
             order.push('model');
-            assert.equal(agentId, 'main');
+            assert.equal(agentId, experience === 'code' ? 'forge' : 'main');
             assert.equal(signal, undefined);
             assert.deepEqual(requirements, { requiresImages: true, experience });
             return validateModelCatalogue(catalogue, model, requirements);
@@ -832,7 +837,7 @@ function memoryRepository() {
         });
         service.setDispatcher({ enqueue: async () => { order.push('queue'); } });
         const denied = await service.createTask(input, 'alice');
-        assert.equal(denied.reason, 'model_not_image_capable');
+        assert.equal(denied.reason, 'model_not_image_capable', JSON.stringify(denied));
         assert.equal(repository.tasks.size, 0);
         assert.deepEqual(order, ['model']);
         assert.equal((await service.createTask({ ...input, model: '' }, 'alice')).reason, 'model_required');
@@ -1953,11 +1958,11 @@ function memoryRepository() {
       };
       const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
         readConversation: async (owner, id) => owner === 'alice' && id === conversationId
-          ? { mode: 'agent', provider: 'openclaw', native_agent_id: chatOrigin ? 'frost-mind' : 'atlas',
-            native_session_key: chatOrigin ? 'agent:frost-mind:selected-session' : 'agent:atlas:selected-session',
+          ? { mode: 'agent', provider: 'openclaw', native_agent_id: chatOrigin ? 'frost' : 'atlas',
+            native_session_key: chatOrigin ? 'agent:frost:selected-session' : 'agent:atlas:selected-session',
             native_session_id: 'native-session' } : null,
         resolveQuickModel: async (_owner, _id, targetAgentId) => {
-          assert.equal(targetAgentId, chatOrigin ? 'frost-mind' : undefined);
+          assert.equal(targetAgentId, chatOrigin ? 'frost' : undefined);
           return localModel;
         },
         validateModel: async model => model === localModel && !localAvailable
@@ -1986,15 +1991,15 @@ function memoryRepository() {
           mode: chatOrigin ? 'native-task' : 'native-agent', runtimeId: 'openclaw', conversationId,
           turnId: crypto.randomUUID(), experience: 'agent', objective: 'Answer using the local model.',
           model: chatOrigin ? '' : localModel,
-          ...(chatOrigin ? { agentId: 'frost-mind', [CHAT_HANDOFF]: {
-            sourceAgentId: 'frost-mind', sourceExperience: 'chat', conversationId,
-            sourceTaskId: crypto.randomUUID(), sourceRunId: crypto.randomUUID(), targetAgentId: 'frost-mind',
+          ...(chatOrigin ? { agentId: 'frost', [CHAT_HANDOFF]: {
+            sourceAgentId: 'frost', sourceExperience: 'chat', conversationId,
+            sourceTaskId: crypto.randomUUID(), sourceRunId: crypto.randomUUID(), targetAgentId: 'frost',
             objectiveHash: crypto.createHash('sha256').update('Read-only task').digest('hex'), contextTurns: 2,
           } } : {}),
         }, 'alice');
         assert.equal(result.ok, true, result.error);
         assert.equal(result.task.id, taskId);
-        assert.equal(result.task.agent_id, chatOrigin ? 'frost-mind' : 'atlas');
+        assert.equal(result.task.agent_id, chatOrigin ? 'frost' : 'atlas');
         assert.equal(result.task.current_activity,
           chatOrigin && available ? 'Task queued for dispatch' : 'Waiting for local model slot');
         assert.equal(result.task.repository_context.chatModel, localModel);
@@ -2062,7 +2067,7 @@ function memoryRepository() {
       logger: { error() {} },
     });
     service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
-    for (const agentId of ['main', 'frost-mind', 'fast']) {
+    for (const agentId of ['main', 'frost', 'fast']) {
       const created = await service.createTask({ agentId, objective: 'Inspect readiness' }, 'owner');
       assert.strictEqual(created.ok, true);
       const stored = repository.tasks.get(created.task.id);

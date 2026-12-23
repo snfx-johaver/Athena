@@ -9312,7 +9312,7 @@
           nativeComposer.reset();
           currentConversationId = '';
           currentConversationTitle = '';
-          currentNativeAgentId = nativeFrostAgentId;
+          currentNativeAgentId = name === 'code' ? 'forge' : nativeFrostAgentId;
           nativeConversationReadOnly = false;
           nativeModelWriteError = false;
           nativeLoadedMessages = [];
@@ -9373,9 +9373,9 @@
         historyGroupStorageError = 'Chat group preferences could not be loaded on this browser.';
         console.warn(historyGroupStorageError, error);
       }
-      var nativeFrostAgentId = 'frost-mind';
+      var nativeFrostAgentId = 'frost';
       var nativeLatestFrostId = '';
-      var currentNativeAgentId = 'frost-mind';
+      var currentNativeAgentId = 'frost';
       var nativeConversationReadOnly = false;
       var nativeModelWriteError = false;
       var nativeNextOffset = null;
@@ -9448,7 +9448,7 @@
         currentConversationId = '';
         if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
         currentConversationTitle = '';
-        currentNativeAgentId = agentId || nativeFrostAgentId;
+        currentNativeAgentId = experience === 'code' ? 'forge' : agentId || nativeFrostAgentId;
         nativeConversationReadOnly = false;
         nativeModelWriteError = false;
         renderNativeThinking({});
@@ -9551,7 +9551,7 @@
         currentConversationId = '';
         if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
         nativeConversationReadOnly = false;
-        currentNativeAgentId = nativeFrostAgentId;
+        currentNativeAgentId = experience === 'code' ? 'forge' : nativeFrostAgentId;
         currentConversationTitle = '';
         selectedOpenclawModel = experience === 'code'
           ? codeModelSelection : experienceStore.model(experience);
@@ -10498,7 +10498,7 @@
       historyReady = refreshConversationList().then(function(conversations) {
         if (historyRestoreGeneration !== browserConversationGeneration || historyClearing) return;
         if (nativeConversationMode) {
-          currentNativeAgentId = nativeFrostAgentId;
+          currentNativeAgentId = experience === 'code' ? 'forge' : nativeFrostAgentId;
           var savedExperienceId = experienceStore.session(experience);
           if (savedExperienceId) return openConversation(savedExperienceId);
           selectedOpenclawModel = experienceStore.model(experience);
@@ -10912,7 +10912,7 @@
         });
         var payload = await response.json();
         if (!response.ok || payload.taskId !== taskId || payload.correlationId !== correlationId
-            || payload.agentId !== 'frost-voice' || typeof payload.text !== 'string' || !payload.text.trim()) {
+            || payload.agentId !== 'frost' || typeof payload.text !== 'string' || !payload.text.trim()) {
           throw new Error(payload.error || 'Frost task response was not confirmed');
         }
         return payload.text;
@@ -11583,7 +11583,7 @@
         });
       }
       function resolveMcpTurnRoute() {
-        return Promise.resolve({ route: 'agent', provider: 'openclaw', agentId: 'frost-mind' });
+        return Promise.resolve({ route: 'agent', provider: 'openclaw', agentId: 'frost' });
       }
       function renderRequiredTelemetryUnavailable(route) {
         var label = route && route.label === 'Signal' ? 'Signal' : 'WhatsApp';
@@ -12952,7 +12952,7 @@
             + '. Effects already executed may not be reversible.');
         }
         var requestedAgent = taskExperience === 'chat' || surface === 'voice'
-          ? { id: 'frost-mind', name: 'Frost' }
+          ? { id: 'frost', name: 'Frost' }
           : forgeTask ? { id: 'forge', name: 'FORGE' } : nativeTurn ? { id: currentNativeAgentId,
           name: (nativeAgents.find(function(agent) { return agent.id === currentNativeAgentId; }) || {}).name || assistantText('Frost') }
           : resolveAgentTaskOwner(objective, taskRuntime);
@@ -14676,7 +14676,7 @@
 
         var chatModel = '';
         var chatStarted = performance.now();
-        var activityLabel = 'OpenClaw / frost-mind';
+        var activityLabel = 'OpenClaw / Frost';
         var executionVisibility = null;
         var requestProvider = 'openclaw';
         return fetch('/api/ai/chat', {

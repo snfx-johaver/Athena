@@ -7,7 +7,21 @@ const { cases, variants, adjustWav } = require('../scripts/voice-acceptance/corp
 const { summarize, matchingPaths, matchingTask, taskResultEvidence, requestPathTotal,
   scopedVoiceTelemetry, ttsHttpEvidence, taskEvidence } = require('../scripts/voice-acceptance/evidence.cjs');
 const { createBudget, installInterruptHandlers, browserLaunchOptions, retainFakeCapture, options, login, logout, synthesize, readTaskEvidence, drainBodies, observe, main } = require('../scripts/voice-acceptance/run.cjs');
-const { extractPcm16Wav } = require('../lib/openclawRealtime');
+const { extractPcm16Wav, loadTalkAgent } = require('../lib/openclawRealtime');
+
+test('Talk uses the single Frost agent and rejects retired split identities', async () => {
+  const configure = agentId => loadTalkAgent(async () => ({
+    request: async () => ({ valid: true, config: { talk: { agentId } } }),
+    stop: async () => {},
+  }));
+  assert.equal(await configure('frost'), 'frost');
+  for (const retired of ['frost-voice', 'frost-mind']) {
+    await assert.rejects(configure(retired), /Native Talk agent must be frost/);
+  }
+  const server = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.match(server, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost'/);
+  assert.doesNotMatch(server, /frost-voice|frost-mind/);
+});
 
 function wav(samples, rate = 16000) {
   const pcm = Buffer.alloc(samples.length * 2);
@@ -410,7 +424,7 @@ test('final voice attribution includes late transcripts and task responses befor
       getAttribute: async () => 'true',
       allTextContents: async () => ['Unrelated progress'],
       click: async () => {
-        response('/api/ai/transcribe', { source: 'frost-voice' }, Promise.resolve({ text: 'Hello' }));
+        response('/api/ai/transcribe', { source: 'frost' }, Promise.resolve({ text: 'Hello' }));
         response('/api/frost/tasks', { objective: 'Hello', surface: 'voice', turnId }, Promise.resolve(taskBody));
         const read = { method: () => 'GET', url: () => `https://test.invalid/api/frost/tasks/${taskId}?terminal=true` };
         page.emit('request', read);
@@ -429,12 +443,12 @@ test('final voice attribution includes late transcripts and task responses befor
               : resolve(scenario === 'late-task' ? taskBody : { text: scenario === 'late-empty' ? '' : 'Another phrase' });
           });
           if (scenario === 'late-task') response('/api/frost/tasks', { objective: 'Hello', surface: 'voice', turnId }, late);
-          else response('/api/ai/transcribe', { source: 'frost-voice' }, late);
+          else response('/api/ai/transcribe', { source: 'frost' }, late);
           setImmediate(releaseLate);
         }
         if (['late-request', 'failed-request'].includes(scenario)) {
           const req = { method: () => 'POST', url: () => 'https://test.invalid/api/ai/transcribe',
-            postDataJSON: () => ({ source: 'frost-voice' }) };
+            postDataJSON: () => ({ source: 'frost' }) };
           page.emit('request', req);
           setImmediate(() => scenario === 'failed-request' ? page.emit('requestfailed', req)
             : response('/api/ai/transcribe', {}, Promise.resolve({ text: 'Another phrase' }), req));
@@ -445,7 +459,7 @@ test('final voice attribution includes late transcripts and task responses befor
       close: async () => {
         closed = true;
         if (scenario === 'close-transcript') {
-          response('/api/ai/transcribe', { source: 'frost-voice' }, Promise.resolve({ text: 'Another phrase' }));
+          response('/api/ai/transcribe', { source: 'frost' }, Promise.resolve({ text: 'Another phrase' }));
         }
         if (scenario === 'close-snapshot') {
           const read = { method: () => 'GET', url: () => `https://test.invalid/api/frost/tasks/${taskId}?terminal=true` };
@@ -565,7 +579,7 @@ test('response-body rejection is handled immediately even before a browser timeo
       count: async () => 0,
       fill: async () => {},
       click: async () => {
-        const request = { method: () => 'POST', postDataJSON: () => ({ objective: 'private', source: 'frost-voice' }) };
+        const request = { method: () => 'POST', postDataJSON: () => ({ objective: 'private', source: 'frost' }) };
         page.emit('response', { url: () => 'https://test.invalid' + (process.argv[1] === 'voice'
           ? '/api/ai/transcribe' : '/api/frost/tasks'),
           request: () => request, ok: () => true,

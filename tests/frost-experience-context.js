@@ -21,7 +21,7 @@ assert.throws(() => experienceEnvelope({ objective: 'Hello', codeContext: { proj
 console.log('ok ordinary Chat has no Navigator or Code context; explicit UI context stays bounded and untrusted');
 
 const code = experienceEnvelope({ experience: 'code', objective: 'Build a game', conversationId: id,
-  codeContext: { projectId: id, selectedFile: 'src/game.js' } }, { agentId: 'main' });
+  codeContext: { projectId: id, selectedFile: 'src/game.js' } }, { agentId: 'forge' });
 const work = nativeWorkContext(code, { worktree: { id: 'native-project',
   path: '/native/isolated-project', branch: 'native-project' }, workspaceDir: '/native/isolated-project' });
 assert.equal(work.workspace, '/native/isolated-project');
@@ -50,13 +50,13 @@ for (const invalid of [
 }
 for (const path of ['../secret', '/etc/passwd', '.env', 'src/../../x', 'node_modules/pkg/index.js']) {
   assert.throws(() => experienceEnvelope({ experience: 'code', conversationId: id,
-    codeContext: { projectId: id, selectedFile: path } }, { agentId: 'main' }));
+    codeContext: { projectId: id, selectedFile: path } }, { agentId: 'forge' }));
 }
 assert.throws(() => nativeWorkContext(code, { workspaceDir: '/native/main' }));
 assert.throws(() => nativeWorkContext(code, { workspaceDir: '/native/main',
   worktree: { id: 'native-project', path: '/native/isolated-project', branch: 'native-project' } }));
 assert.throws(() => experienceEnvelope({ experience: 'code', conversationId: id,
-  codeContext: { projectId: id } }, { agentId: 'forge' }));
+  codeContext: { projectId: id } }, { agentId: 'main' }), /Code runs on FORGE/);
 console.log('ok Code context is bound to Frost and its selected native isolated project');
 
 const source = { agents: { defaults: { model: { primary: 'local/model' }, compaction: { memoryFlush: { enabled: false } } },
