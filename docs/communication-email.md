@@ -11,7 +11,7 @@ guess. No corporate/Scout accounts or data are imported.
 
 `lib/communicationMail.js` exports:
 
-- `createMailService({accounts, providers?, now?})` returning
+- `createMailService({accounts, providers?, effects, now?})` returning
   `execute(input, {owner, signal?, assertCurrent?})`.
 - `createMailRouter({accounts, service?, onError?, owner?})`, mounted at
   `/api/communication/mail`. It enforces Athena session authentication. Mount it
@@ -43,16 +43,17 @@ All requests are POST JSON:
 | `list` | optional `folderId`, `query`, `unread`, `sort` (`newest`/`oldest`), `cursor` |
 | `read` | `messageId`, optional `folderId`, `draftId` |
 | `attachment` | `messageId`, `attachmentId`, optional `folderId` |
-| `mark` | `messageId`, boolean `unread`, optional `folderId` |
-| `move` | `messageId`, `destination`, optional `folderId` |
-| `flag` | `messageId`, boolean `flagged`, optional `folderId` |
-| `folderCreate` | `name`, optional parent `folderId` |
-| `folderRename` | `folderId`, `name` |
-| `folderMove` | `folderId`, `destination` (Microsoft/iCloud) |
-| `folderDelete` | `folderId` |
+| `mark` | `messageId`, boolean `unread`, optional `folderId`, `actionId` UUID |
+| `move` | `messageId`, `destination`, optional `folderId`, `actionId` UUID |
+| `flag` | `messageId`, boolean `flagged`, optional `folderId`, `actionId` UUID |
+| `folderCreate` | `name`, optional parent `folderId`, `actionId` UUID |
+| `folderRename` | `folderId`, `name`, `actionId` UUID |
+| `folderMove` | `folderId`, `destination` (Microsoft/iCloud), `actionId` UUID |
+| `folderDelete` | `folderId`, `actionId` UUID |
 | `invitation` | `messageId` (Microsoft; Calendar access required) |
-| `rsvp` | `messageId`, `response` (`accept`/`tentativelyAccept`/`decline`), provider `revision`, `confirmed:true` |
-| `saveDraft` / `review` | `draft` |
+| `rsvp` | `messageId`, `response` (`accept`/`tentativelyAccept`/`decline`), provider `revision`, `confirmed:true`, `actionId` UUID |
+| `saveDraft` | `draft`, `actionId` UUID |
+| `review` | `draft` |
 | `send` | one-use `reviewId`; never a replacement draft |
 
 A draft is `{mode:'new'|'reply'|'replyAll'|'forward',to:[],cc:[],bcc:[],
@@ -71,6 +72,15 @@ attachment `{attachment:{name,contentType,content}}`. Accounts include action-le
 `capabilities` and a verified sender `address`, or an unavailable notice with no
 enabled actions. A saved draft returns `{accepted:true,draftId,folderId?}`.
 Send success means provider acceptance, never guaranteed delivery.
+
+The server passes the shared PostgreSQL effects store to this service. Mail
+mutations, including draft saves and message/folder changes, persist an action
+before provider dispatch. Those writes use an `actionId`; owner-reviewed send
+continues to use its one-use `reviewId`, and RSVP retains its action ID and
+provider revision. Unknown outcomes stay locked and are never resent
+automatically. Provider acceptance is not proof of mail delivery. See
+[deferred external-effect boundaries](frost-effects-deferred.md) for the
+unqualified paths and owner-resolution dependency.
 
 Review returns the exact draft, verified `from`, `reviewId` and expiry. The UI
 shows all recipients including Bcc, subject, complete text and attachment

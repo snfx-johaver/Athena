@@ -1,0 +1,252 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { PGlite } = require('@electric-sql/pglite');
+const { effectKey, createFrostEffectsStore } = require('../lib/frostEffects');
+
+async function checkLegacyUpgrade() {
+  const db = new PGlite();
+  try {
+    await db.exec(`CREATE TABLE frost_effects (
+      action_id UUID PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE,
+      task_id TEXT, tool TEXT NOT NULL, args_hash TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('intended', 'attempting', 'succeeded', 'failed', 'unknown')),
+      external_ref TEXT, receipt_json JSONB, attempt_count INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    );
+    INSERT INTO frost_effects(action_id,idempotency_key,tool,args_hash,state)
+      VALUES ('00000000-0000-4000-8000-000000000099','legacy-upgrade','mail.send','old','unknown');`);
+    const migration = fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8');
+    await db.exec(migration);
+    await db.exec(migration);
+    const result = await db.query("SELECT state,guard_hash FROM frost_effects WHERE idempotency_key='legacy-upgrade'");
+    assert.deepEqual(result.rows, [{ state: 'unknown', guard_hash: null }]);
+    const store = createFrostEffectsStore(() => db);
+    await assert.rejects(store.begin({ taskId: null, actionId: '00000000-0000-4000-8000-000000000098',
+      idempotencyKey: 'new-upgrade', tool: 'mail.send', guardArgs: { body: 'test' } }),
+    { code: 'frost-effect-conflict' });
+    let legacyDispatches = 0;
+    async function legacyWriter(tool) {
+      await db.query(`INSERT INTO frost_effects
+        (action_id, idempotency_key, task_id, tool, args_hash, state, attempt_count)
+        VALUES ($1,$2,$3,$4,$5,'intended',0)
+        ON CONFLICT (idempotency_key) DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
+        WHERE frost_effects.tool = EXCLUDED.tool AND frost_effects.args_hash = EXCLUDED.args_hash
+          AND frost_effects.task_id IS NOT DISTINCT FROM EXCLUDED.task_id
+        RETURNING *`,
+      ['00000000-0000-4000-8000-000000000097', `legacy-${tool}`, 'older-process', tool, 'old']);
+      legacyDispatches++;
+    }
+    for (const tool of ['mail.send', 'mail.rsvp', 'calendar.create', 'calendar.update', 'calendar.delete']) {
+      await assert.rejects(legacyWriter(tool), { code: '23514' },
+        'An older ledger writer must fail before dispatch');
+    }
+    assert.equal(legacyDispatches, 0);
+    await db.query("UPDATE frost_effects SET args_hash='retained' WHERE idempotency_key='legacy-upgrade'");
+    assert.equal((await db.query("SELECT state FROM frost_effects WHERE idempotency_key='legacy-upgrade'")).rows[0].state,
+      'unknown', 'Existing unresolved records remain available for reconciliation');
+  } finally {
+    await db.close();
+  }
+}
+
+async function checkOwnerReview() {
+  const express = require('express');
+  const { createFrostEffectsAdminRouter } = require('../lib/frostEffectsAdmin');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
+  const pool = { query: (...args) => db.query(...args),
+    connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+  const store = createFrostEffectsStore(() => pool);
+  const id = '00000000-0000-4000-8000-000000000102';
+  await store.begin({ actionId: id, idempotencyKey: 'owner-review', taskId: 'turn', tool: 'messaging.send' });
+  await store.attempting('owner-review');
+  await store.settle('owner-review', 'unknown');
+  let actor = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
+  let owner = actor.userId;
+  const app = express(); app.use(express.json());
+  app.use('/admin', (req, _res, next) => { req.session = actor; next(); },
+    createFrostEffectsAdminRouter({ getPool: () => pool, ownerPrincipal: () => owner }));
+  const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+  const url = `http://127.0.0.1:${server.address().port}/admin`;
+  const post = input => fetch(`${url}/${id}/resolve`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+  try {
+    actor = { ...actor, userId: 'admin:00000000-0000-4000-8000-000000000999' };
+    assert.equal((await fetch(url)).status, 403);
+    actor = { ...actor, userId: owner, credentialVersion: 2 };
+    assert.equal((await fetch(url)).status, 403, 'A stale owner session cannot review');
+    actor.credentialVersion = 3;
+    owner = '';
+    assert.equal((await fetch(url)).status, 503, 'Missing owner binding fails closed');
+    owner = actor.userId;
+    const listing = await (await fetch(url)).json();
+    assert.equal(listing.effects.length, 1);
+    const row = listing.effects[0];
+    const input = { state: row.state, version: row.version, decision: 'failed',
+      note: 'Checked provider status', confirmation: 'I VERIFIED THIS EFFECT IS NOT RUNNING' };
+    assert.equal((await post({ ...input, confirmation: 'yes' })).status, 400);
+    assert.equal((await post({ ...input, note: '   ' })).status, 400);
+    assert.equal((await post({ ...input, version: '2000-01-01T00:00:00Z' })).status, 409);
+    actor.credentialVersion = 2;
+    assert.equal((await post(input)).status, 403);
+    actor.credentialVersion = 3;
+    await db.exec('DROP TABLE audit_log');
+    assert.equal((await post(input)).status, 503, 'Audit failure rolls back the decision');
+    assert.equal((await store.get('owner-review')).state, 'unknown');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effect_resolutions')).rows[0].n, 0);
+    await db.exec('CREATE TABLE audit_log (username text, action text, details jsonb, ip text)');
+    assert.equal((await post(input)).status, 200);
+    assert.equal((await store.get('owner-review')).state, 'failed');
+    assert.equal((await post(input)).status, 409, 'A decision cannot be replayed');
+    await assert.rejects(store.attempting('owner-review'), { code: 'frost-effect-already-attempted' });
+    const audit = (await db.query('SELECT action,details FROM audit_log')).rows[0];
+    assert.equal(audit.action, 'frost.effect.resolve');
+    assert.equal(audit.details.note, 'Checked provider status');
+    const resolution = (await db.query('SELECT previous_state,decision,note FROM frost_effect_resolutions')).rows[0];
+    assert.deepEqual(resolution, { previous_state: 'unknown', decision: 'failed', note: 'Checked provider status' });
+    assert.equal((await (await fetch(url)).json()).effects.length, 0);
+    await store.begin({ actionId: '00000000-0000-4000-8000-000000000103',
+      idempotencyKey: 'review-intended', taskId: 'turn-2', tool: 'messaging.send' });
+    const intended = (await (await fetch(url)).json()).effects[0];
+    const done = await fetch(`${url}/${intended.action_id}/resolve`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: intended.state,
+        version: intended.version, decision: 'succeeded', note: 'Verified completion separately',
+        confirmation: 'I VERIFIED THIS EFFECT IS NOT RUNNING' }) });
+    assert.equal(done.status, 200);
+    await assert.rejects(store.attempting('review-intended'), { code: 'frost-effect-already-attempted' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effect_resolutions')).rows[0].n, 2);
+    await db.query(`INSERT INTO frost_effects(action_id,idempotency_key,tool,args_hash,state)
+      SELECT gen_random_uuid(), 'page-' || n, 'messaging.send', 'fixture', 'unknown'
+      FROM generate_series(1,101) AS n`);
+    const firstPage = await (await fetch(url)).json();
+    const secondPage = await (await fetch(url + '?offset=100')).json();
+    assert.equal(firstPage.effects.length, 100);
+    assert.equal(firstPage.hasMore, true);
+    assert.equal(secondPage.effects.length, 1);
+    assert.equal(secondPage.hasMore, false);
+    assert.equal((await fetch(url + '?offset=1')).status, 400);
+  } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
+}
+
+async function main() {
+  await checkLegacyUpgrade();
+  await checkOwnerReview();
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));
+  const pool = { query: (...args) => db.query(...args) };
+  const store = createFrostEffectsStore(() => pool);
+
+  const args = { to: '+15550001111', body: 'short test brief' };
+  const key = effectKey({ taskId: 'task-1', step: 'twilio.call', args });
+  await store.begin({
+    actionId: '00000000-0000-4000-8000-000000000001',
+    idempotencyKey: key,
+    taskId: 'task-1',
+    tool: 'twilio.call',
+    args,
+  });
+  const attempting = await store.attempting(key);
+  assert.equal(attempting.state, 'attempting');
+
+  const secondProcess = createFrostEffectsStore(() => pool);
+  assert.equal((await secondProcess.get(key)).state, 'attempting');
+  await assert.rejects(secondProcess.attempting(key), { code: 'frost-effect-in-progress' });
+  assert.equal((await secondProcess.reconcile(key, async () => null)).state, 'attempting');
+  assert.equal((await secondProcess.reconcile(key, async () => ({ confirmed: false }))).state, 'attempting');
+  assert.equal((await store.get(key)).state, 'attempting', 'Another process must not recover a live attempt without evidence');
+  const invocation = { actionId: '00000000-0000-4000-8000-000000000008',
+    idempotencyKey: 'invocation-key', taskId: 'turn-1', toolCallId: 'call-1', tool: 'messaging.send', args: {} };
+  await store.begin(invocation);
+  await assert.rejects(store.begin({ ...invocation, actionId: '00000000-0000-4000-8000-000000000009',
+    idempotencyKey: 'different-key' }), { code: 'frost-effect-conflict' });
+  const distinct = { ...invocation, actionId: '00000000-0000-4000-8000-000000000010',
+    idempotencyKey: 'other-invocation-key', toolCallId: 'call-2' };
+  assert.equal((await store.begin(distinct)).tool_call_id, 'call-2',
+    'Different tool calls in the same turn remain distinct actions');
+  await assert.rejects(store.begin({ ...invocation, taskId: null }), /valid turn and tool call/);
+  await store.settle(key, 'unknown');
+  await assert.rejects(store.attempting(key), { code: 'frost-effect-unknown' });
+
+  assert.equal((await store.reconcile(key, async () => null)).state, 'unknown');
+  await assert.rejects(store.reconcile(key, async () => ({ confirmed: true, state: 'pending' })),
+    /invalid terminal evidence/);
+  await store.reconcile(key, async () => ({
+    confirmed: true, state: 'succeeded', externalRef: 'CA0123456789abcdef0123456789abcdef',
+  }));
+  const reconciled = await store.get(key);
+  assert.equal(reconciled.state, 'succeeded');
+  assert.equal(reconciled.external_ref, 'CA0123456789abcdef0123456789abcdef');
+  await assert.rejects(store.attempting(key), { code: 'frost-effect-already-attempted' });
+  await assert.rejects(store.settle(key, 'failed'), { code: 'frost-effect-conflict' });
+
+  const secondArgs = { to: '+15550002222', body: 'second action' };
+  const secondKey = effectKey({ taskId: 'task-1', step: 'twilio.call', args: secondArgs });
+  await store.begin({
+    actionId: '00000000-0000-4000-8000-000000000002',
+    idempotencyKey: secondKey,
+    taskId: 'task-1',
+    tool: 'twilio.call',
+    args: secondArgs,
+  });
+  await store.attempting(secondKey);
+  await store.settle(secondKey, 'succeeded', { externalRef: 'CA22222222222222222222222222222222' });
+
+  const duplicate = await store.begin({
+    actionId: '00000000-0000-4000-8000-000000000002',
+    idempotencyKey: secondKey,
+    taskId: 'task-1',
+    tool: 'twilio.call',
+    args: secondArgs,
+  });
+  assert.equal(duplicate.action_id, '00000000-0000-4000-8000-000000000002');
+  await assert.rejects(store.begin({ actionId: '00000000-0000-4000-8000-000000000003',
+    idempotencyKey: secondKey, taskId: 'task-1', tool: 'twilio.call', args: secondArgs }),
+  { code: 'frost-effect-conflict' });
+  await assert.rejects(store.attempting(secondKey), { code: 'frost-effect-already-attempted' });
+  await assert.rejects(store.begin({ idempotencyKey: secondKey, tool: 'different', args: secondArgs }),
+    { code: 'frost-effect-conflict' });
+  const thirdKey = effectKey({ taskId: 'task-2', step: 'send', args: {} });
+  await store.begin({ idempotencyKey: thirdKey, taskId: 'task-2', tool: 'send', args: {} });
+  const concurrent = await Promise.allSettled([store.attempting(thirdKey), secondProcess.attempting(thirdKey)]);
+  assert.equal(concurrent.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(concurrent.filter(result => result.status === 'rejected').length, 1);
+  const restartedStore = createFrostEffectsStore(() => pool);
+  await assert.rejects(restartedStore.attempting(thirdKey), { code: 'frost-effect-in-progress' },
+    'An interrupted claim cannot be dispatched again by a new store instance');
+  await restartedStore.settle(thirdKey, 'unknown');
+  await assert.rejects(secondProcess.attempting(thirdKey), { code: 'frost-effect-unknown' });
+  await assert.rejects(store.settle(thirdKey, 'succeeded'), { code: 'frost-effect-conflict' });
+  await assert.rejects(store.attempting(thirdKey), { code: 'frost-effect-unknown' });
+  assert.equal((await store.get(thirdKey)).state, 'unknown');
+  const pendingArgs = { accountId: 'account', body: 'identical' };
+  const intent = id => ({ actionId: id, taskId: 'owner', tool: 'mail.send', args: pendingArgs,
+    guardArgs: pendingArgs, idempotencyKey: effectKey({ taskId: id, step: 'send', args: pendingArgs }) });
+  const first = intent('00000000-0000-4000-8000-000000000004');
+  const later = intent('00000000-0000-4000-8000-000000000005');
+  const claims = await Promise.allSettled([store.begin(first), secondProcess.begin(later)]);
+  assert.equal(claims.filter(item => item.status === 'fulfilled').length, 1);
+  assert.equal(claims.filter(item => item.status === 'rejected' && item.reason.code === 'frost-effect-unresolved').length, 1);
+  const winner = claims[0].status === 'fulfilled' ? first : later;
+  const loser = winner === first ? later : first;
+  await store.begin(winner);
+  await assert.rejects(store.begin({ ...winner, idempotencyKey: 'changed-key', args: { body: 'changed' },
+    guardArgs: { body: 'changed' } }), { code: 'frost-effect-conflict' });
+  await store.attempting(winner.idempotencyKey);
+  await store.settle(winner.idempotencyKey, 'unknown');
+  await assert.rejects(store.begin(loser), { code: 'frost-effect-unresolved' });
+  await store.reconcile(winner.idempotencyKey, async () => ({ confirmed: true, state: 'succeeded', externalRef: 'confirmed' }));
+  assert.equal((await store.begin(loser)).action_id, loser.actionId, 'Distinct identical actions can follow a confirmed outcome');
+  console.log('Frost effects ledger: ok');
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

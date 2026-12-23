@@ -3958,15 +3958,28 @@ app.get('/api/communication/accounts', requireAuth, async (req, res) => {
   try { res.json({ accounts: await communicationAccounts.list() }); }
   catch { communicationError({ code: 'account-list-unavailable' }); res.status(503).json({ error: 'Connected accounts could not be loaded.' }); }
 });
+const frostEffectsStore = require('./lib/frostEffects').createFrostEffectsStore(dal.getPool);
+app.use('/api/admin/communication/effects', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
+  require('./lib/frostEffectsAdmin').createFrostEffectsAdminRouter({ getPool: dal.getPool, onError: communicationError }));
+app.use('/api/communication/native/frost-effects', communicationBridge.authorizeEffects,
+  require('./lib/frostEffectsHttp').createFrostEffectsHttpRouter({
+    store: frostEffectsStore,
+    reconcileCall: require('./lib/frostEffectsHttp').createFrostCallReconciler(communicationAdministratorGateway),
+    onError: communicationError,
+  }));
 const communicationCalendarService = require('./lib/communicationCalendar').createCommunicationCalendarService({
   accounts: communicationAccounts,
   apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),
+  effects: frostEffectsStore,
 });
-const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({ accounts: communicationAccounts });
+const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({
+  accounts: communicationAccounts, effects: frostEffectsStore,
+});
 const communicationContactsJournal = require('./lib/communicationContacts').createContactsJournal(path.join(DATA_DIR, 'communication-contacts'));
 const communicationContactsService = require('./lib/communicationContacts').createContactsService({
   accounts: communicationAccounts,
   journal: communicationContactsJournal,
+  effects: frostEffectsStore,
 });
 const communicationCorpusRepository = require('./lib/communicationCorpusRepository').createCommunicationCorpusRepository(dal.getPool());
 const signalCorpusSupervisor = require('./lib/communicationMessagingSupervisor.cjs').createSignalCorpusSupervisor({
@@ -4010,6 +4023,10 @@ const communicationRouters = {
   }),
   mail: require('./lib/communicationMail').createMailRouter({
     accounts: communicationAccounts, onError: communicationError,
+    service: require('./lib/communicationMail').createMailService({
+      accounts: communicationAccounts,
+      effects: frostEffectsStore,
+    }),
     owner: req => req.communicationActor === 'openclaw' ? 'native:communication'
       : req.session?.authenticated ? req.session.username : null,
   }),
@@ -10015,7 +10032,7 @@ initData().then(async () => {
     saveValue: persistPresentationSetting,
     readCommunicationBrief: require('./lib/wakeCommunicationBrief').createWakeCommunicationBrief({
       accounts: communicationAccounts,
-      mail: require('./lib/communicationMail').createMailService({ accounts: communicationAccounts }),
+      mail: require('./lib/communicationMail').createMailService({ accounts: communicationAccounts, effects: frostEffectsStore }),
       calendar: communicationCalendarService,
       todo: communicationTodoService,
       enabled: () => productModules.isEnabled('communication'),

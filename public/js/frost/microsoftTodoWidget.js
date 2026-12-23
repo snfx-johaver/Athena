@@ -8,6 +8,11 @@ export function sortTodoTasks(tasks, sort) {
 export function createMicrosoftTodoWidget(options = {}) {
   const doc = options.document || document;
   const fetcher = options.fetch || ((url, init) => window.snfxCsrfFetch(url, init));
+  const actionId = options.randomUUID || (() => {
+    const crypto = doc.defaultView?.crypto || globalThis.crypto;
+    if (typeof crypto?.randomUUID !== 'function') throw new Error('Secure action IDs are unavailable; refresh before retrying.');
+    return crypto.randomUUID();
+  });
   const pageSurface = options.surface === 'page';
   let accountId = options.accountId || options.config?.accountId || '';
   const endpoint = () => options.endpoint || (pageSurface ? '/api/communication/todo'
@@ -290,7 +295,7 @@ export function createMicrosoftTodoWidget(options = {}) {
     notice(`Saving through ${transport}...`);
     let accepted = false;
     try {
-      const result = await request(operation);
+      const result = await request({ ...operation, requestId: operation.requestId || actionId() });
       if (!active || current !== generation) return;
       if (result.accepted !== true) throw new Error('Microsoft To Do did not confirm the change.');
       accepted = true;

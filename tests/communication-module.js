@@ -77,6 +77,39 @@ async function main() {
         return new Response(JSON.stringify({ message: 'Fixture stale grant' }), { status: 409 });
       },
     });
+    await check('effect review requires an explicit decision and never resends', async () => {
+      const { document, globals: { window } } = fixtureDom();
+      window.location = { origin: 'https://fixture.invalid' };
+      const host = document.createElement('main'); document.body.append(host);
+      const row = { action_id: '00000000-0000-4000-8000-000000000101', state: 'unknown',
+        tool: 'messaging.send', version: 'fixture-version' };
+      const requests = [];
+      const source = fs.readFileSync(path.join(__dirname, '../public/js/communication/effectsAdmin.js'), 'utf8')
+        .replace(/^export /gm, '');
+      const mount = new Function('window', source + '\nreturn mountEffectsAdmin;')(window);
+      let resolved = false;
+      mount(host, { headers: async () => ({ 'X-CSRF-Token': 'fixture' }), fetch: async (url, init) => {
+        requests.push({ url, method: init.method, body: init.body && JSON.parse(init.body) });
+        if (url.startsWith('/api/admin/communication/effects?')) return new Response(JSON.stringify({ effects: resolved ? [] : [row] }));
+        if (url.endsWith('/resolve')) { resolved = true; return new Response(JSON.stringify({ effect: {} })); }
+        return new Response(JSON.stringify({ configured: false }));
+      } });
+      await settle();
+      assert.equal(requests.filter(item => item.method === 'POST').length, 0, 'Mounting never performs a mutation');
+      const form = host.querySelectorAll('form').find(item => item.textContent.includes('Resolve effect'));
+      const note = form.querySelector('textarea'), decision = form.querySelector('select');
+      const checkbox = form.querySelector('input');
+      note.value = 'Verified provider'; decision.value = 'failed';
+      form.fire('submit'); await settle();
+      assert.equal(requests.filter(item => item.method === 'POST').length, 0);
+      checkbox.checked = true; form.fire('submit'); await settle();
+      const writes = requests.filter(item => item.method === 'POST');
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].url, `/api/admin/communication/effects/${row.action_id}/resolve`);
+      assert.equal(writes[0].body.confirmation, 'I VERIFIED THIS EFFECT IS NOT RUNNING');
+      assert.equal(writes[0].body.note, 'Verified provider');
+      assert.match(host.textContent, /No locked effects/);
+    });
     assert.equal(requests.length, 2, 'mount performs only the existing read-only status requests');
     assert.equal(host.querySelectorAll('button').every(button => button.classList.contains('btn')), true);
     const checks = host.querySelectorAll('details').find(details => details.querySelector('summary')?.textContent === 'Setup checks');
@@ -335,6 +368,71 @@ async function main() {
     app.use('/native', bridge.authorize, (req, res) => {
       authorities.push(req.communicationAuthority);
       res.json({ actor: req.communicationActor });
+    });
+    await check('effects credentials are separate and confined to their own rows', async () => {
+      const { createFrostEffectsHttpRouter } = require('../lib/frostEffectsHttp');
+      const { createFrostEffectsStore } = require('../lib/frostEffects');
+      const db = new PGlite();
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      const store = createFrostEffectsStore(() => db);
+      const values = new Map();
+      const repository = { get: async (scope, key) => values.get(scope + key),
+        set: async (scope, key, value) => values.set(scope + key, value) };
+      const bridge = createCommunicationBridge({ repository });
+      const app = express(); app.use(express.json());
+      const admitted = {};
+      app.use('/probe', bridge.authorizeEffects, (req, res) => {
+        admitted[req.effectsTool] = req.communicationAuthority;
+        res.json({ ok: true });
+      });
+      app.use('/effects', bridge.authorizeEffects, createFrostEffectsHttpRouter({ store }));
+      app.use('/native', bridge.authorize, (_req, res) => res.json({ ok: true }));
+      app.use('/admin', (req, _res, next) => { req.session = { username: 'owner' }; next(); }, bridge.admin);
+      const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      const rotate = async (path, confirmation) => {
+        const response = await fetch(origin + '/admin' + path, { method: 'POST',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmation }) });
+        assert.equal(response.status, 200);
+        return (await response.json()).token;
+      };
+      const effect = (token, input) => fetch(origin + '/effects', { method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+      try {
+        const general = await rotate('/rotate', 'ROTATE NATIVE COMMUNICATION BRIDGE');
+        const calls = await rotate('/effects/calls/rotate', 'ROTATE CALLS EFFECTS BRIDGE');
+        const messaging = await rotate('/effects/messaging/rotate', 'ROTATE MESSAGING EFFECTS BRIDGE');
+        assert.notEqual(calls, messaging);
+        assert.equal(JSON.stringify([...values.values()]).includes(calls), false);
+        assert.equal((await effect(general, { operation: 'list' })).status, 401);
+        assert.equal((await fetch(origin + '/native', { headers: { Authorization: 'Bearer ' + calls } })).status, 401);
+        const begin = (tool, actionId, key) => ({ operation: 'begin', tool, actionId, idempotencyKey: key,
+          taskId: key, argsHash: 'synthetic-hash' });
+        assert.equal((await effect(calls, begin('messaging.send', crypto.randomUUID(), 'wrong'))).status, 403);
+        assert.equal((await effect(messaging, begin('twilio.call', crypto.randomUUID(), 'wrong'))).status, 403);
+        assert.equal((await effect(calls, begin('twilio.call', crypto.randomUUID(), 'call-row'))).status, 200);
+        assert.equal((await effect(messaging, begin('messaging.send', crypto.randomUUID(), 'message-row'))).status, 200);
+        assert.equal((await effect(messaging, { operation: 'attempting', idempotencyKey: 'message-row' })).status, 200);
+        assert.equal((await effect(messaging, { operation: 'settle', idempotencyKey: 'message-row', state: 'succeeded' })).status, 403);
+        for (const operation of ['get', 'attempting', 'settle', 'reconcile']) {
+          assert.equal((await effect(calls, { operation, idempotencyKey: 'message-row', state: 'unknown' })).status, 403);
+          assert.equal((await effect(messaging, { operation, idempotencyKey: 'call-row', state: 'unknown' })).status, 403);
+        }
+        await store.attempting('call-row'); await store.settle('call-row', 'unknown');
+        await store.settle('message-row', 'unknown');
+        assert.deepEqual((await (await effect(calls, { operation: 'list' })).json()).effects.map(row => row.tool), ['twilio.call']);
+        assert.deepEqual((await (await effect(messaging, { operation: 'list' })).json()).effects.map(row => row.tool), ['messaging.send']);
+        const next = await rotate('/effects/calls/rotate', 'ROTATE CALLS EFFECTS BRIDGE');
+        assert.equal((await effect(calls, { operation: 'list' })).status, 401);
+        assert.equal((await effect(next, { operation: 'list' })).status, 200);
+        assert.equal((await effect(messaging, { operation: 'list' })).status, 200);
+        for (const token of [next, messaging]) {
+          assert.equal((await fetch(origin + '/probe', { headers: { Authorization: 'Bearer ' + token } })).status, 200);
+        }
+        await rotate('/effects/calls/rotate', 'ROTATE CALLS EFFECTS BRIDGE');
+        assert.equal(admitted['twilio.call'](), false);
+        assert.equal(admitted['messaging.send'](), true, 'Rotating calls cannot revoke an admitted messaging request');
+      } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
     });
     app.use('/admin', (req, _res, next) => { req.session = { username: 'synthetic-operator' }; next(); }, bridge.admin);
     const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });

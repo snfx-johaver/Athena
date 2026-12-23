@@ -1,6 +1,6 @@
 {
   "name": "snfx-online",
-  "version": "5.137.0",
+  "version": "5.138.0",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -29,7 +29,7 @@
     "test:home-automation": "node tests/home-automation-config.js && node tests/home-automation-backend.js --integration && node tests/home-automation-widgets.js && node tests/home-automation-ui.js && node tests/infrastructure-devices.js",
     "test:communications": "node tests/communications-native.js && npm run test:communication",
     "test:communication": "node tests/apple-integration.js && node tests/communication-contacts.js && node tests/contacts-quality.js && node tests/communication-mail.js && node tests/communication-dashboards.js && node tests/communication-calendar.js && node tests/communication-module.js && node tests/communication-messaging-supervisor.js && node tests/communication-corpus.js",
-    "test:calls": "node tests/frost-calls.js",
+    "test:calls": "node tests/frost-calls.js && npm run test:frost-effects",
     "test:keeper": "node tests/keeper-acceptance-safety.js && node tests/keeper-chat-context.js && node tests/keeper-structured-knowledge.js && node tests/keeper-extensions.js && node tests/keeper-nomic-cutover.js && node tests/keeper-vector-fingerprint-audit.js && node tests/keeper-embedding-seed.js && node tests/keeper-content-discovery.js && node tests/keeper-discovery-postgres.js && node tests/keeper-graph-sync.js && node tests/keeper-graph-rebuild.js && node tests/frost-graph-activity.js && node tests/keeper-inventory.js && node tests/keeper-inventory-sources.js && node tests/keeper-ontology.js && node tests/keeper-knowledge-projection.js && node tests/graph-explorer-ui.js",
     "ontology:export": "node scripts/export-keeper-ontology.js",
     "test:keeper:postgres": "node tests/keeper-extensions.js --postgres",
@@ -108,6 +108,7 @@
     "test:link-saves": "node tests/social-link-saves-first.js",
     "test:no-double-post": "node tests/social-no-double-post.js",
     "test:no-double-post-mutations": "node tests/social-no-double-post.mutations.js",
+    "test:frost-effects": "node tests/frost-effects.js",
     "migrate:run": "node migrate/run.js",
     "migrate:verify": "node migrate/run.js --verify",
     "migrate:phase1": "node migrate/run.js --phase 1",

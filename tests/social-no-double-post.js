@@ -129,6 +129,7 @@ const URN = 'urn:li:share:7506339933402365953';
 function makeDb(opts) {
   const o = opts || {};
   const logs = o.logs || [];
+  const effects = o.effects || new Map();
   const post = {
     id: POST_ID,
     status: 'scheduled',
@@ -150,6 +151,21 @@ function makeDb(opts) {
       const flat = String(sql).replace(/\s+/g, ' ').trim();
       this.statements.push(flat.slice(0, 70));
 
+      if (/^INSERT INTO frost_effects/i.test(flat)) {
+        if (!effects.has(params[0])) effects.set(params[0], { state: 'intended', attemptCount: 0 });
+        return { rowCount: 1, rows: [] };
+      }
+      if (/^UPDATE frost_effects/i.test(flat)) {
+        const row = effects.get(params[0]);
+        if (/SET state = 'attempting'/.test(flat)) {
+          if (!row || row.state !== 'intended' || row.attemptCount !== 0) return { rowCount: 0, rows: [] };
+          row.state = 'attempting'; row.attemptCount++;
+        } else {
+          if (!row || row.state !== 'attempting') return { rowCount: 0, rows: [] };
+          row.state = /SET state = 'unknown'/.test(flat) ? 'unknown' : 'succeeded';
+        }
+        return { rowCount: 1, rows: [{ state: row.state }] };
+      }
       if (/^SELECT \* FROM social_posts/i.test(flat)) return { rows: [{ ...post }] };
 
       if (/^SELECT (?:\*|a\.\*) FROM social_accounts/i.test(flat)) {
@@ -413,9 +429,8 @@ async function main() {
     eq(linkedin.calls.length, 1,
       'ACROSS THE ENTIRE FIVE-ATTEMPT RETRY POLICY, LINKEDIN IS POSTED TO ONCE',
       'this is the five duplicate public posts the owner must never be able to produce');
-    eq(instagram.calls.length, 5,
-      'while the platform that never succeeded is retried every time',
-      'the guard must suppress proven publishes only, not the whole job');
+    eq(instagram.calls.length, 1,
+      'an unconfirmed Instagram publish is not retried without provider reconciliation');
   }
 
   // -------------------------------------------------------------------------
@@ -930,6 +945,33 @@ async function main() {
     await queueModule.close();
   }
 
+  {
+    const { PGlite } = require('@electric-sql/pglite');
+    const pg = new PGlite();
+    try {
+      await pg.exec(fs.readFileSync(path.join(ROOT, 'migrate', '015_frost_effects.sql'), 'utf8'));
+      const db = { query: async (sql, params) => /^SELECT \* FROM social_accounts/i.test(sql.trim())
+        ? { rows: [{ id: 'fixture', access_token: 'fixture', token_expires_at: null }] }
+        : pg.query(sql, params) };
+      let sends = 0;
+      const provider = { async publishPost() {
+        const row = (await pg.query('SELECT state, attempt_count FROM frost_effects')).rows[0];
+        eq(row.state, 'attempting', 'social attempt is committed before provider I/O');
+        eq(row.attempt_count, 1, 'social first attempt is claimed exactly once');
+        sends++;
+        throw new Error('receipt lost');
+      } };
+      const post = { media_urls: [] };
+      const first = await queueModule.publishToPlatform(db, { instagram: provider }, post,
+        'instagram', 'fixture-user', POST_ID, 1, () => {}).catch(error => error);
+      ok(/receipt lost/.test(first.message), 'lost provider receipt is reported');
+      const second = await queueModule.publishToPlatform(db, { instagram: provider }, post,
+        'instagram', 'fixture-user', POST_ID, 2, () => {}).catch(error => error);
+      eq(second.code, 'frost-effect-not-runnable', 'retry with a new queue attempt cannot claim the same effect');
+      eq(sends, 1, 'unknown provider outcome is never republished');
+      eq((await pg.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown', 'unknown effect remains durable');
+    } finally { await pg.close(); }
+  }
   console.log('\n' + '\u2500'.repeat(58));
   if (fail > 0) {
     console.log('  red:');

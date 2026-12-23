@@ -17,7 +17,9 @@
       "allowedPrefixes": { "type": "array", "maxItems": 30, "items": { "type": "string", "pattern": "^\\+[1-9][0-9]{0,6}$" } },
       "blockedPrefixes": { "type": "array", "maxItems": 100, "items": { "type": "string", "pattern": "^\\+[1-9][0-9]{0,14}$" } },
       "maxCallsPerHour": { "type": "integer", "minimum": 1, "maximum": 30, "default": 5 },
-      "retentionDays": { "type": "integer", "minimum": 1, "maximum": 90, "default": 7 }
+      "retentionDays": { "type": "integer", "minimum": 1, "maximum": 90, "default": 7 },
+      "effectsBaseUrl": { "type": "string", "pattern": "^https?://[^\\s]+$" },
+      "effectsBearer": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
     }
   }
 }

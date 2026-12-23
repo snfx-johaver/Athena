@@ -19,13 +19,16 @@ function validDate(value) {
 }
 function validateRequest(input) {
   if (!object(input) || !OPERATIONS.includes(input.operation)) fail('invalid-todo-request');
+  const mutation = !['lists', 'snapshot'].includes(input.operation);
   const keys = input.operation === 'lists' ? ['operation']
     : input.operation === 'snapshot' ? ['operation', 'listId']
-      : input.operation === 'create' ? ['operation', 'listId', 'changes']
+      : input.operation === 'create' ? ['operation', 'listId', 'changes', 'requestId']
         : ['operation', 'listId', 'taskId', 'expectedRevision',
           ...(input.operation.startsWith('checklist-') && input.operation !== 'checklist-create' ? ['checklistId'] : []),
-          ...(!['delete', 'checklist-delete'].includes(input.operation) ? ['changes'] : [])];
+          ...(!['delete', 'checklist-delete'].includes(input.operation) ? ['changes'] : []), 'requestId'];
   if (Object.keys(input).some(key => !keys.includes(key))) fail('invalid-todo-request');
+  if (mutation && input.requestId !== undefined
+      && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.requestId)) fail('invalid-todo-request-id');
   if (input.operation !== 'lists' && input.listId !== undefined && !id(input.listId)) fail('invalid-list-id');
   if (!['lists', 'snapshot'].includes(input.operation) && !id(input.listId)) fail('explicit-list-required');
   if (!['lists', 'snapshot', 'create'].includes(input.operation)
@@ -265,14 +268,17 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
   return { settings, execute };
 }
 async function executeTodoOperation(input, { accessToken, defaultListId = '', fetchImpl = fetch,
-  now = Date.now, signal, assertCurrent = () => {} }) {
+  now = Date.now, signal, assertCurrent = () => {}, beforeWrite = async () => {} }) {
       validateRequest(input);
       const deadline = AbortSignal.any([AbortSignal.timeout(35000), ...(signal ? [signal] : [])]);
       let writeAttempted = false;
       async function graph(url, method = 'GET', body, allowMissing = false) {
         assertCurrent();
         deadline.throwIfAborted();
-        if (method !== 'GET') writeAttempted = true;
+        if (method !== 'GET') {
+          await beforeWrite();
+          writeAttempted = true;
+        }
         const response = await fetchImpl(url, { method, redirect: 'error', signal: deadline,
           headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json',
             Prefer: 'outlook.body-content-type="text"' }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });

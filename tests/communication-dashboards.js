@@ -176,11 +176,12 @@ test('native retained-history methods require current administrator scopes and c
   const f = engineFixture(), methods = new Map(), registrations = new Map();
   await f.engine.prepare(request, identity);
   const source = fs.readFileSync(path.join(root, 'integrations', 'openclaw', 'snfx-calls', 'index.mjs'), 'utf8')
-    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-    'isBlockedHostnameOrIp', 'requests', 'engines', source)(value => value,
+    'isBlockedHostnameOrIp', 'requests', 'engines', 'twilioReconciliation', source)(value => value,
     async () => { throw new Error('No external RPC is authorized by this fixture'); }, async () => null, () => false,
-    require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine });
+    require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine },
+    require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
   plugin.register({ pluginConfig: {}, logger: { warn() {} }, on() {}, registerTool() {},
     registerGatewayMethod(name, handler, options) { methods.set(name, handler); registrations.set(name, options.scope); },
     runtime: { config: { current: () => ({ plugins: { entries: { 'voice-call': { config: { agentId: identity.agentId } } } } }) },
@@ -331,6 +332,45 @@ test('Calls page reuses the widget transport, charts only returned records, and 
   assert.deepEqual(operations.find(row => row.operation === 'remove-local'), { operation: 'remove-local',
     conversationId, records: [{ id, revision }], confirmLocalRemoval: true });
   view.clear();
+});
+test('Calls widget locks unresolved ledger actions and displays only a verified Twilio SID', async () => {
+  const dom = domFixture();
+  const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);
+  const render = async call => {
+    const view = createCallsWidget({ document: dom.document, window: dom.globals.window,
+      surface: 'page', endpoint: '/fixture-calls', conversation: () => ({ id: identity.sessionId }),
+      fetch: async (_url, init) => {
+        const input = JSON.parse(init.body);
+        return { ok: true, json: async () => input.operation === 'readiness'
+          ? { source: 'frost-calls', ready: true, checks: [], capabilities: {} }
+          : { source: 'frost-calls', calls: [call] } };
+      } });
+    view.start(); await settle();
+    return view;
+  };
+  const unknownId = randomUUID();
+  const unknown = await render({ id: unknownId, revision: 'a'.repeat(64), request, createdAt: Date.now(),
+    phase: 'prepared', state: 'unknown', callId: null, terminal: false, report: null, durationSeconds: null,
+    ledger: { actionId: unknownId, idempotencyKey: 'b'.repeat(64), state: 'unknown',
+      externalRef: null, manualResolution: null }, error: 'This call action may already have been attempted. Do not retry it.' });
+  assert.match(unknown.element.textContent, /Ledger state · unknown/);
+  assert.equal(dom.button(unknown.element, 'Start call'), null);
+  assert.equal(dom.button(unknown.element, 'Prepare follow-up call'), null);
+  assert.equal(dom.button(unknown.element, 'Clear eligible local records').disabled, true);
+  assert.doesNotMatch(unknown.element.textContent, /Twilio Call SID/);
+  unknown.clear();
+
+  const id = randomUUID(), nativeCallId = randomUUID(), callSid = `CA${'c'.repeat(32)}`;
+  const confirmed = await render({ id, revision: 'c'.repeat(64), request, createdAt: Date.now(),
+    phase: 'started', state: 'completed', callId: nativeCallId, terminal: true,
+    startedAt: Date.now() - 3000, endedAt: Date.now(), report: null, durationSeconds: 3,
+    ledger: { actionId: id, idempotencyKey: 'd'.repeat(64), state: 'succeeded',
+      externalRef: callSid, manualResolution: null } });
+  assert.match(confirmed.element.textContent, new RegExp(`Twilio Call SID · ${callSid}`));
+  assert.match(confirmed.element.textContent, /Ledger action ID/);
+  assert.match(confirmed.element.textContent, /Ledger idempotency key/);
+  assert.doesNotMatch(confirmed.element.textContent, new RegExp(nativeCallId));
+  confirmed.clear();
 });
 test('shared Calls page browses paginated administrator history without inheriting historical live-call authority', async () => {
   const dom = domFixture(), f = engineFixture(), operations = [];
