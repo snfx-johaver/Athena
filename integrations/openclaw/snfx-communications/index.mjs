@@ -7,7 +7,7 @@ import { normalizeChannelId } from 'openclaw/plugin-sdk/channel-targets';
 import { withFileLock } from 'openclaw/plugin-sdk/file-lock';
 import { assertCaller, createAccessStore, fail, personalCaller, sameBinding } from './access.mjs';
 import { createSignalReader, HISTORY_SCHEMA, isSignalSource } from './history.mjs';
-import { createMessagingSender } from './send-policy.mjs';
+import { createMessagingSender, createMessagingEffects } from './send-policy.mjs';
 import { createMessagingSources } from './sources.mjs';
 import { createMessagingReadiness } from './readiness.mjs';
 import { createMessagingPromptHook } from './prompt.mjs';
@@ -29,33 +29,7 @@ export default definePluginEntry({
       origin: sessionDeliveryOrigin, readPage: readSessionTranscriptCatalogPage });
     const effectsBaseUrl = api.pluginConfig?.effectsBaseUrl || process.env.ATHENA_EFFECTS_BASE_URL;
     const effectsBearer = api.pluginConfig?.effectsBearer || process.env.ATHENA_EFFECTS_BEARER;
-    const effects = {
-      async request(operation, input) {
-        if (!/^https?:\/\//.test(effectsBaseUrl || '') || typeof effectsBearer !== 'string' || !effectsBearer) {
-          throw Object.assign(new Error('Frost effects PostgreSQL bridge is not configured'), { code: 'effects-bridge-unconfigured' });
-        }
-        const response = await fetch(effectsBaseUrl.replace(/\/$/, '') + '/api/communication/native/frost-effects', {
-          method: 'POST', redirect: 'error',
-          headers: { Authorization: 'Bearer ' + effectsBearer, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ operation, ...input }), signal: AbortSignal.timeout(10000),
-        });
-        let body;
-        try { body = await response.json(); } catch { throw Object.assign(new Error('effects-bridge-invalid-receipt'), { code: 'effects-bridge-invalid-receipt' }); }
-        if (!response.ok || body?.source !== 'frost-effects') {
-          throw Object.assign(new Error(body?.message || 'Frost effects PostgreSQL write was not confirmed'), {
-            code: body?.code || 'effects-write-unavailable',
-          });
-        }
-        return body.effect;
-      },
-      async begin(input) { return this.request('begin', input); },
-      async attempting(idempotencyKey) { return this.request('attempting', { idempotencyKey }); },
-      async settle(idempotencyKey, state, options = {}) {
-        return this.request('settle', { idempotencyKey, state,
-          externalRef: options.externalRef || null, lastError: options.lastError || null });
-      },
-      async get(idempotencyKey) { return this.request('get', { idempotencyKey }); },
-    };
+    const effects = createMessagingEffects({ baseUrl: effectsBaseUrl, bearer: effectsBearer });
     const send = createMessagingSender({ store, effects, getEntry, normalizeChannel: normalizeChannelId,
       sources: createMessagingSources({ api, getEntry, origin: sessionDeliveryOrigin, isSignalSource,
         channel: sessionDeliveryChannel, getConfig: getRuntimeConfig, resolveSendPolicy }) });

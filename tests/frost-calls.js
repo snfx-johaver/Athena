@@ -135,11 +135,16 @@ test('Twilio reconciliation requires exact SID or a unique number/time match', a
     row: { dispatchedAt: Date.parse('2026-12-23T12:00:00Z'), request: { telephoneNumber: '+15550009999' } },
     voiceConfig, env,
     fetchImpl: async () => ({ ok: true, json: async () => ({ calls: [
-      { sid: 'CA1', status: 'completed', from: '+15550001234', to: '+15550009999', start_time: '2026-12-23T12:01:00Z' },
-      { sid: 'CA2', status: 'completed', from: '+15550001234', to: '+15550009999', start_time: '2026-12-23T12:02:00Z' },
-    ] }) }),
+      { sid: 'CA' + '1'.repeat(32), status: 'completed', from: '+15550001234', to: '+15550009999', start_time: '2026-12-23T12:01:00Z' },
+      { sid: 'CA' + '2'.repeat(32), status: 'completed', from: '+15550001234', to: '+15550009999', start_time: '2026-12-23T12:02:00Z' },
+    ], next_page_uri: null }) }),
   });
   assert.equal(ambiguous, null);
+  const pending = await reconcileTwilioCall({
+    row: { callId: sid }, voiceConfig, env,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ sid, status: 'in-progress' }) }),
+  });
+  assert.equal(pending, null);
   const unavailable = await reconcileTwilioCall({
     row: { callId: sid }, voiceConfig: () => ({}), env: {}, fetchImpl: async () => ({ ok: false }),
   });
@@ -160,7 +165,7 @@ test('lost initiation receipt remains unknown across restart and never redials u
   assert.equal(await f.store.lookup('dial-lock'), brief.id);
   assert.equal(f.initiations(), 1, 'unconfirmed reconciliation never initiates another call');
   const confirmed = fixture({ lostReceipt: true,
-    reconcileEvidence: { confirmed: true, externalRef: f.callId, state: 'succeeded' } });
+    reconcileEvidence: { confirmed: true, externalRef: 'CA' + 'a'.repeat(32), state: 'succeeded' } });
   const confirmedBrief = await confirmed.engine.prepare(request, identity);
   await assert.rejects(confirmed.engine.start(confirmedBrief.id, confirmedBrief.revision, identity), /connection lost/);
   const settled = await confirmed.build().reconcile(confirmedBrief.id, confirmedBrief.revision, identity);
@@ -223,10 +228,11 @@ test('native RPC failures retain only a stock Twilio error code, not private pro
     let execute, reply;
     const warnings = [];
     const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-      'isBlockedHostnameOrIp', 'requests', 'engines', source)(value => value,
+      'isBlockedHostnameOrIp', 'requests', 'engines', 'twilioReconciliation', source)(value => value,
       async () => ({ ok: false, error: { code: 'UNAVAILABLE', message } }),
       async () => ({ provider: {} }), () => false,
-      require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine });
+      require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine },
+      require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
     plugin.register({
       pluginConfig: {}, logger: { warn: value => warnings.push(value) }, on() {}, registerTool() {},
       registerGatewayMethod(name, handler) { if (name === 'snfx.calls.execute') execute = handler; },
@@ -315,7 +321,7 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   const calls = [];
   let current = true, retiredSession = false, retireDuringRead = false;
   const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-    'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', source)(value => value,
+    'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation', source)(value => value,
     () => { throw new Error('authenticated RPC-only dispatcher called from a tool'); },
     async () => ({ provider: {} }), () => false, requests,
     require('../integrations/openclaw/snfx-calls/engine.cjs'), async (method, options, params, authority) => {
@@ -329,7 +335,7 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
         return { session: { key: identity.sessionKey, sessionId: retiredSession ? 'retired' : identity.sessionId } };
       }
       return f.engineRpc(method, params);
-    });
+    }, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
   Object.assign(config.plugins.entries['voice-call'].config, { agentId: identity.agentId, fromNumber: request.telephoneNumber });
   plugin.register({
@@ -363,6 +369,103 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   current = false;
   await assert.rejects(tool.execute('fixture', { operation: 'prepare', request }), /retired invocation/);
   globalThis.fetch = originalFetch;
+});
+test('packaged call runtime uses the authenticated effects route and blocks incomplete Twilio reconciliation', async () => {
+  const express = require('express');
+  const { PGlite } = require('@electric-sql/pglite');
+  const { createHash } = require('node:crypto');
+  const { createCommunicationBridge } = require('../lib/communicationBridge');
+  const { createFrostEffectsHttpRouter } = require('../lib/frostEffectsHttp');
+  const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  let unavailable = false;
+  const effects = createFrostEffectsStore(() => ({ query: (...args) => {
+    if (unavailable) throw new Error('isolated database unavailable');
+    return db.query(...args);
+  } }));
+  const bearer = 'b'.repeat(43), tokenHash = createHash('sha256').update(bearer).digest('hex');
+  const bridge = createCommunicationBridge({ repository: { get: async () => ({ tokenHash }) } });
+  const app = express(); app.use(express.json());
+  app.use('/api/communication/native/frost-effects', bridge.authorize, createFrostEffectsHttpRouter({ store: effects }));
+  const server = await new Promise(resolve => {
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const originalFetch = globalThis.fetch, sid = 'CA' + 'b'.repeat(32);
+  let twilioStatus = 'in-progress', nextPage = '/next', dispatches = 0, factory, execute;
+  const f = fixture();
+  const voice = { fromNumber: '+15550005678', twilio: { accountSid: 'AC' + 'a'.repeat(32), authToken: 'fixture' } };
+  globalThis.fetch = async (target, options) => {
+    if (String(target).startsWith('https://api.twilio.com/')) return new Response(JSON.stringify({
+      calls: [{ sid, status: twilioStatus, from: voice.fromNumber, to: request.telephoneNumber,
+        start_time: new Date().toISOString() }], next_page_uri: nextPage,
+    }), { status: 200 });
+    assert(String(target).startsWith(url), 'No external network is permitted in this test');
+    return originalFetch(target, options);
+  };
+  try {
+    const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
+      .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
+    const call = async (method, _options, params) => {
+      if (method === 'sessions.describe') return { session: { key: identity.sessionKey, sessionId: identity.sessionId } };
+      if (method === 'voicecall.initiate') {
+        const result = await db.query('SELECT state, attempt_count FROM frost_effects');
+        assert.deepEqual(result.rows.map(row => [row.state, row.attempt_count]), [['attempting', 1]]);
+        dispatches++;
+      }
+      return f.engineRpc(method, params);
+    };
+    const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
+      'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation', source)(
+      value => value, async (method, params) => ({ ok: true, payload: await call(method, null, params) }),
+      async () => ({ provider: {} }), () => false, require('../integrations/openclaw/snfx-calls/request.cjs'),
+      { createCallEngine }, call, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
+    const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
+    Object.assign(config.plugins.entries['voice-call'].config, voice, { agentId: identity.agentId });
+    plugin.register({ pluginConfig: { ...f.config, effectsBaseUrl: url, effectsBearer: bearer },
+      logger: { warn() {} }, on() {}, registerTool(value) { factory = value.create; },
+      registerGatewayMethod(name, handler) { if (name === 'snfx.calls.execute') execute = handler; },
+      runtime: { config: { current: () => config }, state: { openKeyedStoreV2: () => f.store } } });
+    const tool = factory({ ...identity, assertInvocationCurrent() {} });
+    const brief = (await tool.execute('prepare', { operation: 'prepare', request })).structuredContent;
+    await tool.execute('start', { operation: 'start', id: brief.id, revision: brief.revision });
+    assert.equal(dispatches, 1);
+    assert.equal(await f.store.lookup('dial-lock'), brief.id);
+    const reconcile = async () => {
+      let result;
+      await execute({ params: { operation: 'reconcile', identity, id: brief.id, revision: brief.revision,
+        carrierVerifiedEnded: true }, client: { connect: { role: 'operator', scopes: ['operator.write'] } },
+      hasCurrentClientAuthority: () => true, respond(ok, payload, error) { result = { ok, payload, error }; } });
+      return result;
+    };
+    assert.equal((await reconcile()).ok, false);
+    assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
+    assert.equal(await f.store.lookup('dial-lock'), brief.id);
+    twilioStatus = 'completed';
+    assert.equal((await reconcile()).ok, false, 'A next page prevents a uniqueness claim');
+    assert.equal(await f.store.lookup('dial-lock'), brief.id);
+    nextPage = null;
+    assert.equal((await reconcile()).ok, true);
+    const row = (await db.query('SELECT state, external_ref FROM frost_effects')).rows[0];
+    assert.equal(row.state, 'succeeded'); assert.equal(row.external_ref, sid);
+    assert.equal(await f.store.lookup('dial-lock'), undefined);
+    assert.equal(dispatches, 1, 'Reconciliation never redials');
+    const response = await originalFetch(url + '/api/communication/native/frost-effects', {
+      method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'settle', idempotencyKey: (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key,
+        state: 'failed' }),
+    });
+    assert.equal(response.status, 502);
+    const second = (await tool.execute('prepare-2', { operation: 'prepare', request })).structuredContent;
+    unavailable = true;
+    await assert.rejects(tool.execute('start-2', { operation: 'start', id: second.id, revision: second.revision }));
+    assert.equal(dispatches, 1, 'Database failure blocks provider dispatch');
+  } finally {
+    globalThis.fetch = originalFetch;
+    await new Promise(resolve => server.close(resolve));
+    await db.close();
+  }
 });
 test('Calls contact picker loads all provider pages, chooses an exact number and only drafts or prefills', async () => {
   const dom = fixtureDom();

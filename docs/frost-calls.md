@@ -7,6 +7,14 @@ continuity, transcripts and requester reports in the **existing Gateway**.
 stock RPC/report data into the authenticated widget. No Twilio SDK, carrier
 webhook or audio proxy runs in Athena.
 
+The companion requires the private Athena effects bridge URL and bearer in
+`effectsBaseUrl` and `effectsBearer` (or `ATHENA_EFFECTS_BASE_URL` and
+`ATHENA_EFFECTS_BEARER` in the Gateway's private environment). Without a
+confirmed PostgreSQL attempt, it refuses to dial. A call retains its admission
+lock until a terminal Twilio result is uniquely verified; unavailable,
+nonterminal or incomplete provider evidence leaves the outcome unknown.
+Never redial an unknown call. The native call UUID is not a Twilio Call SID.
+
 ## Opt-in setup
 
 Confirm the **existing** Gateway, Frost agent and selected services first.

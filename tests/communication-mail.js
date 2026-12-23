@@ -81,6 +81,30 @@ test('concurrent sends admit only one reviewed dispatch and changed credentials 
   assert.equal(sent, 1);
 });
 
+test('RSVP persists before dispatch and unknown responses cannot be replayed', async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const db = new PGlite();
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+    const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
+    const accounts = { withAccount: async (_id, _capability, run) => run(account), list: async () => [] };
+    let calls = 0;
+    const providers = { microsoft: { capabilities: { rsvp: true }, execute: async () => {
+      const rows = await db.query("SELECT state FROM frost_effects WHERE state = 'attempting'");
+      assert.equal(rows.rows.length, 1);
+      calls++;
+      throw new Error('response lost');
+    } } };
+    const service = createMailService({ accounts, providers, effects });
+    const input = mailInput('rsvp', { messageId: 'invitation-1', response: 'accept', revision: '"rev"', confirmed: true });
+    await assert.rejects(service.execute(input, context), { code: 'mail-write-unconfirmed-do-not-retry' });
+    assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
+    await assert.rejects(service.execute(input, context), { code: 'frost-effect-unknown' });
+    assert.equal(calls, 1);
+  } finally { await db.close(); }
+});
+
 test('Microsoft requires verified personal tenant before any network call', async () => {
   let requests = 0;
   const providers = createMailProviders({ fetchImpl: async () => { requests++; throw new Error('must not fetch'); } });

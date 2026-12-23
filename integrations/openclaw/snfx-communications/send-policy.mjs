@@ -14,6 +14,34 @@ const exactId = input => {
   return input.draftId;
 };
 
+export function createMessagingEffects({ baseUrl, bearer, fetchImpl = globalThis.fetch }) {
+  async function request(operation, input) {
+    if (!/^https?:\/\//.test(baseUrl || '') || typeof bearer !== 'string' || !bearer) {
+      throw Object.assign(new Error('Frost effects PostgreSQL bridge is not configured'), { code: 'effects-bridge-unconfigured' });
+    }
+    const response = await fetchImpl(baseUrl.replace(/\/$/, '') + '/api/communication/native/frost-effects', {
+      method: 'POST', redirect: 'error',
+      headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation, ...input }), signal: AbortSignal.timeout(10000),
+    });
+    let body;
+    try { body = await response.json(); } catch { throw Object.assign(new Error('effects-bridge-invalid-receipt'), { code: 'effects-bridge-invalid-receipt' }); }
+    if (!response.ok || body?.source !== 'frost-effects') {
+      throw Object.assign(new Error(body?.message || 'Frost effects PostgreSQL write was not confirmed'), {
+        code: body?.code || 'effects-write-unavailable',
+      });
+    }
+    return body.effect;
+  }
+  return {
+    begin: input => request('begin', input),
+    attempting: idempotencyKey => request('attempting', { idempotencyKey }),
+    settle: (idempotencyKey, state, options = {}) => request('settle', { idempotencyKey, state,
+      externalRef: options.externalRef || null, lastError: options.lastError || null }),
+    get: idempotencyKey => request('get', { idempotencyKey }),
+  };
+}
+
 export function createMessagingSender({ store, effects = null, getEntry, sources, now = Date.now,
   consumeTimeoutMs = 2000, normalizeChannel }) {
   const approvals = new Map();
@@ -140,7 +168,7 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
         if (live.state.revision !== draft.grantRevision || draft.expiresAt <= now()
             || sources.describe(draft.channel, context, live.grant).hash !== draft.sourceHash) fail('message-approval-stale');
       };
-      let prepared;
+      let prepared, attempted = false;
       const effectArgs = { draftId: id, channel: draft.channel, recipient: draft.recipient, message: draft.message };
       const effectKeyValue = digest(['messaging.send', draft.channel, draft.recipient, draft.message, id]);
       try {
@@ -159,6 +187,7 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
             args: effectArgs,
           });
           await effects.attempting(effectKeyValue);
+          attempted = true;
         }
         // This is the tool's own awaited execution boundary, not a best-effort hook.
         const dispatchReceipt = await prepared.dispatch(check);
@@ -168,11 +197,13 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
         return { status: 'dispatched', channel: draft.channel, attemptId: id, receipt: 'source-accepted',
           retryAllowed: false };
       } catch (error) {
-        if (effects) {
-          if (!['effects-bridge-unconfigured', 'effects-write-unavailable', 'effects-bridge-invalid-receipt'].includes(error.code)) {
+        if (effects && attempted) {
+          try {
             await effects.settle(effectKeyValue, 'unknown', {
               lastError: 'Messaging dispatch outcome was not confirmed',
-            }).catch(() => {});
+            });
+          } catch (settlementError) {
+            throw new AggregateError([error, settlementError], 'Messaging outcome and ledger settlement are unconfirmed');
           }
         }
         throw error;

@@ -176,11 +176,12 @@ test('native retained-history methods require current administrator scopes and c
   const f = engineFixture(), methods = new Map(), registrations = new Map();
   await f.engine.prepare(request, identity);
   const source = fs.readFileSync(path.join(root, 'integrations', 'openclaw', 'snfx-calls', 'index.mjs'), 'utf8')
-    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-    'isBlockedHostnameOrIp', 'requests', 'engines', source)(value => value,
+    'isBlockedHostnameOrIp', 'requests', 'engines', 'twilioReconciliation', source)(value => value,
     async () => { throw new Error('No external RPC is authorized by this fixture'); }, async () => null, () => false,
-    require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine });
+    require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine },
+    require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
   plugin.register({ pluginConfig: {}, logger: { warn() {} }, on() {}, registerTool() {},
     registerGatewayMethod(name, handler, options) { methods.set(name, handler); registrations.set(name, options.scope); },
     runtime: { config: { current: () => ({ plugins: { entries: { 'voice-call': { config: { agentId: identity.agentId } } } } }) },

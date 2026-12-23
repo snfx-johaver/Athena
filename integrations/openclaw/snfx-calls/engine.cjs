@@ -2,7 +2,7 @@
 
 const { randomUUID, createHash } = require('node:crypto');
 const { UUID, validateRequest, toBrief, allowDestination, APPROVALS, fail } = require('./request.cjs');
-const { effectKey } = require('../../../lib/frostEffects');
+const { effectKey, argsHash } = require('./effect-key.cjs');
 const TERMINAL = new Set(['completed', 'hangup-user', 'hangup-bot', 'timeout', 'error', 'failed', 'no-answer', 'busy', 'voicemail']);
 const STATES = new Set(['initiated', 'ringing', 'answered', 'active', 'speaking', 'listening', ...TERMINAL]);
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -69,6 +69,19 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
   }
   const matches = (row, identity) => row && row.sessionKey === identity.sessionKey && row.sessionId === identity.sessionId
     && row.agentId === identity.agentId;
+  async function markUnknown(key, lastError) {
+    const effect = await effects.get(key);
+    if (effect?.state === 'unknown') return;
+    if (effect?.state !== 'attempting') fail('call-ledger-conflict', 'Call ledger state could not be confirmed.', 409);
+    await effects.settle(key, 'unknown', { lastError });
+  }
+  async function settleEvidence(key, evidence) {
+    const effect = await effects.get(key);
+    if (effect?.state === evidence.state && effect.external_ref === evidence.externalRef) return;
+    if (!['attempting', 'unknown'].includes(effect?.state)) fail('call-ledger-conflict', 'Call ledger state could not be confirmed.', 409);
+    await effects.settle(key, evidence.state, { externalRef: evidence.externalRef,
+      lastError: evidence.lastError || null, expectedState: effect.state });
+  }
   async function owned(id, identity) {
     if (!UUID.test(id || '')) fail('invalid-call-id', 'Choose a call from this conversation.');
     const observation = await store.observe(id);
@@ -116,13 +129,16 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
         idempotencyKey: effectKeyValue,
         taskId: id,
         tool: 'twilio.call',
-        args: effectArgs,
+        argsHash: argsHash(effectArgs),
       });
       await effects.attempting(effectKeyValue);
     }
     // Atomic global admission is retained across restarts and uncertain RPC receipts.
     // Never expire/replay an unknown dial; an operator must reconcile it explicitly.
-    if (!await store.registerIfAbsent('dial-lock', id)) fail('call-dispatch-unknown', 'Another call initiation is reserved or unresolved. Refresh or inspect native status.', 409);
+    if (!await store.registerIfAbsent('dial-lock', id)) {
+      if (effects) await effects.settle(effectKeyValue, 'failed', { lastError: 'Call admission was not acquired' });
+      fail('call-dispatch-unknown', 'Another call initiation is reserved or unresolved. Refresh or inspect native status.', 409);
+    }
     const dispatched = { ...row, phase: 'dispatching', dispatchedAt: now(),
       callSessionKey: `agent:${identity.agentId}:voice:athena:${id}` };
     try {
@@ -142,6 +158,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       if (!await store.deleteIfEqual('dial-lock', id)) {
         fail('call-dispatch-unknown', 'Call preparation failed and its admission lock could not be released.', 502);
       }
+      if (effects) await effects.settle(effectKeyValue, 'failed', { lastError: 'Call admission failed before dispatch' });
       throw error;
     }
     let result;
@@ -162,13 +179,9 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       });
       fail('call-dispatch-unknown', 'Call initiation was not confirmed. Do not redial; inspect native call status.', 502);
     }
-    if (effects) await effects.settle(effectKeyValue, 'attempting', {
-      externalRef: result.callId,
-      lastError: null,
-    });
     const current = await store.observe(id);
     await change(id, current, { ...dispatched, phase: 'started', callId: result.callId });
-    if (!await store.deleteIfEqual('dial-lock', id)) fail('call-dispatch-unknown', 'The call started but its admission lock could not be released. Inspect native status.', 502);
+    if (!effects && !await store.deleteIfEqual('dial-lock', id)) fail('call-dispatch-unknown', 'The call started but its admission lock could not be released. Inspect native status.', 502);
     return snapshotOne({ ...dispatched, phase: 'started', callId: result.callId }, identity);
   }
   async function history(row, assertAllowed = () => {}) {
@@ -199,10 +212,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
         const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
           message: row.request.openingMessage, brief: toBrief(row.request) };
         const key = effectKey({ taskId: row.id, step: 'voicecall.initiate', args: effectArgs });
-        await effects.settle(key, 'unknown', {
-          externalRef: row.callId || null,
-          lastError: 'Native call status could not confirm the Twilio call outcome',
-        });
+        await markUnknown(key, 'Native call status could not confirm the Twilio call outcome');
       }
       return { ...view(row), state: 'unknown', error: 'Native call status is unavailable. No redial is authorized.',
         transcript: [], transcriptComplete: false };
@@ -211,20 +221,26 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       const observation = await owned(row.id, identity);
       const terminalCall = { callId: row.callId, state: call.state, startedAt: call.startedAt,
         ...(Number.isFinite(call.endedAt) ? { endedAt: call.endedAt } : {}) };
-      await change(row.id, observation, { ...observation.value, terminalCall });
       if (effects) {
         const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
           message: row.request.openingMessage, brief: toBrief(row.request) };
         const key = effectKey({ taskId: row.id, step: 'voicecall.initiate', args: effectArgs });
-        const terminalFailed = ['error', 'failed', 'no-answer', 'busy', 'voicemail'].includes(call.state);
-        await effects.settle(key, terminalFailed ? 'failed' : 'succeeded', {
-          externalRef: row.callId,
-          lastError: terminalFailed ? `Carrier call ended in ${call.state}` : null,
-        });
+        const evidence = await reconcileCall?.(row);
+        if (!evidence?.confirmed || !/^CA[0-9a-f]{32}$/i.test(evidence.externalRef || '')
+            || !['succeeded', 'failed'].includes(evidence.state)) {
+          await markUnknown(key, 'Twilio call outcome could not be confirmed');
+          return { ...view(row, call), state: 'unknown',
+            error: 'Twilio outcome is unconfirmed. No redial is authorized.', transcript: [], transcriptComplete: false };
+        }
+        await settleEvidence(key, evidence);
+      }
+      await change(row.id, observation, { ...observation.value, terminalCall });
+      if (effects && await store.lookup('dial-lock') === row.id && !await store.deleteIfEqual('dial-lock', row.id)) {
+        fail('call-dispatch-unknown', 'The verified call lock could not be released.', 502);
       }
       row = (await owned(row.id, identity)).value;
     }
-    if (row.phase === 'started' && await store.lookup('dial-lock') === row.id
+    if (!effects && row.phase === 'started' && await store.lookup('dial-lock') === row.id
         && !await store.deleteIfEqual('dial-lock', row.id) && await store.lookup('dial-lock') === row.id) {
       fail('call-dispatch-unknown', 'The confirmed call still holds an admission lock. Refresh native status.', 502);
     }
@@ -291,37 +307,32 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
   async function reconcile(id, revision, identity) {
     const observation = await owned(id, identity);
     const row = observation.value;
-    if (!['dispatching', 'reconciled'].includes(row.phase) || row.revision !== revision) fail('call-review-conflict', 'Only an unresolved initiation can be reconciled.', 409);
+    if (!['dispatching', 'started'].includes(row.phase) || row.revision !== revision) fail('call-review-conflict', 'Only an unresolved initiation can be reconciled.', 409);
     let evidence = null;
     if (typeof reconcileCall === 'function') {
       try { evidence = await reconcileCall(row); } catch { evidence = null; }
     }
-    if (!evidence?.confirmed || typeof evidence.externalRef !== 'string' || !evidence.externalRef) {
+    if (!evidence?.confirmed || !/^CA[0-9a-f]{32}$/i.test(evidence.externalRef || '')
+        || !['succeeded', 'failed'].includes(evidence.state)) {
       if (effects) {
         const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
           message: row.request.openingMessage, brief: toBrief(row.request) };
         const key = effectKey({ taskId: id, step: 'voicecall.initiate', args: effectArgs });
-        await effects.settle(key, 'unknown', {
-          externalRef: row.callId || null,
-          lastError: 'Twilio reconciliation lacked a unique confirmed Call SID',
-        });
+        await markUnknown(key, 'Twilio reconciliation lacked a unique confirmed Call SID');
       }
       fail('call-reconciliation-unconfirmed', 'Twilio reconciliation lacked a unique confirmed Call SID. No redial is authorized.', 502);
     }
-    await change(id, observation, { ...row, phase: 'reconciled', reconciledAt: now() });
     if (effects) {
       const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
         message: row.request.openingMessage, brief: toBrief(row.request) };
       const key = effectKey({ taskId: id, step: 'voicecall.initiate', args: effectArgs });
-      await effects.settle(key, evidence.state === 'failed' ? 'failed' : 'succeeded', {
-        externalRef: evidence.externalRef,
-        lastError: evidence.lastError || null,
-      });
+      await settleEvidence(key, evidence);
     }
     const lock = await store.lookup('dial-lock');
     if (lock === id && !await store.deleteIfEqual('dial-lock', id)) {
       fail('call-dispatch-unknown', 'Call reconciliation could not release its admission lock.', 502);
     }
+    await change(id, observation, { ...row, phase: 'reconciled', reconciledAt: now() });
     return view({ ...row, phase: 'reconciled' });
   }
   function retainedScope() {

@@ -19,11 +19,11 @@ function reconcileTwilioCall({ row, voiceConfig, fetchImpl = globalThis.fetch, e
     try { return await response.json(); } catch { return null; }
   }
   function evidence(record) {
-    if (!record?.sid) return null;
+    if (!/^CA[0-9a-f]{32}$/i.test(record?.sid || '')) return null;
     if (TERMINAL_SUCCESS.has(record.status)) {
       return { confirmed: true, externalRef: record.sid, state: 'succeeded' };
     }
-    if (TERMINAL_FAILURE.has(record.status) || record.status === 'completed') {
+    if (TERMINAL_FAILURE.has(record.status)) {
       return { confirmed: true, externalRef: record.sid, state: 'failed',
         lastError: `Twilio status ${record.status}` };
     }
@@ -31,13 +31,15 @@ function reconcileTwilioCall({ row, voiceConfig, fetchImpl = globalThis.fetch, e
   }
   async function run() {
     try {
-      if (row.callId) {
+      const sid = /^CA[0-9a-f]{32}$/i.test(row.twilioSid || '') ? row.twilioSid
+        : /^CA[0-9a-f]{32}$/i.test(row.callId || '') ? row.callId : null;
+      if (sid) {
         const response = await fetchImpl(
-          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Calls/${encodeURIComponent(row.callId)}.json`,
+          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Calls/${encodeURIComponent(sid)}.json`,
           { headers: { Authorization: authorization }, redirect: 'error', signal: AbortSignal.timeout(10000) }
         );
         const record = await read(response);
-        return record?.sid === row.callId ? evidence(record) : null;
+        return record?.sid === sid ? evidence(record) : null;
       }
       const from = voice.fromNumber || env.TWILIO_FROM_NUMBER || '';
       const to = row.request?.telephoneNumber || '';
@@ -52,6 +54,7 @@ function reconcileTwilioCall({ row, voiceConfig, fetchImpl = globalThis.fetch, e
         { headers: { Authorization: authorization }, redirect: 'error', signal: AbortSignal.timeout(10000) }
       );
       const result = await read(response);
+      if (!result || result.next_page_uri !== null) return null;
       const exact = Array.isArray(result?.calls) ? result.calls.filter(record =>
         record.from === from && record.to === to
         && Number.isFinite(Date.parse(record.start_time || ''))
