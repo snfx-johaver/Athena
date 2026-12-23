@@ -15,7 +15,7 @@ const request = { objective: 'Ask about appointment availability', destinationNa
   telephoneNumber: '+15550001234', category: 'availability',
   openingMessage: 'Hello, I am Frost, an AI assistant. May I ask about appointments?' };
 function fixture(options = {}) {
-  const rows = new Map(); let version = 0; let initiations = 0; let summaries = 0; let states = [];
+  const rows = new Map(); const effectRows = new Map(); let version = 0; let initiations = 0; let summaries = 0; let states = [];
   let activeCalls = []; let callState = 'active';
   const callId = randomUUID();
   const store = {
@@ -65,10 +65,33 @@ function fixture(options = {}) {
     throw new Error(`Unexpected RPC ${method}`);
   }
   const config = { allowedNumbers: [request.telephoneNumber], maxCallsPerHour: 2, retentionDays: 7 };
-  const build = () => createCallEngine({ store, config, rpc, readiness: async () => ({ ready: !options.notReady }),
+  const effects = {
+    async begin(input) {
+      effectRows.set(input.idempotencyKey, { ...input, state: 'intended', externalRef: null, attemptCount: 0 });
+      return effectRows.get(input.idempotencyKey);
+    },
+    async attempting(key) {
+      const row = effectRows.get(key);
+      if (row?.state === 'unknown') throw Object.assign(new Error('Unknown effects must be reconciled before retry'), { code: 'frost-effect-unknown' });
+      if (row?.state === 'succeeded') return row;
+      if (!row || row.state === 'attempting') throw Object.assign(new Error('Effect is in progress'), { code: 'frost-effect-in-progress' });
+      effectRows.set(key, { ...row, state: 'attempting', attemptCount: row.attemptCount + 1 });
+      return effectRows.get(key);
+    },
+    async settle(key, state, options = {}) {
+      const row = effectRows.get(key);
+      if (!row) return null;
+      const updated = { ...row, state, externalRef: options.externalRef || row.externalRef,
+        lastError: options.lastError || null };
+      effectRows.set(key, updated);
+      return updated;
+    },
+    async get(key) { return effectRows.get(key) || null; },
+  };
+  const build = () => createCallEngine({ store, effects, config, rpc, readiness: async () => ({ ready: !options.notReady }),
     summarize: async () => { summaries++; return { outcome: 'unavailable', summary: 'No appointments were offered.' }; },
     consulting: () => !!options.consulting });
-  return { engine: build(), build, store, rows, callId, config, engineRpc: rpc, initiations: () => initiations, summaries: () => summaries,
+  return { engine: build(), build, store, rows, effectRows, effects, callId, config, engineRpc: rpc, initiations: () => initiations, summaries: () => summaries,
     setState(value) { callState = value; }, setActive(value) { activeCalls = value; }, states: () => states };
 }
 test('typed briefs reject consequential omissions, invalid dates, unsafe numbers and oversized upstream input', () => {
@@ -95,6 +118,9 @@ test('concurrent starts admit exactly one dial and later replay reads the receip
     f.engine.start(brief.id, brief.revision, identity)]);
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
   assert.equal(f.initiations(), 1);
+  const effect = [...f.effectRows.values()][0];
+  assert.equal(effect.state, 'attempting');
+  assert.equal(effect.externalRef, f.callId);
   const replay = await f.engine.start(brief.id, brief.revision, identity);
   assert.equal(replay.callId, f.callId); assert.equal(f.initiations(), 1);
   assert.equal(await f.store.lookup('dial-lock'), undefined);
@@ -116,10 +142,27 @@ test('readiness, ownership, revision, concurrency and hourly limits fail before 
   await assert.rejects(ready.engine.start(c.id, c.revision, identity), /hourly/);
   assert.equal(ready.initiations(), 2);
 });
+test('call effects runtime bridge is installed and canonical sync is bounded', () => {
+  const indexSource = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8');
+  const engineSource = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/engine.cjs'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  assert.match(indexSource, /namespace: 'frost-effects'/);
+  assert.match(indexSource, /effects,\s*\n\s*historyAgentId/, 'createCallEngine receives the runtime effects store');
+  assert.match(indexSource, /snfx\.calls\.effects/);
+  assert.match(indexSource, /carrierVerified !== true/);
+  assert.match(engineSource, /Call initiation returned without a confirmed Call SID/);
+  assert.match(engineSource, /never redial|Do not redial|No redial/);
+  assert.match(serverSource, /syncNativeCallEffects/);
+  assert.match(serverSource, /INSERT INTO frost_effects/);
+  assert.match(serverSource, /60000/);
+});
 test('lost initiation receipt remains unknown across restart and never redials until explicit carrier reconciliation', async () => {
   const f = fixture({ lostReceipt: true });
   const brief = await f.engine.prepare(request, identity);
   await assert.rejects(f.engine.start(brief.id, brief.revision, identity), /connection lost/);
+  const lostEffect = [...f.effectRows.values()][0];
+  assert.equal(lostEffect.state, 'unknown');
+  await assert.rejects(f.effects.attempting(lostEffect.idempotencyKey), { code: 'frost-effect-unknown' });
   const restarted = f.build();
   const current = await restarted.start(brief.id, brief.revision, identity);
   assert.equal(current.state, 'unknown'); assert.equal(f.initiations(), 1);
@@ -144,6 +187,9 @@ test('native completion is not booking success; matching stock reports alone sup
   await g.engine.start(prepared.id, prepared.revision, identity); g.setState('completed');
   const report = await g.engine.detail(prepared.id, identity);
   assert.equal(report.report.outcome, 'unavailable');
+  const completedEffect = [...g.effectRows.values()][0];
+  assert.equal(completedEffect.state, 'succeeded');
+  assert.equal(completedEffect.externalRef, g.callId);
   assert.deepEqual(report.transcript, ['Assistant: Hello.', 'Callee: Nothing available.']);
   await g.engine.detail(prepared.id, identity); assert.equal(g.summaries(), 1, 'no repeated inference per completed call');
   const h = fixture({ wrongHistoryIdentity: true }); const other = await h.engine.prepare(request, identity);
@@ -177,7 +223,7 @@ test('authenticated browser receipts reject extra secret fields at every provide
 });
 test('native RPC failures retain only a stock Twilio error code, not private provider details', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
-    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   for (const [message, expected] of [
     ['Twilio API error: 400 Account not allowed to call +15550001234 provider-private-detail '
       + '(Twilio error 21215: https://www.twilio.com/docs/api/errors/21215)', 'twilio-21215'],
@@ -190,16 +236,20 @@ test('native RPC failures retain only a stock Twilio error code, not private pro
     let execute, reply;
     const warnings = [];
     const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-      'isBlockedHostnameOrIp', 'requests', 'engines', source)(value => value,
+      'isBlockedHostnameOrIp', 'requests', 'engines', 'createHash', source)(value => value,
       async () => ({ ok: false, error: { code: 'UNAVAILABLE', message } }),
       async () => ({ provider: {} }), () => false,
-      require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine });
+      require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine },
+      require('node:crypto').createHash);
     plugin.register({
       pluginConfig: {}, logger: { warn: value => warnings.push(value) }, on() {}, registerTool() {},
       registerGatewayMethod(name, handler) { if (name === 'snfx.calls.execute') execute = handler; },
       runtime: { config: { current: () => ({ plugins: { entries: { 'voice-call': {
         config: { agentId: identity.agentId },
-      } } } }) } },
+      } } } }) },
+        state: { openKeyedStoreV2: () => ({ entries: async () => [], registerIfAbsent: async () => true,
+          observe: async () => ({ value: undefined, comparison: '0' }),
+          compareAndApply: async () => ({ status: 'applied' }) }) } },
     });
     await execute({
       params: { operation: 'snapshot', identity },
@@ -273,13 +323,13 @@ test('Calls route exposes safe actionable readiness and owning-agent errors', as
 });
 test('external Calls tool prepares through caller-bound SDK admission and cannot start a call', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
-    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
   const f = fixture(); let factory;
   const calls = [];
   let current = true, retiredSession = false, retireDuringRead = false;
   const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-    'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', source)(value => value,
+    'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'createHash', source)(value => value,
     () => { throw new Error('authenticated RPC-only dispatcher called from a tool'); },
     async () => ({ provider: {} }), () => false, requests,
     require('../integrations/openclaw/snfx-calls/engine.cjs'), async (method, options, params, authority) => {
@@ -293,7 +343,7 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
         return { session: { key: identity.sessionKey, sessionId: retiredSession ? 'retired' : identity.sessionId } };
       }
       return f.engineRpc(method, params);
-    });
+    }, require('node:crypto').createHash);
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
   Object.assign(config.plugins.entries['voice-call'].config, { agentId: identity.agentId, fromNumber: request.telephoneNumber });
   plugin.register({
