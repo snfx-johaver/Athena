@@ -52,12 +52,13 @@ const integrations = { ...openclawInstall, openclawEnabled: true, hermesEnabled:
 for (const provider of ['local', 'openai', 'anthropic', 'hermes']) {
   assert.equal(context.isChatProviderUsable(provider, integrations), false);
 }
-// v5.122.0: the native Chat route has no provider gate; it always binds to frost-mind.
+// The native Chat route has no provider gate; it always binds to Frost.
 const chatRoute = server.slice(server.indexOf("app.post('/api/ai/chat'"),
   server.indexOf("app.post('/api/frost/voice/events'"));
 assert.ok(chatRoute.length > 200, 'Extract actual native chat route');
 assert.doesNotMatch(chatRoute, /'provider' in req\.body|req\.body\??\.provider|isChatProviderUsable/);
-assert.match(chatRoute, /agentId: 'frost-mind'/);const selectionBegin = client.indexOf('        interactionMode = window.SNFXNativeAgentModeEnabled === true || openclawExclusive');
+assert.match(chatRoute, /routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost'/);
+assert.match(chatRoute, /agentId: routedAgentId/);const selectionBegin = client.indexOf('        interactionMode = window.SNFXNativeAgentModeEnabled === true || openclawExclusive');
 const selectionEnd = client.indexOf('        renderInteractionMode();', selectionBegin);
 assert.ok(selectionBegin > 0 && selectionEnd > selectionBegin);
 for (const stored of ['local', 'hermes', 'copilot']) {

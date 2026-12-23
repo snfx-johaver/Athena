@@ -7,11 +7,9 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const allow = new Set([
   'docs/decisions/2026-12-20-athena-turn-routing.md',
-  // PR 1 replaces live guidance and updates this transitional allowlist.
+  // Root instructions describe both the current deployment and the target.
   'AGENTS.md',
-  'integrations/openclaw/native-guidance/AGENTS.md',
-  'integrations/openclaw/native-guidance/FROST.md',
-  'integrations/openclaw/native-guidance/frost-toolsuse.md',
+  // Historical v4 staging guidance is not installed as native guidance.
   'integrations/openclaw/frost-core/guidance/FROST.md',
 ]);
 

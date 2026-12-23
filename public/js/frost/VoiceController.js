@@ -3024,7 +3024,7 @@ export class VoiceController {
           // in the corpus from a Frost turn whose analyser failed. Both read
           // `client: null`. Not derived from `model`: that is configurable, so
           // it stops discriminating the moment both callers use one model.
-          source: 'frost-voice',
+          source: 'frost',
           ...(timing ? { turnId: timing.id } : {}),
           // Sent so the far-field measurement survives the browser console.
           //

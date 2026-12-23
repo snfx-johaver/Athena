@@ -575,12 +575,13 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.doesNotMatch(route, /openclawUrl|openclawPassword|hermesUrl|hermesApiKey/);
   });
 
-  await check('Hermes is no longer a routed chat provider; native Chat always binds to OpenClaw frost-mind', () => {
+  await check('Hermes is no longer a routed chat provider; native Chat always binds to OpenClaw Frost', () => {
     const route = serverJs.slice(serverJs.indexOf("app.post('/api/ai/chat'"),
       serverJs.indexOf("app.post('/api/frost/voice/events'"));
     assert.ok(route.length > 200);
     assert.doesNotMatch(route, /provider === 'hermes'|cfg\.baseUrl \+ '\/v1\/chat\/completions'/);
-    assert.match(route, /agentId: 'frost-mind'/);
+    assert.match(route, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost'/);
+    assert.match(route, /agentId: routedAgentId/);
   });
 
   await check('OpenClaw chat uses the paired native conversation RPC without local fallback', () => {
@@ -672,12 +673,13 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     assert.strictEqual(runIsChatProviderUsable('not-a-real-provider', {}), false);
   });
 
-  await check('/api/ai/chat: there is no provider selection to reject; the route binds to frost-mind only', () => {
+  await check('/api/ai/chat: there is no provider selection to reject; the route binds to Frost only', () => {
     const start = serverJs.indexOf("app.post('/api/ai/chat'");
     const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
     assert.ok(route.length > 200);
     assert.doesNotMatch(route, /CHAT_PROVIDERS|isChatProviderUsable|req\.body\??\.provider/);
-    assert.match(route, /agentId: 'frost-mind'/);
+    assert.match(route, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost'/);
+    assert.match(route, /agentId: routedAgentId/);
   });
 
   await check('/api/ai/chat: an unavailable OpenClaw is an honest terminal error frame, never a silent fallback', () => {
@@ -698,7 +700,7 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     const statement = route.slice(labelStart, labelEnd + 1);
     function assertLabels(source) {
       for (const [greeting, fastReply, recallTemplate, expected] of [
-        [false, null, false, 'OpenClaw / frost-mind'],
+        [false, null, false, 'OpenClaw / Frost'],
         [true, { text: 'hello' }, false, 'Athena / greeting template'],
         [false, null, true, 'Athena / Keeper recall template'],
         [true, { text: 'hello' }, true, 'Athena / greeting template'],
@@ -716,7 +718,7 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     }
     assertLabels(statement);
     for (const label of [
-      'OpenClaw / frost-mind',
+      'OpenClaw / Frost',
       'Athena / greeting template',
       'Athena / Keeper recall template',
       'Athena / template',

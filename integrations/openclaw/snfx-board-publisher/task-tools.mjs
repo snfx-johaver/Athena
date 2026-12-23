@@ -23,7 +23,7 @@ export function registerTaskReadTool(api, { endpoint, token, timeoutMs = 10000, 
 
 function registerTaskTool(api, { endpoint, token, timeoutMs, fetchImpl }, readOnly) {
   const toolName = readOnly ? readName : name;
-  const agentId = readOnly ? "nexus" : "frost-mind";
+  const agentId = readOnly ? "nexus" : "frost";
   api.registerTool({
     contextVersion: 2,
     create: context => {
@@ -43,7 +43,7 @@ function registerTaskTool(api, { endpoint, token, timeoutMs, fetchImpl }, readOn
         description: readOnly
           ? "Read the current owner's persisted native Frost task snapshots only, without reconciling state. List returns at most 100 records with incomplete coverage; status requires a task ID. Snapshots can be stale; never infer completion from progress."
           : "NEXUS task control for Frost. Answer directly when quick; start long work here and return its task ID immediately, without waiting. "
-          + "Each task runs frost-mind in its own durable session, leaving chat free. "
+          + "Each task runs frost in its own durable session, leaving chat free. "
           + "List/status return observed progress, not inferred completion. Steer targets the exact active run; cancel is not proof of physical quiescence. "
           + "Never retry unknown acceptance or repeat an effect. Existing legacy jobs remain visible at their original source until migrated.",
         parameters: {

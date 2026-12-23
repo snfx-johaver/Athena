@@ -18,7 +18,6 @@ import { registerHearthAssist } from "./hearth-assist.mjs";
 import { registerHearthOfficeRead } from "./hearth-office-read.mjs";
 import { registerHearthClock } from "./hearth-clock.mjs";
 import { frostSpawnPolicy, frostEffectPolicy } from "./v4-policy.mjs";
-import { registerVoiceProfile } from "./voice-profile.cjs";
 import { registerIngressReplies } from "./ingress-replies.mjs";
 
 const require = createRequire(import.meta.url);
@@ -60,7 +59,6 @@ export default definePluginEntry({
   register(api) {
     api.on("before_tool_call", frostSpawnPolicy);
     api.on("before_tool_call", frostEffectPolicy);
-    registerVoiceProfile(api);
     const config = api.pluginConfig || {};
     const endpoint = String(config.endpoint || process.env.SNFX_BOARD_INGEST_URL || "").trim();
     const token = String(process.env.SNFX_FROST_INGEST_TOKEN || "").trim();
