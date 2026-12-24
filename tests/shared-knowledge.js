@@ -202,7 +202,7 @@ async function main() {
     'knowledge-manifest.json'
   );
   const documents = await syncModule.manifestDocuments(manifestPath);
-  assert.equal(documents.length, 9, 'execution contracts must publish defaults and each of the eight canonical agents');
+  assert.equal(documents.length, 8, 'execution contracts must publish defaults and each of the seven Option B agents');
   assert(documents.every(document => document.trust_domain === 'shared'));
   assert(documents.some(document => document.agent_key === 'nexus'));
   assert(documents.some(document => document.document_type === 'execution-contract-defaults'));
