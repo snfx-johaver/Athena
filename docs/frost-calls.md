@@ -79,9 +79,10 @@ OpenClaw. Do not force-install an incompatible plugin or fork core.
    installations. Preserve the existing `plugins.allow` and load paths; add
    `voice-call`, `snfx-calls` and the existing `openai` provider if needed.
    Grant `frost_call` through the owning Frost agent's existing tool policy.
-   Deny the general `voice_call` tool for that agent to prevent bypassing this
-   reviewed outbound lane; preserve all other tool rules. Realtime's bound
-   `openclaw_end_call` remains independent of that general tool.
+   Deny the general `voice_call` tool in global `tools.deny` to prevent any
+   agent from bypassing this reviewed outbound lane; preserve all other tool
+   rules. Realtime's bound `openclaw_end_call` remains independent of that
+   general tool.
 4. **Merge**, never replace, `config/frost-calls.patch.json` into the private
    OpenClaw configuration. Replace its agent ID with the **existing Frost**
    agent. Keep that agent's strongest configured frontier model, fallbacks

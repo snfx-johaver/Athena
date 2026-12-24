@@ -180,6 +180,11 @@ function buildNativeCandidate(source) {
     if (entry.tools !== undefined) object(entry.tools, `agents.entries.${id}.tools`);
   }
   candidate.tools = object(candidate.tools || {}, 'tools');
+  if (candidate.tools.deny !== undefined && (!Array.isArray(candidate.tools.deny)
+      || candidate.tools.deny.some(name => typeof name !== 'string'))) {
+    throw new Error('tools.deny must be a tool-name array');
+  }
+  candidate.tools.deny = [...new Set([...(candidate.tools.deny || []), 'voice_call'])];
   candidate.tools.profile ??= 'full';
   candidate.tools.toolSearch = { enabled: true, mode: 'tools', ...candidate.tools.toolSearch };
   const byProvider = object(candidate.tools.byProvider ?? {}, 'tools.byProvider');

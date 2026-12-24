@@ -58,6 +58,7 @@ try {
   assert.equal(config.agents.defaults.tools, undefined);
   assert.equal(config.agents.defaults.elevatedDefault, undefined);
   assert.equal(config.tools.profile, 'full');
+  assert.deepEqual(config.tools.deny, ['voice_call']);
   assert.deepEqual(config.tools.toolSearch, { enabled: true, mode: 'tools' });
   assert.equal(config.skills?.workshop, undefined, 'fresh installs do not use the retired Workshop key');
   assert.equal(config.meta.migrations.skillWorkshopPlugin, true, 'stock runtime must apply the plugin policy');

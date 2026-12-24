@@ -1651,6 +1651,9 @@ Workers are exceptional, not a prerequisite for crossing a domain boundary.
 Native shell host/sandbox, exec approval and elevated settings are preserved,
 not replaced with an assistant-imposed ask-always or read-only posture. Existing
 native exec-approval persistence is separate and must also be qualified.
+The global native tool policy denies the stock `voice_call` tool while the
+reviewed Calls widget continues through its authenticated Gateway operation.
+Other execution surfaces and existing live sessions still require qualification.
 
 Microsoft Graph policies remain unchanged: catalogue enablement must not union
 one persona's grants into other identities. Candidate generation preserves
