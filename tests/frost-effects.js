@@ -237,9 +237,101 @@ async function checkApprovalReceipts() {
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
 }
 
+async function checkApprovalReceiptPostgresRace() {
+  if (process.env.KEEPER_TEST_ALLOW_DISPOSABLE !== 'yes' || !process.env.KEEPER_TEST_DATABASE_URL) {
+    if (process.argv.includes('--require-receipt-postgres')) {
+      throw new Error('Disposable PostgreSQL opt-in and URL are required for the receipt race');
+    }
+    console.log('SKIP receipt race: disposable multi-connection PostgreSQL not configured');
+    return;
+  }
+  const { randomUUID } = require('node:crypto');
+  const { Pool } = require('pg');
+  const { createFrostApprovalReceipts } = require('../lib/frostApprovalReceipts');
+  const pool = new Pool({ connectionString: process.env.KEEPER_TEST_DATABASE_URL, max: 4, connectionTimeoutMillis: 5000 });
+  const schema = 'receipt_test_' + randomUUID().replace(/-/g, '');
+  let created = false, racing = false, waiting = 0, releaseBarrier;
+  const barrier = new Promise(resolve => { releaseBarrier = resolve; });
+  const participants = new Set();
+  const scoped = {
+    async connect() {
+      const client = await pool.connect();
+      try {
+        await client.query(`SET search_path TO "${schema}"`);
+        const pid = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+        return {
+          release: () => client.release(),
+          async query(sql, params) {
+            if (racing && sql.includes('FOR UPDATE OF i, r')) {
+              participants.add(pid);
+              if (++waiting === 2) releaseBarrier();
+              let timer;
+              try {
+                await Promise.race([barrier, new Promise((_, reject) => {
+                  timer = setTimeout(() => reject(new Error('Receipt race did not reach both connections')), 5000);
+                })]);
+              } finally { clearTimeout(timer); }
+            }
+            return client.query(sql, params);
+          },
+        };
+      } catch (error) { client.release(); throw error; }
+    },
+  };
+  try {
+    const database = (await pool.query('SELECT current_database() AS name')).rows[0].name;
+    assert.match(database, /^keeper_test_[a-z0-9_]+$/i, 'Refusing a non-disposable database');
+    await pool.query(`CREATE SCHEMA "${schema}"`);
+    created = true;
+    const setup = await scoped.connect();
+    try {
+      await setup.query(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      await setup.query(fs.readFileSync(path.join(__dirname, '../migrate/019_frost_approval_receipts.sql'), 'utf8'));
+      await setup.query(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+        CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+        INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false)`);
+    } finally { setup.release(); }
+    const session = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
+    const generation = (agentId, runId) => ({ agentId, sessionKey: `agent:${agentId}:fixture`,
+      sessionId: `${agentId}-session`, lifecycleRevision: `${agentId}-generation`, runId });
+    const origin = { conversationId: 'conversation', root: generation('frost', 'root-run'),
+      child: generation('nexus', 'child-run'), toolCallId: 'tool-call' };
+    const action = { channel: 'signal', recipient: '+15555550123', message: 'synthetic message' };
+    const store = createFrostApprovalReceipts({ getPool: () => scoped,
+      ownerPrincipal: () => session.userId, verifyOrigin: async () => true });
+    const intent = await store.stage({ session, tool: 'messaging.send', action, origin });
+    await store.decide(session, { id: intent.id, briefHash: intent.brief_hash, decision: 'approve' });
+    racing = true;
+    const claims = await Promise.allSettled(Array.from({ length: 2 },
+      () => store.claim({ session, id: intent.id, tool: 'messaging.send', action, origin })));
+    racing = false;
+    assert.equal(participants.size, 2, 'The race must use two distinct PostgreSQL connections');
+    assert.equal(claims.filter(result => result.status === 'fulfilled').length, 1);
+    const failure = claims.find(result => result.status === 'rejected');
+    assert.equal(failure?.reason?.code, 'approval-receipt-unavailable');
+    const check = await scoped.connect();
+    try {
+      const result = await check.query(`SELECT i.state, r.consumed_at, f.state AS effect_state,
+        (SELECT count(*)::int FROM frost_effects) AS effect_count
+        FROM frost_approval_intents i JOIN frost_approval_receipts r ON r.intent_id=i.id
+        JOIN frost_effects f ON f.action_id=r.effect_id WHERE i.id=$1`, [intent.id]);
+      assert.equal(result.rows.length, 1);
+      assert.equal(result.rows[0].state, 'consumed');
+      assert.ok(result.rows[0].consumed_at);
+      assert.equal(result.rows[0].effect_state, 'attempting');
+      assert.equal(result.rows[0].effect_count, 1);
+    } finally { check.release(); }
+    console.log('Receipt race: two PostgreSQL connections, one effect and one consumed receipt');
+  } finally {
+    if (created) await pool.query(`DROP SCHEMA "${schema}" CASCADE`);
+    await pool.end();
+  }
+}
+
 async function main() {
   await checkLegacyUpgrade();
   await checkApprovalReceipts();
+  await checkApprovalReceiptPostgresRace();
   const todoRow = { action_id: '00000000-0000-4000-8000-000000000121', idempotency_key: 'todo-action',
     task_id: 'todo-native:list-one:task-one', tool: 'microsoft.todo.native' };
   const todoEvidence = { source: 'microsoft-todo', actionId: todoRow.action_id,

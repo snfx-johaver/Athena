@@ -105,3 +105,9 @@ contract; their existing behavior must not be interpreted as satisfying it.
 Do not enable NEXUS effects using these components until the exact provenance,
 current authority and dispatch boundary are independently verified. Calls also
 remain blocked where report delivery to the original session is unverified.
+
+The effects test includes an opt-in two-connection PostgreSQL receipt race.
+It requires the existing disposable test database configuration and a database
+named `keeper_test_*`; `node tests/frost-effects.js --require-receipt-postgres`
+fails instead of skipping when that configuration is absent. The test creates
+and removes only its own uniquely named schema.
