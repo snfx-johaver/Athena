@@ -507,7 +507,7 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
-  const f = fixture({ identity, callOwner: 'nexus' }); let factory;
+  const f = fixture({ identity, callOwner: 'nexus' }); let factory, execute, getReadiness;
   const originalFetch = globalThis.fetch;
   const effectRows = new Map();
   globalThis.fetch = async (_target, options) => {
@@ -544,7 +544,11 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   Object.assign(config.plugins.entries['voice-call'].config, { agentId: 'nexus', fromNumber: request.telephoneNumber });
   plugin.register({
     pluginConfig: { ...f.config, effectsBaseUrl: 'https://athena.fixture', effectsBearer: 'b'.repeat(43) },
-    on() {}, registerGatewayMethod() {},
+    logger: { warn() {} },
+    on() {}, registerGatewayMethod(name, handler) {
+      if (name === 'snfx.calls.execute') execute = handler;
+      if (name === 'snfx.calls.readiness') getReadiness = handler;
+    },
     registerTool(value) { factory = value.create; },
     runtime: { config: { current: () => config },
       state: { openKeyedStoreV2: (_options, authority) => { authority.assertCurrent(); return f.store; } },
@@ -554,6 +558,18 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   const tool = factory({ ...identity, assertInvocationCurrent() { if (!current) throw new Error('retired invocation'); } });
   const result = await tool.execute('fixture', { operation: 'prepare', request });
   assert.equal(result.structuredContent.request.telephoneNumber, request.telephoneNumber);
+  assert.equal(f.initiations(), 0);
+  let readiness;
+  await getReadiness({ respond(ok, result) { assert.equal(ok, true); readiness = result; } });
+  assert.equal(readiness.ready, false);
+  assert.equal(readiness.checks.find(check => check.id === 'report-generation').ok, false);
+  let blocked;
+  await execute({ params: { operation: 'start', identity, id: result.structuredContent.id,
+    revision: result.structuredContent.revision },
+  client: { connect: { role: 'operator', scopes: ['operator.write'] } }, hasCurrentClientAuthority: () => true,
+  respond(ok, payload, error) { blocked = { ok, payload, error }; } });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.error.message, 'call-report-binding-unavailable');
   assert.equal(f.initiations(), 0);
   const unrelated = factory({ agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: 'other',
     assertInvocationCurrent() {} });
@@ -578,7 +594,6 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   globalThis.fetch = originalFetch;
 });
 test('packaged call runtime uses the authenticated effects route and blocks incomplete Twilio reconciliation', async () => {
-  const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'frost-session' };
   const express = require('express');
   const { PGlite } = require('@electric-sql/pglite');
   const { createHash } = require('node:crypto');
@@ -617,7 +632,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   const url = `http://127.0.0.1:${server.address().port}`;
   const originalFetch = globalThis.fetch, sid = 'CA' + 'b'.repeat(32);
   let twilioStatus = 'in-progress', twilioReads = 0, dispatches = 0, factory, execute, nativeEngine;
-  const f = fixture({ identity, callOwner: 'nexus' });
+  const f = fixture();
   const voice = { fromNumber: '+15550005678', twilio: { accountSid: 'AC' + 'a'.repeat(32), authToken: 'fixture' } };
   globalThis.fetch = async (target, options) => {
     if (String(target).startsWith('https://api.twilio.com/')) {
@@ -648,7 +663,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       call, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'),
       require('../integrations/openclaw/snfx-calls/effect-key.cjs'));
     const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
-    Object.assign(config.plugins.entries['voice-call'].config, voice, { agentId: 'nexus' });
+    Object.assign(config.plugins.entries['voice-call'].config, voice, { agentId: identity.agentId });
     plugin.register({ pluginConfig: { ...f.config, effectsBaseUrl: url, effectsBearer: bearer },
       logger: { warn() {} }, on() {}, registerTool(value) { factory = value.create; },
       registerGatewayMethod(name, handler) {

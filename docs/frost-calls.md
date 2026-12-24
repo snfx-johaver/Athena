@@ -51,10 +51,12 @@ The widget's direct start uses the prepared call UUID as its action identity;
 it is not a native model-tool invocation or an approval from a native question.
 An authenticated administrator explicitly starts the reviewed revision; the
 Gateway and effects ledger still enforce ownership and no automatic redial.
-NEXUS owns new native calls; the Frost widget remains bound to its authenticated
-Frost conversation and the exact native session generation. Call sessions are
-requested under NEXUS, with reports requested for the originating conversation;
-qualify both routes on the installed stock runtime before enabling this migration.
+NEXUS is the intended owner for new native calls. **NEXUS starts are held**:
+the pinned stock Voice Call runtime resolves the requester session generation
+at delivery, not initiation, so it may deliver a report to a replacement
+conversation. Do not remove the hold until delivery is bound to the original
+generation on the installed stock runtime. The Frost widget remains bound to
+its authenticated Frost conversation and exact native session generation.
 Administrator retained history includes Frost and legacy `frost-mind` records
 without changing their ownership; those records are read-only in that view.
 An unavailable original session does not authorize reading a replacement.
