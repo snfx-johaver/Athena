@@ -957,6 +957,7 @@ async function testNativeRootRecovery() {
     assert.equal(rendered[1].children[0].taskId, original.id);
     const snapshotSource = app.match(/onSnapshot: (function\(latest\) \{[^]*?)\n            \},\n            onEvent:/)[1] + '\n}';
     const snapshotContext = { turn: { interrupted: false }, nativeTurn: false, nativeDecisionInFlight: false,
+      nativeQuestionInFlight: false,
       nativeDecisionNeedsRefresh: false, visibleNativeApproval: null,
       task: { title: 'Native cancellation' }, taskExecution: {}, cancelControl: { updateTask() {} },
       taskMessage: { innerHTML: '', appendChild() {} }, formatMarkdown: value => value,
