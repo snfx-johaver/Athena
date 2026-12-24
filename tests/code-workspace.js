@@ -75,6 +75,13 @@ async function main() {
   assert.deepEqual(changes.files.map(file => file.path), ['index.html']);
   assert(!JSON.stringify(changes).includes('private value'));
   assert(calls.every(call => ['sessions.describe', 'sessions.diff'].includes(call.method)));
+  const nonForgeWorkspace = createCodeWorkspace({
+    connect: async () => { throw new Error('Non-FORGE session must not connect'); },
+    readConversation: async () => ({ ...metadata, native_agent_id: 'main',
+      native_session_key: 'agent:main:fixture-owned' }),
+  });
+  await assert.rejects(nonForgeWorkspace.execute('owner', 'changes', { conversationId }),
+    error => error.code === 'code_forge_required');
   for (const operation of ['list', 'read', 'save', 'preview', 'output']) {
     await assert.rejects(workspace.execute('owner', operation, { conversationId }), /Only the Quick uncommitted diff/);
   }
