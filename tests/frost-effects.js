@@ -26,7 +26,7 @@ async function checkLegacyUpgrade() {
     const todoGuard = fs.readFileSync(path.join(__dirname, '..', 'migrate', '016_frost_todo_effect_guard.sql'), 'utf8');
     await db.exec(todoGuard);
     await db.exec(todoGuard);
-    const remainingGuard = fs.readFileSync(path.join(__dirname, '..', 'migrate', '017_frost_remaining_effect_guards.sql'), 'utf8');
+    const remainingGuard = fs.readFileSync(path.join(__dirname, '..', 'migrate', '018_frost_remaining_effect_guards.sql'), 'utf8');
     await db.exec(remainingGuard);
     await db.exec(remainingGuard);
     const result = await db.query("SELECT state,guard_hash FROM frost_effects WHERE idempotency_key='legacy-upgrade'");
