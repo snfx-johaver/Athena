@@ -106,7 +106,7 @@ async function main() {
     }
     assert.match(chat, /req\.body\?\.messages/);
     assert.match(chat, /env: getGatewayEnv\(\), agentId: routedAgentId, reservedRunId: runId,/);
-    assert.match(chat, /agentId: 'frost-mind'/);
+    assert.match(chat, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/);
     assert.ok(!/requireCapabilityEvidence/.test(app), 'the client no longer marks routed private MCP turns');
   });
   await check('server-derived read profiles still deny writes when the client omits its evidence marker', async () => {

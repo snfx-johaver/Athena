@@ -85,7 +85,7 @@ check('v5.122.0 chat has no ATHENA-side MCP boundary, HA classification or web-s
 });
 
 check('private execution is owned by the native OpenClaw agent, not an ATHENA MCP path', () => {
-  assert.match(nativeRoute, /runOpenclawConversation\(\{[^]*?agentId: 'frost-mind'/);
+  assert.match(nativeRoute, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/);
   assert.doesNotMatch(nativeRoute, /X-SNFX-MCP-Boundary|listMcpToolsCached|runOpenAiToolLoop/);
 });
 
@@ -111,6 +111,6 @@ check('native Chat cannot let typed or searched text widen private-tool authorit
   const route = nativeChatRoute();
   assert.doesNotMatch(route, /resolveMcpTrustBoundary|grounding:|webSearch:|searchSearxng|systemPrompt|messages\.unshift|role: 'system'/,
     'the site neither merges search data into policy nor selects a trust boundary for the native agent');
-  assert.match(route, /agentId: 'frost-mind'/);
+  assert.match(route, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/);
 });
 console.log(`\n  ${checks} checks passed\n`);

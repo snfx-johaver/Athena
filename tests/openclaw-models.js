@@ -52,7 +52,7 @@ const row = {
     }
     async request(method, params) {
       assert.equal(method, 'models.list');
-      assert.deepEqual(params, { agentId: 'main', view: 'all', includeDetails: true });
+      assert.deepEqual(params, { agentId: 'frost', view: 'all', includeDetails: true });
       return { models: [row] };
     }
     stop() { this.stopped = true; }
@@ -80,7 +80,7 @@ const row = {
   class DetailedClient extends GatewayClient {
     async request(method, params) {
       assert.equal(method, 'models.list');
-      assert.equal(params.agentId, 'main');
+      assert.equal(params.agentId, 'frost');
       return stockProjection(params);
     }
   }
@@ -163,8 +163,8 @@ const row = {
       fetch: async () => { calls++; throw new Error('the browser must not run a routing model'); },
     });
     assert.equal(calls, 0, JSON.stringify(fixture));
-    assert.deepEqual(JSON.parse(JSON.stringify(route)), { route: 'agent', provider: 'openclaw', agentId: 'frost-mind' },
-      'every turn binds to native frost-mind without a client routing call: ' + JSON.stringify(fixture));
+    assert.deepEqual(JSON.parse(JSON.stringify(route)), { route: 'agent', provider: 'openclaw', agentId: 'frost' },
+      'every turn binds to native Frost without a client routing call: ' + JSON.stringify(fixture));
   }
   assert.match(server, /validateModel: validateOpenclawModel/);
   const chatStart = server.indexOf("app.post('/api/ai/chat'");

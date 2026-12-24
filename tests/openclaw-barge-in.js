@@ -2680,7 +2680,7 @@ async function runAppControls() {
   routeContext.fetch = async () => { routeFetches++; throw new Error('the native route must not classify in the browser'); };
   const nativeRoute = await routeContext.resolveMcpTurnRoute('Check my WhatsApp messages');
   assert.deepStrictEqual({ route: nativeRoute.route, provider: nativeRoute.provider, agentId: nativeRoute.agentId },
-    { route: 'agent', provider: 'openclaw', agentId: 'frost-mind' });
+    { route: 'agent', provider: 'openclaw', agentId: 'frost' });
   assert.strictEqual(routeFetches, 0, 'v5.122.0 routes every turn natively without a browser classifier call');
   const unavailable = { label: 'WhatsApp', capability: 'message-read' };
   const failureCopy = routeContext.renderRequiredTelemetryUnavailable(unavailable);

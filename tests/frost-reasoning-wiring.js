@@ -42,13 +42,13 @@ test('no hand-rolled local chat body remains', () => {
   );
 });
 
-test('the chat route is wired through the native frost-mind conversation, not a hand-built local body', () => {
+test('the chat route is wired through the native Frost conversation, not a hand-built local body', () => {
   const start = serverSrc.indexOf("app.post('/api/ai/chat'");
   const end = serverSrc.indexOf("\napp.post('/api/ai/transcribe'", start);
   assert.ok(start !== -1 && end > start, 'native chat route must exist');
   const chat = serverSrc.slice(start, end);
-  assert.match(chat, /runOpenclawConversation\(\{[\s\S]*agentId: 'frost-mind'/,
-    'the route must hand the turn to the native frost-mind agent');
+  assert.match(chat, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[\s\S]*?agentId: routedAgentId/,
+    'the route must hand the turn to the native Frost agent');
   assert.doesNotMatch(chat, /buildLocalChatBody\(|reasoning_effort|stripReasoningEffort|resp\.status === 400/,
     'the route sends no model body, so there is no reasoning field to build or retry without');
 });

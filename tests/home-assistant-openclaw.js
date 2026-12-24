@@ -125,12 +125,12 @@ check('home read admission excludes mutations and isolates read/control and lega
   assert.notStrictEqual(homeAssistantSessionId('private', false), homeAssistantSessionId('other', false));
 });
 
-check('v5.122.0 native Chat is a plain frost-mind conversation with no ATHENA Home Assistant routing', () => {
+check('v5.122.0 native Chat is a plain Frost conversation with no ATHENA Home Assistant routing', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const chatRoute = server.slice(server.indexOf("app.post('/api/ai/chat'"),
     server.indexOf("app.post('/api/frost/voice/events'"));
   assert.ok(chatRoute.length > 200, 'actual native chat route extracted');
-  assert.match(chatRoute, /runOpenclawConversation\(\{[\s\S]*agentId: 'frost-mind'/);
+  assert.match(chatRoute, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[\s\S]*?agentId: routedAgentId/);
   assert.doesNotMatch(chatRoute, /homeAssistant|classifyHomeAssistantTurn|allowedTools/);
   assert.doesNotMatch(server, /classifyHomeAssistantTurn|homeassistant_control_policy_unavailable/);
 });
@@ -919,7 +919,7 @@ const nativeChatRoute = () => {
 };
 check('native Chat is tool-free and never loads household, board or site context itself', () => {
   const route = nativeChatRoute();
-  assert.match(route, /agentId: 'frost-mind'/);
+  assert.match(route, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[\s\S]*?agentId: routedAgentId/);
   assertChatAttribution(route);
   assert.doesNotMatch(route, /classifyHomeAssistantTurn|HOME_ASSISTANT_|withAgentBoardContext|withSiteRag|listMcpToolsCached|\btools:/,
     'household turns are answered by the native agent, not by pre-routing in the site');
