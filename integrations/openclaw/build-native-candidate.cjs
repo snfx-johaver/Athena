@@ -81,6 +81,8 @@ function applyFixedSlots(candidate) {
   const selected = typeof selection === 'string' ? selection : selection?.primary;
   const slots = fixedSlots(selected);
   if (!slots) return;
+  // Fresh installs have no private provider catalog until native onboarding.
+  if (!candidate.models?.providers?.llama) return;
   addSlotCatalogEntries(candidate, selected, slots);
   defaults.model = { primary: slots.live, fallbacks: [] };
   defaults.utilityModel = { primary: slots.live, fallbacks: [] };

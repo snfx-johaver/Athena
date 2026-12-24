@@ -191,13 +191,18 @@ for (const thinking of [undefined, 'off', 'high']) {
   assert.equal(rebuilt.agents.defaults.models['llama/frost-bg'].params.temperature, 0.6);
   assert.deepEqual(rebuilt.agents.entries.grid.model, configured.agents.entries.grid.model);
   assert.equal(rebuilt.agents.entries.grid.utilityModel, undefined);
-  assert.equal(resolveOpenclawWarmupTarget({ valid: true, config: rebuilt }).model, 'frost-live');
+  assert.equal(resolveOpenclawWarmupTarget({ valid: true, config: rebuilt }).model, 'frost-bg');
+  assert.equal(resolveOpenclawWarmupTarget({ valid: true, config: rebuilt }).slot, 1);
   assert.equal(rebuilt.agents.defaults.systemAgent.agentId, 'frost');
   assert.ok(rebuilt.agents.defaults.models['llama/qwen3.8:27b-q4_K_M'],
     'Existing provider model params remain native');
   assert.deepEqual(buildNativeCandidate(rebuilt), rebuilt);
 }
 assert.deepEqual(local, localBefore, 'source model configuration is untouched');
+const notOnboarded = structuredClone(local);
+delete notOnboarded.models.providers.llama;
+assert.deepEqual(buildNativeCandidate(notOnboarded).agents.defaults.model, notOnboarded.agents.defaults.model,
+  'Fresh configuration without a private provider catalog does not invent model aliases');
 const duplicateSlot = structuredClone(local);
 duplicateSlot.models.providers.llama.models.push({ id: 'frost-bg' }, { id: 'frost-bg' });
 assert.throws(() => buildNativeCandidate(duplicateSlot), /Duplicate llama model catalog entry/);
