@@ -354,7 +354,7 @@ async function main() {
   assert.match(voice, /window\.dispatchEvent\(\s*new CustomEvent\('frost:voice-timing'/);
   assert.match(voice, /setTimeout\(\(\) => \{/);
   assert.equal(contracts.agents.echo, undefined, 'ECHO has no execution contract');
-  assert.equal(contracts.agents['frost-mind'].handoffs.some(item => item.to === 'echo'), false);
+  assert.equal(contracts.agents.frost.handoffs.some(item => item.to === 'echo'), false);
   assert.equal(contracts.agents.nexus.handoffs.some(item => item.to === 'echo'), false);
   assert.equal(operationFor('grid', 'openclaw', 'infrastructure.inspect').policy.approval, 'observe');
   assert.equal(operationFor('forge', 'openclaw', 'implementation.plan').policy.approval, 'observe');
