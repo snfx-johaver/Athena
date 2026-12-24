@@ -88,3 +88,20 @@ Calls, messaging and legacy native To Do use separate service-scoped bridge
 credentials and the owner resolution UI. The native To Do bearer can access
 only `microsoft.todo.native` rows; it cannot read or settle shared To Do, calls
 or messaging rows.
+
+## App approval receipt foundation
+
+The app-owned approval-intent and receipt store is not connected to NEXUS
+dispatch. Its decision API requires the authenticated configured owner and
+CSRF protection; it records the complete action and origin hash and atomically
+claims a single-use receipt with an attempting ledger row. Staging, approval and
+claiming fail closed without a server-side origin verifier. Native
+`allow-once` decisions and scoped plugin credentials are not app approvals.
+
+No stock proof of the originating root run and child run was established, so
+no verifier is configured and there is no intent producer or approval UI yet.
+The existing call and messaging paths have not been converted to this receipt
+contract; their existing behavior must not be interpreted as satisfying it.
+Do not enable NEXUS effects using these components until the exact provenance,
+current authority and dispatch boundary are independently verified. Calls also
+remain blocked where report delivery to the original session is unverified.

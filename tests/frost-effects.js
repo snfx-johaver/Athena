@@ -154,8 +154,92 @@ async function checkOwnerReview() {
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
 }
 
+async function checkApprovalReceipts() {
+  const express = require('express');
+  const { createFrostApprovalReceipts, createFrostApprovalRouter } = require('../lib/frostApprovalReceipts');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  const migration = fs.readFileSync(path.join(__dirname, '../migrate/019_frost_approval_receipts.sql'), 'utf8');
+  await db.exec(migration);
+  await db.exec(migration);
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
+  const pool = { connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+  const session = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
+  let validOrigin = true;
+  const options = { getPool: () => pool, ownerPrincipal: () => session.userId, verifyOrigin: async () => validOrigin };
+  const store = createFrostApprovalReceipts(options);
+  const disabled = createFrostApprovalReceipts({ ...options, verifyOrigin: undefined });
+  const generation = (agentId, runId) => ({ agentId, sessionKey: `agent:${agentId}:fixture`,
+    sessionId: `${agentId}-session`, lifecycleRevision: `${agentId}-generation`, runId });
+  const origin = { conversationId: 'conversation', root: generation('frost', 'root-run'),
+    child: generation('nexus', 'child-run'), toolCallId: 'tool-call' };
+  const action = { channel: 'signal', recipient: '+15555550123', message: 'synthetic message' };
+  let actor = session;
+  const app = express(); app.use(express.json());
+  app.use('/approval', (req, _res, next) => { req.session = actor; next(); }, createFrostApprovalRouter({ store }));
+  const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+  const url = `http://127.0.0.1:${server.address().port}/approval`;
+  const decision = (id, body) => fetch(`${url}/${id}/decision`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    await assert.rejects(disabled.stage({ session, tool: 'messaging.send', action, origin }), { code: 'approval-origin-unverified' });
+    const staged = await store.stage({ session, tool: 'messaging.send', action, origin });
+    const listing = await (await fetch(url)).json();
+    assert.deepEqual(listing.intents[0].action, action);
+    assert.equal(listing.intents[0].briefHash, staged.brief_hash);
+    actor = { ...session, credentialVersion: 2 };
+    assert.equal((await fetch(url)).status, 403);
+    actor = session;
+    const request = { briefHash: staged.brief_hash, decision: 'approve' };
+    assert.equal((await decision(staged.id, { ...request, briefHash: '0'.repeat(64) })).status, 409);
+    assert.equal((await decision(staged.id, { ...request, approved: true })).status, 400);
+    await db.exec('DROP TABLE audit_log');
+    assert.equal((await decision(staged.id, request)).status, 503);
+    assert.equal((await db.query('SELECT state FROM frost_approval_intents')).rows[0].state, 'pending');
+    await db.exec('CREATE TABLE audit_log (username text, action text, details jsonb, ip text)');
+    assert.equal((await decision(staged.id, request)).status, 200);
+    assert.equal((await decision(staged.id, request)).status, 409);
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send',
+      action: { ...action, message: 'changed' }, origin }), { code: 'approval-receipt-unavailable' });
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action,
+      origin: { ...origin, root: { ...origin.root, runId: 'different' } } }), { code: 'approval-receipt-unavailable' });
+    validOrigin = false;
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-origin-unverified' });
+    validOrigin = true;
+    const claim = await store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin });
+    assert.equal(claim.state, 'attempting');
+    assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id=$1', [staged.id])).rows[0].state, 'attempting');
+    assert.ok((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1', [staged.id])).rows[0].consumed_at);
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-receipt-unavailable' });
+    const conflicting = await store.stage({ session, tool: 'messaging.send', action, origin });
+    assert.equal((await decision(conflicting.id, { briefHash: conflicting.brief_hash, decision: 'approve' })).status, 200);
+    await assert.rejects(store.claim({ session, id: conflicting.id, tool: 'messaging.send', action, origin }),
+      { code: '23505' });
+    assert.equal((await db.query('SELECT state FROM frost_approval_intents WHERE id=$1', [conflicting.id])).rows[0].state, 'approved');
+    assert.equal((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1', [conflicting.id])).rows[0].consumed_at, null,
+      'A failed ledger insert rolls back receipt consumption');
+    const denied = await store.stage({ session, tool: 'messaging.send', action, origin });
+    assert.equal((await decision(denied.id, { briefHash: denied.brief_hash, decision: 'deny' })).status, 200);
+    await assert.rejects(store.claim({ session, id: denied.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-receipt-unavailable' });
+    const expired = await store.stage({ session, tool: 'twilio.call', action, origin });
+    await db.query("UPDATE frost_approval_intents SET expires_at=clock_timestamp() - interval '1 second' WHERE id=$1", [expired.id]);
+    assert.equal((await decision(expired.id, { briefHash: expired.brief_hash, decision: 'approve' })).status, 409);
+    const approvedExpired = await store.stage({ session, tool: 'twilio.call', action, origin });
+    assert.equal((await decision(approvedExpired.id, { briefHash: approvedExpired.brief_hash, decision: 'approve' })).status, 200);
+    await db.query("UPDATE frost_approval_intents SET expires_at=clock_timestamp() - interval '1 second' WHERE id=$1", [approvedExpired.id]);
+    await assert.rejects(store.claim({ session, id: approvedExpired.id, tool: 'twilio.call', action, origin }),
+      { code: 'approval-receipt-unavailable' });
+  } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
+}
+
 async function main() {
   await checkLegacyUpgrade();
+  await checkApprovalReceipts();
   const todoRow = { action_id: '00000000-0000-4000-8000-000000000121', idempotency_key: 'todo-action',
     task_id: 'todo-native:list-one:task-one', tool: 'microsoft.todo.native' };
   const todoEvidence = { source: 'microsoft-todo', actionId: todoRow.action_id,

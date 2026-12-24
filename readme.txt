@@ -1727,6 +1727,7 @@ snfx-online/
     llamaSettingsApplicator.js Guarded maintenance-only file/DB application with backups and rollback
     frostActions.js           Validates and authorizes actionable board items
     frostActionStore.js       Durable queue, lease and outcome storage for board actions
+    frostApprovalReceipts.js  Owner-reviewed staged intent and single-use ledger receipt foundation
     frostEffects.js           Effects ledger idempotency, crash recovery and no-blind-retry controls
     frostEffectsAdmin.js      Owner-only audited manual review of locked effects
     frostEffectsHttp.js       Authenticated HTTP boundary for native plugin writes into PostgreSQL effects ledger
