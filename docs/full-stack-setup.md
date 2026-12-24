@@ -896,9 +896,9 @@ and maintained by the Gateway. PR 8 reads the Gateway policy for ATHENA's local
 archive sweep, but does not enable or claim native automatic archiving. Stock
 OpenClaw 2026.12.5 age maintenance does not check dirty Code worktrees and may
 remove disposable automation rows; ATHENA's diff guard protects only
-app-triggered native archives. Do not enable native age cleanup for this policy
-until a stock-supported safety mechanism is verified. The Admin editor for
-these settings is delivered by the separate PR 7 lane.
+app-triggered native archives and removals. Do not enable native age cleanup
+for this policy until a stock-supported safety mechanism is verified. The Admin
+editor for these settings is delivered by the separate PR 7 lane.
 
 For an instance choosing indefinite native chat history, use stock OpenClaw's
 private configuration: `session.maintenance.mode: "warn"`,

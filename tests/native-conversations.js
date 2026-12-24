@@ -639,7 +639,8 @@ async function deletion() {
     lifecycleRevision: 'fixture-revision', archived: false, hasActiveRun: false };
   const calls = [];
   const fixture = { current: { ...row }, denyArchive: false, denyDelete: false, replaceAfterArchive: false,
-    activeAfterArchive: false, badReceipt: false, staleReadback: false, preserved: false, failReadback: false };
+    activeAfterArchive: false, badReceipt: false, staleReadback: false, preserved: false, failReadback: false,
+    diffAvailable: true, diff: { files: [], truncated: false } };
   let stops = 0;
   const request = async (method, params) => {
     calls.push({ method, params });
@@ -647,6 +648,7 @@ async function deletion() {
       if (fixture.failReadback && !fixture.current) throw new Error('Synthetic readback transport failure');
       return { session: fixture.current };
     }
+    if (method === 'sessions.diff') return { sessionKey: params.sessionKey, ...fixture.diff };
     if (method === 'sessions.patch') {
       assert.equal(params.expectedSessionId, fixture.current.sessionId);
       assert.equal(params.expectedLifecycleRevision, row.lifecycleRevision);
@@ -678,7 +680,8 @@ async function deletion() {
       return owner === 'alice' && handle === id ? { native_agent_id: row.agentId,
         native_session_key: row.key, native_session_id: row.sessionId } : null;
     } },
-    connect: async () => ({ methods: ['sessions.describe', 'sessions.patch', 'sessions.delete'], request,
+    connect: async () => ({ methods: ['sessions.describe', 'sessions.patch', 'sessions.delete',
+      ...(fixture.diffAvailable ? ['sessions.diff'] : [])], request,
       stop() { stops++; } }),
   });
   await assert.rejects(service.remove('alice', id, {}), e => e.status === 400);
@@ -692,6 +695,26 @@ async function deletion() {
   assert(!calls.some(call => call.method !== 'sessions.describe'), 'Main, active and replaced sessions cannot mutate');
   fixture.current = null;
   await assert.rejects(service.remove('alice', id, { confirm: true }), e => e.status === 409);
+  const codeRow = { ...row, category: 'frost-code', worktree: { id: 'code-tree' }, workspaceDir: '/fixture' };
+  for (const archived of [false, true]) {
+    for (const diff of [{ files: [{ path: 'unfinished.js' }] }, { files: [], truncated: true }]) {
+      fixture.current = { ...codeRow, archived };
+      fixture.diff = diff;
+      const before = calls.length;
+      await assert.rejects(service.remove('alice', id, { confirm: true }), e => e.status === 409);
+      assert(!calls.slice(before).some(call => ['sessions.patch', 'sessions.delete'].includes(call.method)),
+        'Removing Code must not archive or delete with dirty or incomplete worktree evidence');
+    }
+  }
+  fixture.current = { ...codeRow, worktree: null };
+  await assert.rejects(service.remove('alice', id, { confirm: true }), e => e.status === 409);
+  fixture.current = { ...codeRow };
+  fixture.diffAvailable = false;
+  await assert.rejects(service.remove('alice', id, { confirm: true }), e => e.status === 503);
+  fixture.diffAvailable = true;
+  fixture.diff = { files: [], truncated: false };
+  assert.equal((await service.remove('alice', id, { confirm: true })).deleted, true,
+    'A clean Code worktree can be removed with an explicit confirmation');
   for (const mode of ['denyArchive', 'replaceAfterArchive', 'activeAfterArchive', 'denyDelete',
     'badReceipt', 'staleReadback', 'failReadback']) {
     fixture.current = { ...row };
