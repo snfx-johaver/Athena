@@ -108,8 +108,10 @@ The existing call and messaging paths have not been converted to this receipt
 contract; their existing behavior must not be interpreted as satisfying it.
 Do not enable NEXUS effects using these components until the exact provenance,
 current authority, complete tool-specific action schema and dispatch boundary
-are independently verified. Calls also remain blocked where report delivery
-to the original session is unverified.
+are independently verified. The PR 1 cutover keeps user-started widget calls
+Frost-owned and available; model-started calls and messaging remain blocked.
+NEXUS call ownership is a follow-up contingent on approved receipt dispatch
+and generation-safe report delivery to the originating session.
 
 The effects test includes an opt-in two-connection PostgreSQL receipt race.
 It requires the existing disposable test database configuration and a database
