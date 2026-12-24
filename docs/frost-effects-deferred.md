@@ -9,6 +9,7 @@ service leaves the action locked as `unknown` or `attempting`.
 | Service | Ledger identity | Guard scope | Evidence for success |
 |---|---|---|---|
 | Microsoft To Do | Browser/widget `requestId` UUID | Account and list; task mutations also bind the parent task | Existing Graph write readback and state comparison |
+| Legacy native To Do | Per-mutation `requestId` UUID | To Do-scoped bearer; list and parent-task guard | Native Graph readback corroborated by the scoped plugin evidence method |
 | Contacts create/update/delete | Existing `requestId` UUID | Account and contact; creates serialize unresolved writes per account | Existing provider revision/readback checks |
 | Contacts transfer | Prepared `planId` UUID | Source account and contact | Destination readback plus source-deletion verification |
 | Mail save-draft, message/folder changes | `actionId` UUID | Account and provider message/folder resource | Provider operation result; provider acceptance is not delivery evidence |
@@ -25,8 +26,8 @@ source-retention and non-atomic Google-delete warnings.
 
 ## Deferred and unqualified paths
 
-- Unknown To Do, Contacts and mail effects have no service-specific provider
-  history reconciler in this change. Do not retry them. The owner can record a
+- Unknown shared To Do, Contacts and mail effects have no service-specific
+  provider history reconciler. Do not retry them. The owner can record a
   verified manual decision in the locked-effect Admin view; the decision never
   resends the effect.
 - Calls history now projects the scoped ledger action, idempotency key, state and
@@ -37,12 +38,16 @@ source-retention and non-atomic Google-delete warnings.
   supplied, a message ID; they do not expose provider delivery confirmation.
   Messaging sends therefore remain `unknown` and locked, even after source
   acceptance. No automatic resend or delivery-success inference is added here.
-- The standalone legacy `/api/frost/todo` route and its native `snfx.todo`
-  provider connection are separate from the shared Communication service and
-  are not covered by this ledger integration. The shared Communication page and
-  `snfx.communication` bridge use the ledger-backed To Do service.
-- A mail provider's accepted response does not prove delivery. Mail, Contacts and
-  To Do do not gain automatic reconciliation or resend behavior here.
+- The standalone legacy `/api/frost/todo` route and native `snfx.todo` provider
+  connection create a separately scoped ledger row before each Graph mutation.
+  The native client settles only after verified readback is corroborated by
+  `snfx.todo.effectEvidence`; evidence is held in bounded plugin memory for ten
+  minutes, so restart or expiry leaves uncertain rows locked for owner review.
+  The shared Communication page continues to use its server-side ledger-backed
+  To Do service.
+- A mail provider's accepted response does not prove delivery. Mail, Contacts
+  and shared To Do do not gain provider-history reconciliation or resend
+  behavior here.
 - Repository inspection found generic purchase approval classification, but no
   dedicated payment-provider adapter or dispatch boundary. No provider is
   inferred or added; payment effects remain unqualified and outside this ledger
@@ -50,6 +55,7 @@ source-retention and non-atomic Google-delete warnings.
 - No live provider mutation, payment request or external send was used for
   validation.
 
-The calls and messaging adapters use separate service-scoped bridge credentials
-and the owner resolution UI. Calls history reads through the calls scope and
-does not widen or repurpose either bearer.
+Calls, messaging and legacy native To Do use separate service-scoped bridge
+credentials and the owner resolution UI. The native To Do bearer can access
+only `microsoft.todo.native` rows; it cannot read or settle shared To Do, calls
+or messaging rows.

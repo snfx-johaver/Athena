@@ -110,6 +110,34 @@ async function main() {
       assert.equal(writes[0].body.note, 'Verified provider');
       assert.match(host.textContent, /No locked effects/);
     });
+    await check('legacy To Do has its own one-time scoped credential rotation control', async () => {
+      const { document, globals: { window } } = fixtureDom();
+      window.location = { origin: 'https://fixture.invalid' };
+      const host = document.createElement('main'); document.body.append(host);
+      const source = fs.readFileSync(path.join(__dirname, '../public/js/communication/effectsAdmin.js'), 'utf8')
+        .replace(/^export /gm, '');
+      const mount = new Function('window', source + '\nreturn mountEffectsAdmin;')(window);
+      const requests = [];
+      mount(host, { headers: async () => ({ 'X-CSRF-Token': 'fixture' }), fetch: async (url, init) => {
+        requests.push({ url, method: init.method, body: init.body && JSON.parse(init.body) });
+        if (url.endsWith('/effects')) return new Response(JSON.stringify({ effects: [], hasMore: false }));
+        return new Response(JSON.stringify(init.method === 'POST'
+          ? { token: 'fixture-only-token', warning: 'Shown once.' } : { configured: false }));
+      } });
+      await settle();
+      const form = host.querySelectorAll('form').find(item => item.textContent.includes('Rotate todo credential'));
+      assert.ok(form, 'To Do rotation appears alongside the other scoped controls');
+      const confirmation = form.querySelector('input'), result = form.querySelector('textarea');
+      confirmation.value = 'ROTATE TODO EFFECTS BRIDGE';
+      form.fire('submit'); await settle();
+      const writes = requests.filter(item => item.method === 'POST');
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].url, '/api/admin/communication/bridge/effects/todo/rotate');
+      assert.deepEqual(writes[0].body, { confirmation: 'ROTATE TODO EFFECTS BRIDGE' });
+      assert.deepEqual(JSON.parse(result.value), {
+        effectsBaseUrl: 'https://fixture.invalid', effectsBearer: 'fixture-only-token',
+      });
+    });
     assert.equal(requests.length, 2, 'mount performs only the existing read-only status requests');
     assert.equal(host.querySelectorAll('button').every(button => button.classList.contains('btn')), true);
     const checks = host.querySelectorAll('details').find(details => details.querySelector('summary')?.textContent === 'Setup checks');
@@ -374,6 +402,7 @@ async function main() {
       const { createFrostEffectsStore } = require('../lib/frostEffects');
       const db = new PGlite();
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/016_frost_todo_effect_guard.sql'), 'utf8'));
       const store = createFrostEffectsStore(() => db);
       const values = new Map();
       const repository = { get: async (scope, key) => values.get(scope + key),
@@ -402,36 +431,58 @@ async function main() {
         const general = await rotate('/rotate', 'ROTATE NATIVE COMMUNICATION BRIDGE');
         const calls = await rotate('/effects/calls/rotate', 'ROTATE CALLS EFFECTS BRIDGE');
         const messaging = await rotate('/effects/messaging/rotate', 'ROTATE MESSAGING EFFECTS BRIDGE');
-        assert.notEqual(calls, messaging);
+        const todo = await rotate('/effects/todo/rotate', 'ROTATE TODO EFFECTS BRIDGE');
+        assert.equal(new Set([calls, messaging, todo]).size, 3);
         assert.equal(JSON.stringify([...values.values()]).includes(calls), false);
         assert.equal((await effect(general, { operation: 'list' })).status, 401);
         assert.equal((await fetch(origin + '/native', { headers: { Authorization: 'Bearer ' + calls } })).status, 401);
-        const begin = (tool, actionId, key) => ({ operation: 'begin', tool, actionId, idempotencyKey: key,
-          taskId: key, argsHash: 'synthetic-hash' });
+        const begin = (tool, actionId, key, guardArgs) => ({ operation: 'begin', tool, actionId, idempotencyKey: key,
+          taskId: key, argsHash: 'synthetic-hash', ...(guardArgs ? { guardArgs } : {}) });
         assert.equal((await effect(calls, begin('messaging.send', crypto.randomUUID(), 'wrong'))).status, 403);
         assert.equal((await effect(messaging, begin('twilio.call', crypto.randomUUID(), 'wrong'))).status, 403);
+        assert.equal((await effect(calls, begin('microsoft.todo.native', crypto.randomUUID(), 'wrong',
+          { listId: 'list-one', resourceId: 'task-one' }))).status, 403);
+        assert.equal((await effect(messaging, begin('microsoft.todo.native', crypto.randomUUID(), 'wrong',
+          { listId: 'list-one', resourceId: 'task-one' }))).status, 403);
+        assert.equal((await effect(todo, begin('twilio.call', crypto.randomUUID(), 'wrong'))).status, 403);
+        assert.equal((await effect(todo, begin('messaging.send', crypto.randomUUID(), 'wrong'))).status, 403);
         assert.equal((await effect(calls, begin('twilio.call', crypto.randomUUID(), 'call-row'))).status, 200);
         assert.equal((await effect(messaging, begin('messaging.send', crypto.randomUUID(), 'message-row'))).status, 200);
+        const todoIntent = begin('microsoft.todo.native', crypto.randomUUID(), 'todo-row',
+          { listId: 'list-one', resourceId: 'task-one' });
+        delete todoIntent.argsHash;
+        todoIntent.args = { operation: 'update', listId: 'list-one', taskId: 'task-one' };
+        assert.equal((await effect(todo, todoIntent)).status, 200);
         assert.equal((await effect(messaging, { operation: 'attempting', idempotencyKey: 'message-row' })).status, 200);
         assert.equal((await effect(messaging, { operation: 'settle', idempotencyKey: 'message-row', state: 'succeeded' })).status, 403);
+        assert.equal((await effect(todo, { operation: 'attempting', idempotencyKey: 'todo-row' })).status, 200);
         for (const operation of ['get', 'attempting', 'settle', 'reconcile']) {
           assert.equal((await effect(calls, { operation, idempotencyKey: 'message-row', state: 'unknown' })).status, 403);
           assert.equal((await effect(messaging, { operation, idempotencyKey: 'call-row', state: 'unknown' })).status, 403);
+          assert.equal((await effect(todo, { operation, idempotencyKey: 'call-row', state: 'unknown' })).status, 403);
+          assert.equal((await effect(todo, { operation, idempotencyKey: 'message-row', state: 'unknown' })).status, 403);
         }
         await store.attempting('call-row'); await store.settle('call-row', 'unknown');
         await store.settle('message-row', 'unknown');
+        await store.settle('todo-row', 'unknown');
         assert.deepEqual((await (await effect(calls, { operation: 'list' })).json()).effects.map(row => row.tool), ['twilio.call']);
         assert.deepEqual((await (await effect(messaging, { operation: 'list' })).json()).effects.map(row => row.tool), ['messaging.send']);
+        assert.deepEqual((await (await effect(todo, { operation: 'list' })).json()).effects.map(row => row.tool), ['microsoft.todo.native']);
         const next = await rotate('/effects/calls/rotate', 'ROTATE CALLS EFFECTS BRIDGE');
         assert.equal((await effect(calls, { operation: 'list' })).status, 401);
         assert.equal((await effect(next, { operation: 'list' })).status, 200);
         assert.equal((await effect(messaging, { operation: 'list' })).status, 200);
-        for (const token of [next, messaging]) {
+        assert.equal((await effect(todo, { operation: 'list' })).status, 200);
+        for (const token of [next, messaging, todo]) {
           assert.equal((await fetch(origin + '/probe', { headers: { Authorization: 'Bearer ' + token } })).status, 200);
         }
         await rotate('/effects/calls/rotate', 'ROTATE CALLS EFFECTS BRIDGE');
         assert.equal(admitted['twilio.call'](), false);
         assert.equal(admitted['messaging.send'](), true, 'Rotating calls cannot revoke an admitted messaging request');
+        assert.equal(admitted['microsoft.todo.native'](), true, 'Calls rotation cannot revoke admitted To Do authority');
+        await rotate('/effects/todo/rotate', 'ROTATE TODO EFFECTS BRIDGE');
+        assert.equal(admitted['microsoft.todo.native'](), false);
+        assert.equal(admitted['messaging.send'](), true, 'To Do rotation cannot revoke admitted messaging authority');
       } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
     });
     app.use('/admin', (req, _res, next) => { req.session = { username: 'synthetic-operator' }; next(); }, bridge.admin);

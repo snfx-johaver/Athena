@@ -6,5 +6,8 @@
   "activation": { "onStartup": true },
   "categories": ["productivity", "tools"],
   "contracts": { "tools": ["microsoft_todo"] },
-  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {
+    "effectsBaseUrl": { "type": "string", "pattern": "^https?://[^\\s]+$" },
+    "effectsBearer": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
+  } }
 }

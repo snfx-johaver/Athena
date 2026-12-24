@@ -13,7 +13,7 @@ const GUIDANCE = ['AGENTS.md', 'SOUL.md', 'IDENTITY.md', 'USER.md', 'FROST.md',
   'frost-writing.md', 'frost-toolsuse.md', 'frost-memory-strategy.md', 'frost-calls.md'];
 const PLUGINS = {
   'snfx-media': ['index.mjs', 'openclaw.plugin.json', 'client.cjs', 'cast.py', 'cast-requirements.txt'],
-  'snfx-todo': ['index.mjs', 'openclaw.plugin.json', 'client.cjs'],
+  'snfx-todo': ['index.mjs', 'openclaw.plugin.json', 'client.cjs', 'effects.cjs'],
   'snfx-calendar': ['index.mjs', 'openclaw.plugin.json', 'package.json', 'client.cjs'],
   'snfx-communication': ['index.mjs', 'openclaw.plugin.json', 'package.json'],
   'snfx-navigator': ['index.mjs', 'openclaw.plugin.json', 'package.json', 'provider.cjs', 'journey.cjs', 'store.cjs', 'settings.cjs'],
