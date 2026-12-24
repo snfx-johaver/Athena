@@ -373,7 +373,7 @@ const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createNativeConversations } = require('./lib/nativeConversations');
 const { downloadReplyMedia } = require('./lib/nativeReplyMedia');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
-const { sessionArchivePolicy } = require('./lib/sessionArchivePolicy');
+const { autoArchiveEnabled, sessionArchivePolicy } = require('./lib/sessionArchivePolicy');
 const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
 const {
@@ -575,7 +575,9 @@ async function archiveInactiveSessionState() {
     sessionArchiveSweepRunning = false;
   }
 }
-setInterval(() => { archiveInactiveSessionState(); }, 5 * 60 * 1000).unref();
+if (autoArchiveEnabled(process.env)) {
+  setInterval(() => { archiveInactiveSessionState(); }, 5 * 60 * 1000).unref();
+}
 
 const browserTaskExpiryTimer = setInterval(() => {
   const now = Date.now();

@@ -888,9 +888,11 @@ Acoustic measurements retain their existing separate row cap. New console and
 fallback-file logs omit transcript text. This policy does not erase existing
 Docker/Loki copies or govern native conversation and memory retention.
 
-Saved conversations are separate from those diagnostic excerpts. ATHENA marks
-inactive local conversations and settled task activity as archived using the
-stock OpenClaw sub-agent and session-maintenance windows; archived database
+Saved conversations are separate from those diagnostic excerpts. ATHENA's
+local automatic archive sweep is disabled by default; setting
+`ATHENA_SESSION_AUTO_ARCHIVE_ENABLED=true` opts in after the safety hold is
+resolved. The sweep marks inactive local conversations and settled task
+activity as archived using the stock OpenClaw sub-agent and session-maintenance windows; archived database
 records and transcripts remain intact. Native OpenClaw sessions remain owned
 and maintained by the Gateway. PR 8 reads the Gateway policy for ATHENA's local
 archive sweep, but does not enable or claim native automatic archiving. Stock

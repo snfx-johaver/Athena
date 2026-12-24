@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
-const { sessionArchivePolicy } = require('../lib/sessionArchivePolicy');
+const { autoArchiveEnabled, sessionArchivePolicy } = require('../lib/sessionArchivePolicy');
 const { createChatHistoryRouter } = require('../lib/chatHistoryRouter');
 const { createAgentRouter } = require('../lib/agentRouter');
 const {
@@ -989,6 +989,9 @@ async function testNativeRootRecovery() {
 }
 
 async function testAutomaticArchive() {
+  assert.equal(autoArchiveEnabled({}), false);
+  assert.equal(autoArchiveEnabled({ ATHENA_SESSION_AUTO_ARCHIVE_ENABLED: 'false' }), false);
+  assert.equal(autoArchiveEnabled({ ATHENA_SESSION_AUTO_ARCHIVE_ENABLED: 'true' }), true);
   const policy = sessionArchivePolicy({
     agents: { defaults: { subagents: { archiveAfterMinutes: 90 } } },
     session: { maintenance: { pruneAfter: '7d', coldStorage: { detachArchivedAfterDays: 30 } } },
