@@ -241,6 +241,18 @@ The native option is source-only; signed app updates do not upgrade the
 Gateway. An existing independently managed Gateway should stay with its owner;
 install core only and connect that Gateway in Admin instead.
 
+Fresh native configuration preserves the exact `FROST_MODEL`; it does not
+invent `frost-live` or `frost-bg` names for arbitrary providers. Configure the
+private local `llama` provider and its real model catalog through native
+onboarding first. Then build and review an existing-install candidate with
+`integrations/openclaw/build-native-candidate.cjs`. For the local 27B target,
+that candidate adds matching slot catalog entries and request parameters.
+This second step is required before claiming Option B slot isolation.
+Catalog declarations alone do not make a server accept aliases: qualify both
+names and `id_slot` with the stock runtime and server before enabling traffic.
+With fixed-slot configuration, Athena's model warmer requests `frost-bg` on
+slot 1 only and refuses an unavailable or busy background slot.
+
 **Already installed?** Use the lifecycle guide's
 [stable service review and migration](athena-lifecycle.md#stable-service-review-and-migration).
 Independent DB/cache/native/worker replacements remain operator-owned. The
@@ -534,7 +546,7 @@ The generated configuration deliberately uses these native contracts:
 | --- | --- |
 | `gateway.mode`, `bind`, `port` | `local`, `lan`, `18789`; reachable on the private Compose application network, no published host port |
 | `gateway.auth` | Password mode with a generated private password, shared only with app runtime configuration |
-| `agents.ownership` / `agents.entries.main` | `explicit` / native primary agent; use `agents.entries`, not `agents.list` |
+| `agents.ownership` / `agents.entries.frost` | `explicit` / native primary agent; use `agents.entries`, not `agents.list` |
 | `agents.defaults.workspace` | `/home/node/.openclaw/workspace` |
 | `agents.defaults.model.primary` | Your explicit `FROST_MODEL`; credentials are configured separately through native onboarding |
 | `tools.profile` | `full`; native restrictions and approvals remain authoritative |
