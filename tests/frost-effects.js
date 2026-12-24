@@ -26,6 +26,9 @@ async function checkLegacyUpgrade() {
     const todoGuard = fs.readFileSync(path.join(__dirname, '..', 'migrate', '016_frost_todo_effect_guard.sql'), 'utf8');
     await db.exec(todoGuard);
     await db.exec(todoGuard);
+    const remainingGuard = fs.readFileSync(path.join(__dirname, '..', 'migrate', '017_frost_remaining_effect_guards.sql'), 'utf8');
+    await db.exec(remainingGuard);
+    await db.exec(remainingGuard);
     const result = await db.query("SELECT state,guard_hash FROM frost_effects WHERE idempotency_key='legacy-upgrade'");
     assert.deepEqual(result.rows, [{ state: 'unknown', guard_hash: null }]);
     const store = createFrostEffectsStore(() => db);
@@ -44,7 +47,8 @@ async function checkLegacyUpgrade() {
       ['00000000-0000-4000-8000-000000000097', `legacy-${tool}`, 'older-process', tool, 'old']);
       legacyDispatches++;
     }
-    for (const tool of ['mail.send', 'mail.rsvp', 'calendar.create', 'calendar.update', 'calendar.delete', 'microsoft.todo.native']) {
+    for (const tool of ['mail.send', 'mail.rsvp', 'mail.mutate', 'contacts.mutate', 'todo.mutate',
+      'calendar.create', 'calendar.update', 'calendar.delete', 'microsoft.todo.native']) {
       await assert.rejects(legacyWriter(tool), { code: '23514' },
         'An older ledger writer must fail before dispatch');
     }

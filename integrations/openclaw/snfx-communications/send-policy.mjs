@@ -80,7 +80,8 @@ export function createMessagingEffects({ baseUrl, bearer, fetchImpl = globalThis
     begin: input => request('begin', input),
     attempting: idempotencyKey => request('attempting', { idempotencyKey }),
     settle: (idempotencyKey, state, options = {}) => request('settle', { idempotencyKey, state,
-      externalRef: options.externalRef || null, lastError: options.lastError || null }),
+      externalRef: options.externalRef || null, deliveryConfirmed: options.deliveryConfirmed === true,
+      lastError: options.lastError || null }),
     get: idempotencyKey => request('get', { idempotencyKey }),
   };
 }
@@ -240,10 +241,21 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
         if (effects) {
           attempted = false;
           try {
-            await effects.settle(effectKeyValue, 'unknown', {
-              externalRef: dispatchReceipt?.messageId || null,
-              lastError: 'The source accepted the message but delivery was not confirmed',
-            });
+            const externalRef = typeof dispatchReceipt?.messageId === 'string' && dispatchReceipt.messageId
+              && dispatchReceipt.messageId !== 'unknown' ? dispatchReceipt.messageId : null;
+            if (dispatchReceipt?.deliveryConfirmed === true && externalRef) {
+              await effects.settle(effectKeyValue, 'succeeded', {
+                externalRef,
+                deliveryConfirmed: true,
+                lastError: null,
+              });
+            } else {
+              await effects.settle(effectKeyValue, 'unknown', {
+                externalRef,
+                deliveryConfirmed: false,
+                lastError: 'The source accepted the message but delivery was not confirmed',
+              });
+            }
           } catch (error) {
             throw Object.assign(new Error('Message delivery and ledger settlement are unconfirmed; do not retry', { cause: error }), {
               code: 'message-outcome-unknown-approval-consumed-do-not-retry',
