@@ -491,7 +491,8 @@ async function withFetch(fake, fn) {
   const nativeChatRoute = serverSource.slice(serverSource.indexOf("app.post('/api/ai/chat'"),
     serverSource.indexOf("app.post('/api/frost/voice/events'"));
   assert.ok(nativeChatRoute.length > 200, 'actual native chat route extracted');
-  assert.match(nativeChatRoute, /runOpenclawConversation\(\{[\s\S]*agentId: 'frost-mind'/);
+  assert.match(nativeChatRoute, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';/);
+  assert.match(nativeChatRoute, /runOpenclawConversation\(\{[\s\S]*agentId: routedAgentId/);
   assert.doesNotMatch(nativeChatRoute, /withSiteRag\(|withAgentBoardContext\(|withMcpToolInstructions\(/,
     'site references are not injected into the native Chat turn by ATHENA');
   assert.match(serverSource, /async function withSiteRag\(messages, req, res\)/);
