@@ -93,7 +93,7 @@ function fixture(settings = {}) {
     calls, runId,
     options: {
       env: { OPENCLAW_GATEWAY_URL: 'ws://inert-fixture', OPENCLAW_GATEWAY_PASSWORD: 'fixture' },
-      sessionId: 'scope-fixture', agentId: 'main', reservedRunId: runId,
+      sessionId: 'scope-fixture', agentId: 'frost', reservedRunId: runId,
       requireNativeAdmission: true, checkNativeAdmission: () => ({ ok: true }),
       capabilityScope: scope, clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 },
       deviceStore: { loadOrCreateDeviceIdentity: () => ({}) },
@@ -123,10 +123,10 @@ async function check(name, run) {
       const f = fixture(settings);
       if (settings.rpcTerminal) {
         settings.wait = { runId: f.runId, status: 'error', stopReason: 'rpc', endedAt: 1 };
-        settings.session = { agentId: 'main', hasActiveRun: false, activeRunIds: [],
+        settings.session = { agentId: 'frost', hasActiveRun: false, activeRunIds: [],
           lastRunId: f.runId, ...settings.session };
       }
-      const key = sessionKeyFor(f.options.sessionId, 'main');
+      const key = sessionKeyFor(f.options.sessionId, 'frost');
       const native = { origin: ORIGIN, sessionSeed: f.options.sessionId, sessionKey: key,
         runId: f.runId, capabilityScope: scope };
       const nativeScopeEvidence = { version: 1,
@@ -180,7 +180,7 @@ async function check(name, run) {
     const missingScope = await inspect(null, { advertised: false });
     assert.equal(missingScope.result.ok, false);
     assert.ok(missingScope.calls.every(call => call.method === 'sessions.messages.unsubscribe'));
-    const weakIdle = await inspect(null, { session: { agentId: 'main', hasActiveRun: false,
+    const weakIdle = await inspect(null, { session: { agentId: 'frost', hasActiveRun: false,
       activeRunIds: [], abortedLastRun: true, lastRunId: 'foreign', status: 'killed', endedAt: 1 } });
     assert.notEqual(weakIdle.result.nativeProjection.cancellation.status, 'terminal');
     const filename = require.resolve('../lib/agentRuntimeAdapters');
@@ -322,8 +322,8 @@ async function check(name, run) {
     const f = fixture();
     const adapter = createOpenClawRuntimeAdapter({ ...f.options, nativeAgentAdmission: () => ({ ok: true }) });
     const nativeAgent = { origin: ORIGIN, runId: f.runId, sessionSeed: 'scope-fixture',
-      sessionKey: sessionKeyFor('scope-fixture', 'main'), capabilityScope: scope };
-    const task = { agent_id: 'main', objective: 'Inspect inert fixture', repository_context: { nativeAgent } };
+      sessionKey: sessionKeyFor('scope-fixture', 'frost'), capabilityScope: scope };
+    const task = { agent_id: 'frost', objective: 'Inspect inert fixture', repository_context: { nativeAgent } };
     const result = await adapter.startNativeTurn(task);
     assert.equal(result.ok, false, JSON.stringify(result));
     assert.equal(result.reason, 'native_scope_unavailable');
