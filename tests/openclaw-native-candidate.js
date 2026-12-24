@@ -312,6 +312,10 @@ split.bindings = [{ agentId: 'frost-mind', match: { channel: 'signal' } },
   { agentId: 'frost-voice', match: { channel: 'whatsapp' } },
   { agentId: 'grid', match: { channel: 'other' } }];
 split.plugins.entries['active-memory'] = { config: { agents: ['frost-mind'], mode: 'existing' } };
+split.plugins.entries['voice-call'] = { enabled: true, config: {
+  agentId: 'frost-mind', inboundPolicy: 'allowlist', allowFrom: ['+15550000001'],
+  numbers: { '+15550000002': { inboundGreeting: 'fixture', agentId: 'frost-mind' } },
+} };
 const splitBefore = structuredClone(split);
 const migrated = buildNativeCandidate(split);
 assert.deepEqual(split, splitBefore, 'split source is not mutated');
@@ -339,6 +343,11 @@ assert.deepEqual(migrated.talk, { agentId: 'frost', provider: 'existing' });
 assert.deepEqual(migrated.bindings.map(binding => binding.agentId), ['frost', 'frost', 'grid']);
 assert.deepEqual(migrated.bindings.map(binding => binding.match), split.bindings.map(binding => binding.match));
 assert.deepEqual(migrated.plugins.entries['active-memory'].config, { agents: ['frost'], mode: 'existing' });
+assert.deepEqual(migrated.plugins.entries['voice-call'], {
+  ...split.plugins.entries['voice-call'],
+  config: { ...split.plugins.entries['voice-call'].config, agentId: 'nexus',
+    numbers: { '+15550000002': { inboundGreeting: 'fixture', agentId: 'nexus' } } },
+}, 'Only documented call owners change; inbound restrictions and other per-number settings remain untouched');
 for (const key of ['auth', 'channels', 'mcp']) assert.deepEqual(migrated[key], split[key]);
 assert.deepEqual(migrated.models.providers.llama.models, [
   ...split.models.providers.llama.models,
@@ -392,6 +401,9 @@ for (const mutate of [
   x => { x.plugins.entries['active-memory'].config.agents.push('frost-voice'); },
   x => { x.plugins.entries.other = { config: { agents: { 'frost-mind': { allow: ['write'] } } } }; },
   x => { x.plugins.entries.other = { config: { sessionKey: 'agent:frost-mind:fixture' } }; },
+  x => { x.plugins.entries['voice-call'].config.agentId = 'grid'; },
+  x => { delete x.plugins.entries['voice-call'].config.agentId; },
+  x => { x.plugins.entries['voice-call'].config.numbers['+15550000002'].agentId = 'grid'; },
 ]) {
   const ambiguous = structuredClone(split);
   mutate(ambiguous);

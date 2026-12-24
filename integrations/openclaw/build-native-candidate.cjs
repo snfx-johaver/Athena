@@ -314,6 +314,26 @@ function migrateSplit(agents, candidate) {
     }
     activeMemory.agents = activeMemory.agents.map(id => id === 'frost-mind' ? 'frost' : id);
   }
+  const voiceCall = candidate.plugins?.entries?.['voice-call'];
+  if (voiceCall?.enabled === true && !Object.hasOwn(voiceCall.config || {}, 'agentId')) {
+    throw new Error('Voice Call owner is missing: review it before migration');
+  }
+  if (voiceCall?.config && Object.hasOwn(voiceCall.config, 'agentId')) {
+    if (voiceCall.config.agentId === 'frost-mind') voiceCall.config.agentId = 'nexus';
+    else if (voiceCall.config.agentId !== 'nexus') {
+      throw new Error('Ambiguous Voice Call owner: review it before migration');
+    }
+  }
+  if (voiceCall?.config?.numbers !== undefined) {
+    const numbers = object(voiceCall.config.numbers, 'voice-call.config.numbers');
+    for (const route of Object.values(numbers)) {
+      object(route, 'voice-call number route');
+      if (route.agentId === 'frost-mind') route.agentId = 'nexus';
+      else if (route.agentId !== undefined && route.agentId !== 'nexus') {
+        throw new Error('Ambiguous inbound Voice Call owner: review it before migration');
+      }
+    }
+  }
   const subagents = object(defaults.subagents ?? {}, 'agents.defaults.subagents');
   defaults.subagents = { ...subagents, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true };
   entries.frost = { ...mind, model: { ...model(mind.model ?? defaults.model), primary, fallbacks: [] },

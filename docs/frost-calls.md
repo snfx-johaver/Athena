@@ -29,6 +29,14 @@ receipt. If the native UUID, scoped Gateway connection or provider evidence is
 unavailable, the call stays locked. Startup does not automatically recover
 attempting rows: an attempt may still be active in another process.
 
+In administrator retained history, **Check Twilio evidence** explicitly reads
+the exact outbound call's SID, status and provider duration. The retained
+action, effects ledger and current native outbound call must agree on that
+SID; current administrator read authority is rechecked throughout. The result
+contains no provider credentials, phone numbers or raw provider payload. A
+provider status does not establish what was said or whether the task succeeded,
+and this single-call check cannot rule out other account calls.
+
 The configured owner can inspect locked effects in the same Admin panel and
 record a done or failed decision with a note. Owner access uses the existing
 private `KEEPER_REVIEW_OWNER_USER_ID` account binding and current credential
@@ -43,6 +51,17 @@ The widget's direct start uses the prepared call UUID as its action identity;
 it is not a native model-tool invocation or an approval from a native question.
 An authenticated administrator explicitly starts the reviewed revision; the
 Gateway and effects ledger still enforce ownership and no automatic redial.
+NEXUS is the intended owner for new native calls. **NEXUS starts are held**:
+the pinned stock Voice Call runtime resolves the requester session generation
+at delivery, not initiation, so it may deliver a report to a replacement
+conversation. Do not remove the hold until delivery is bound to the original
+generation on the installed stock runtime. The Frost widget remains bound to
+its authenticated Frost conversation and exact native session generation.
+Administrator retained history includes Frost and legacy `frost-mind` records
+without changing their ownership; those records are read-only in that view.
+An unavailable original session does not authorize reading a replacement.
+If the origin or call owner changes before dispatch, the reserved action remains
+uncertain and must be reconciled, never automatically retried.
 
 ## Opt-in setup
 
@@ -84,12 +103,12 @@ OpenClaw. Do not force-install an incompatible plugin or fork core.
    rules. Realtime's bound `openclaw_end_call` remains independent of that
    general tool.
 4. **Merge**, never replace, `config/frost-calls.patch.json` into the private
-   OpenClaw configuration. Replace its agent ID with the **existing Frost**
-   agent. Keep that agent's strongest configured frontier model, fallbacks
-   and normal tool policy. Set the plugin's `responseModel` to that existing
+   OpenClaw configuration. Set its agent ID to **NEXUS** and review each
+   per-number inbound route without widening the existing inbound policy or
+   allowlist. Keep NEXUS's normal tool policy. Set the plugin's `responseModel` to an existing
    frontier model when the agent's general default is a local model. In the
    qualified stock plugin this setting also selects realtime agent-consult
-   reasoning; it does not change Frost's normal chat model. The selected OpenAI realtime provider uses its dedicated stock
+   reasoning; it does not change the normal chat model. The selected OpenAI realtime provider uses its dedicated stock
    realtime model default; it does not send every spoken turn through Frost.
    Existing supported OpenAI provider credentials are preferred; if those
    cannot authorize realtime, supply a private `OPENAI_API_KEY` or supported

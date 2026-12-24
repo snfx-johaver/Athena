@@ -220,6 +220,7 @@ export function createCallsWidget(options = {}) {
   let durationNode = null, durationBase = null;
   let transcriptOpen = false;
   let transcript = null;
+  let providerEvidence = null, providerEvidenceError = '';
   let historyPage = null, historyCursor = null, historyCursors = [], historyFilters = {};
   const controllers = new Set();
   async function loadContacts() {
@@ -296,7 +297,7 @@ export function createCallsWidget(options = {}) {
     adminFilters.hidden = !admin; pagination.hidden = !admin;
     for (const option of outcome.children) option.hidden = admin && ['active', 'unknown', 'prepared'].includes(option.value);
     scopeNote.textContent = admin
-      ? 'Administrator scope: local retained records across the configured owning agent’s deployment conversations, including retained older generations. List states/outcomes are cached, not a live-call inventory. Charts cover this returned page only. Bulk removal is limited to 20 confirmed-terminal local records per confirmation. Provider-wide Twilio logs are unavailable; carrier records and native transcripts are never deleted.'
+      ? 'Administrator scope: local retained records across the configured call owner’s conversations; for NEXUS, Frost and legacy Frost-mind origins are included read-only. List states/outcomes are cached, not a live-call inventory. Charts cover this returned page only. Bulk removal is limited to 20 confirmed-terminal owner records per confirmation. Provider-wide Twilio logs are unavailable; carrier records and native transcripts are never deleted.'
       : 'Latest 20 retained calls in the selected native conversation only. Charts cover loaded records, not account-wide carrier history. Local removal never deletes carrier records or native transcripts. Active and uncertain calls are retained. Apple/iCloud and personal Teams have no supported call-history lane here.';
   }
   updateScope();
@@ -330,7 +331,8 @@ export function createCallsWidget(options = {}) {
         throw error;
       }
       if (!data) throw new Error('The Calls service returned an unreadable response.');
-      if (data.source !== (retained ? 'frost-calls-history' : 'frost-calls')) throw new Error('Invalid native call response.');
+      if (data.source !== (retained ? operation === 'provider-evidence' ? 'frost-calls-provider-evidence'
+        : 'frost-calls-history' : 'frost-calls')) throw new Error('Invalid native call response.');
       return data;
     } finally { clearTimeout(deadline); controllers.delete(controller); }
   }
@@ -398,7 +400,7 @@ export function createCallsWidget(options = {}) {
   function renderCurrent() {
     const admin = administratorHistory();
     const call = admin && transcript?.id === selectedId ? transcript : calls.find(row => row.id === selectedId);
-    const nextSignature = JSON.stringify([call && { ...call, durationSeconds: undefined }, transcript, transcriptOpen]);
+    const nextSignature = JSON.stringify([call && { ...call, durationSeconds: undefined }, transcript, transcriptOpen, providerEvidence, providerEvidenceError]);
     if (signature === nextSignature) return;
     const previousId = current.dataset.callId;
     const retain = previousId === call?.id;
@@ -431,6 +433,15 @@ export function createCallsWidget(options = {}) {
       if (call.ledger.externalRef) {
         card.append(node('small', 'communication-coverage', `Twilio Call SID · ${call.ledger.externalRef}`));
       }
+    }
+    if (admin && call.callId && call.ledger?.externalRef) {
+      card.append(button('Check Twilio evidence', () => void loadProviderEvidence(call.id)));
+      if (providerEvidence?.id === call.id) {
+        card.append(node('p', 'communication-coverage', `Twilio REST · ${providerEvidence.sid} · ${providerEvidence.status} · `
+          + (providerEvidence.durationSeconds === null ? 'duration unavailable' : `${providerEvidence.durationSeconds}s`)
+          + '. Provider status does not establish conversation or booking success.'));
+      }
+      if (providerEvidenceError) card.append(node('p', 'frost-calls-error', providerEvidenceError));
     }
     if (call.error) card.append(node('p', 'frost-calls-error', call.error));
     durationBase = { seconds: call.durationSeconds, at: Date.now(), live: !admin && !!call.startedAt && !call.terminal && call.state !== 'unknown' };
@@ -550,6 +561,23 @@ export function createCallsWidget(options = {}) {
       renderCurrent();
     } catch (error) { if (generation === currentGeneration) tell(error.message, true); }
   }
+  async function loadProviderEvidence(id) {
+    if (!active || !administratorHistory() || busy || pending) return;
+    const currentGeneration = generation;
+    busy = true; clearTimeout(timer); providerEvidence = null; providerEvidenceError = ''; disable();
+    try {
+      const evidence = await request('provider-evidence', { id }, true);
+      if (!active || generation !== currentGeneration || !administratorHistory() || selectedId !== id) return;
+      providerEvidence = evidence;
+    } catch {
+      if (active && generation === currentGeneration && administratorHistory() && selectedId === id) {
+        providerEvidenceError = 'Twilio evidence could not be verified. No call was placed.';
+      }
+    } finally {
+      busy = false; signature = '';
+      if (active) { renderCurrent(); disable(); timer = setTimeout(() => void refresh(), 5000); }
+    }
+  }
   function renderHistory() {
     const nextSignature = JSON.stringify(calls.map(call => [call.id, call.state, call.report, call.durationSeconds,
       call.ledger?.state, call.ledger?.externalRef]));
@@ -565,7 +593,7 @@ export function createCallsWidget(options = {}) {
     if (calls.length && !filtered.length) history.append(node('p', '', 'No loaded calls match these filters.'));
     for (const call of filtered) {
       const row = button(call.request.destinationName, () => {
-        selectedId = call.id; transcript = null; signature = ''; renderCurrent();
+        selectedId = call.id; transcript = null; providerEvidence = null; providerEvidenceError = ''; signature = ''; renderCurrent();
       }, 'frost-calls-history-row');
       row.append(node('small', '', call.request.objective),
         node('span', '', call.report?.outcome.replace(/-/g, ' ') || LABELS[call.state] || call.state),
@@ -711,12 +739,14 @@ export function createCallsWidget(options = {}) {
       readyText.textContent = 'Administrator · retained local history';
       readiness.dataset.state = 'ready';
       pageInfo.textContent = `${data.page.returned} returned on this page · ${data.page.matching} matching retained records · charts cover this page only`;
-      if (!selectedId || !calls.some(call => call.id === selectedId)) { selectedId = calls[0]?.id || ''; transcript = null; }
+      if (!selectedId || !calls.some(call => call.id === selectedId)) {
+        selectedId = calls[0]?.id || ''; transcript = null; providerEvidence = null; providerEvidenceError = '';
+      }
       signature = ''; history.dataset.signature = ''; renderCurrent(); renderHistory();
       tell(data.provider.reason);
     } catch (error) {
       if (active && generation === currentGeneration) {
-        calls = []; historyPage = null; transcript = null; selectedId = ''; signature = '';
+        calls = []; historyPage = null; transcript = null; providerEvidence = null; providerEvidenceError = ''; selectedId = ''; signature = '';
         current.replaceChildren(); history.replaceChildren(); renderReports();
         pageInfo.textContent = ''; readyText.textContent = 'Administrator history unavailable';
         readiness.dataset.state = 'blocked'; tell(error.message, true);
@@ -727,6 +757,7 @@ export function createCallsWidget(options = {}) {
     generation++; boundConversation = id; calls = []; selectedId = ''; signature = '';
     ownerUnavailable = false; refreshError = false; tell('');
     transcript = null; transcriptOpen = false; current.replaceChildren(); history.replaceChildren();
+    providerEvidence = null; providerEvidenceError = '';
     editor.hidden = true; editorDraft = null; orb.dataset.state = 'idle'; waves.dataset.state = 'idle';
     history.dataset.signature = ''; durationNode = null; durationBase = null;
     historyPage = null; pageInfo.textContent = '';

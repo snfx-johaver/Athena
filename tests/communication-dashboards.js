@@ -33,6 +33,7 @@ function engineFixture(options = {}) {
   };
   const callId = randomUUID();
   const engine = createCallEngine({ store, historyAgentId: activeIdentity.agentId,
+    effects: options.ledger, readProviderEvidence: options.readProviderEvidence,
     assertHistoryCurrent: options.assertHistoryCurrent,
     authorizeHistory: async row => { if (row.sessionId !== activeIdentity.sessionId) throw new Error('call-session-retired'); },
     config: { allowedNumbers: [request.telephoneNumber], retentionDays: 7, maxCallsPerHour: 1 },
@@ -41,11 +42,15 @@ function engineFixture(options = {}) {
       effects.push(method);
       options.onRpc?.(method);
       if (method === 'voicecall.status') return input.callId
-        ? { found: true, call: { callId, state, startedAt: Date.now() - 3000, ...(state === 'completed' ? { endedAt: Date.now() } : {}) } }
+        ? { found: true, call: { callId, state, startedAt: Date.now() - 3000, ...(state === 'completed' ? { endedAt: Date.now() } : {}),
+          ...options.nativeStatus } }
         : { found: true, calls: [] };
       if (method === 'voicecall.initiate') return { initiated: true, callId };
-      if (method === 'chat.history') return options.history ? options.history(input)
-        : { sessionKey: activeIdentity.sessionKey, sessionId: activeIdentity.sessionId, hasMore: false, messages: [] };
+      if (method === 'chat.history') {
+        assert.deepEqual(Object.keys(input).sort(), ['agentId', 'limit', 'maxBytes', 'offset', 'sessionKey', 'toolResultMaxChars']);
+        return options.history ? options.history(input)
+          : { sessionKey: activeIdentity.sessionKey, sessionId: activeIdentity.sessionId, hasMore: false, messages: [] };
+      }
       throw new Error(`Unexpected synthetic RPC ${method}`);
     } });
   return { engine, rows, effects, store, callId, setState(value) { state = value; } };
@@ -139,6 +144,31 @@ test('configured NEXUS agent retains Calls history in the administrator Calls wi
   assert.equal(projected.body.calls[0].origin.sessionKey, nexus.sessionKey);
   assert.deepEqual(f.effects, [], 'Showing NEXUS call history does not start or poll a provider call');
 });
+test('NEXUS administrator can read Frost and legacy origins without acquiring their action or removal authority', async () => {
+  const nexus = { agentId: 'nexus', sessionKey: 'agent:nexus:dashboard-fixture', sessionId: randomUUID() };
+  const frost = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: randomUUID() };
+  const legacy = { agentId: 'frost-mind', sessionKey: 'agent:frost-mind:fixture', sessionId: randomUUID() };
+  const other = { agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: randomUUID() };
+  const f = engineFixture({ identity: nexus });
+  const own = await f.engine.prepare(request, nexus);
+  const current = await f.engine.prepare(request, frost);
+  const previous = await f.engine.prepare(request, legacy);
+  const excluded = await f.engine.prepare(request, other);
+  const before = JSON.stringify([...f.rows]);
+  const list = await f.engine.retainedHistory();
+  assert.deepEqual(new Set(list.calls.map(row => row.id)), new Set([own.id, current.id, previous.id]));
+  assert.equal(projectCallHistoryReceipt('list', list), list);
+  assert.equal((await f.engine.retainedDetail(previous.id)).call.origin.sessionId, legacy.sessionId);
+  await assert.rejects(f.engine.retainedDetail(excluded.id), /not found/);
+  await assert.rejects(f.engine.start(previous.id, previous.revision, nexus), /not found/);
+  await assert.rejects(f.engine.removeHistory([{ id: previous.id, revision: previous.revision }]), /not found/);
+  await assert.rejects(f.engine.removeHistory([{ id: current.id, revision: current.revision }]), /not found/);
+  const forged = structuredClone(list);
+  forged.calls[0].origin.sessionKey = 'agent:grid:fixture';
+  assert.throws(() => projectCallHistoryReceipt('list', forged), /could not be verified/);
+  assert.equal(JSON.stringify([...f.rows]), before);
+  assert.deepEqual(f.effects, []);
+});
 test('administrator detail is read-only and refuses transcript substitution for retired source generations', async () => {
   const f = engineFixture(), brief = await f.engine.prepare(request, identity);
   await f.engine.start(brief.id, brief.revision, identity); f.setState('completed');
@@ -156,6 +186,45 @@ test('administrator detail is read-only and refuses transcript substitution for 
   assert.equal(unavailable.call.transcriptComplete, false);
   assert.match(unavailable.call.transcriptNotice, /No transcript was read from another session generation/);
   assert.deepEqual(f.effects, ['voicecall.status']);
+});
+test('ordinary snapshots and administrator detail accept the stock history shape but reject a changed response session', async () => {
+  let mismatch = false, historyReads = 0;
+  const f = engineFixture({ history: input => {
+    historyReads++;
+    return { sessionKey: input.sessionKey, sessionId: mismatch ? randomUUID() : identity.sessionId, hasMore: false, messages: [] };
+  } });
+  const brief = await f.engine.prepare(request, identity);
+  await f.engine.start(brief.id, brief.revision, identity);
+  assert.equal((await f.engine.snapshot(identity)).calls[0].id, brief.id);
+  assert.equal((await f.engine.retainedDetail(brief.id)).call.id, brief.id);
+  mismatch = true;
+  await assert.rejects(f.engine.snapshot(identity), /different native session generation/);
+  await assert.rejects(f.engine.retainedDetail(brief.id), /different native session generation/);
+  assert.ok(historyReads >= 4);
+});
+test('administrator exact provider evidence requires a matching ledger and native SID and rechecks authority', async () => {
+  const sid = `CA${'a'.repeat(32)}`, key = 'b'.repeat(64);
+  let current = true, revoke = false, providerReads = 0, effect;
+  const f = engineFixture({
+    ledger: { async get() { return effect; } },
+    assertHistoryCurrent() { if (!current) throw new Error('revoked'); },
+    nativeStatus: { provider: 'twilio', direction: 'outbound', providerCallId: sid },
+    readProviderEvidence: async requested => {
+      providerReads++; assert.equal(requested, sid); if (revoke) current = false;
+      return { sid, status: 'completed', durationSeconds: 30 };
+    },
+  });
+  const brief = await f.engine.prepare(request, identity);
+  Object.assign(f.rows.get(brief.id), { phase: 'started', callId: f.callId, effectIdempotencyKey: key });
+  effect = { action_id: brief.id, idempotency_key: key, tool: 'twilio.call', state: 'succeeded', external_ref: sid };
+  assert.deepEqual(await f.engine.retainedProviderEvidence(brief.id),
+    { source: 'frost-calls-provider-evidence', id: brief.id, sid, status: 'completed', durationSeconds: 30 });
+  effect.external_ref = `CA${'c'.repeat(32)}`;
+  await assert.rejects(f.engine.retainedProviderEvidence(brief.id), /could not be verified/);
+  assert.equal(providerReads, 1);
+  effect.external_ref = sid; revoke = true;
+  await assert.rejects(f.engine.retainedProviderEvidence(brief.id), /revoked/);
+  assert.equal(f.effects.includes('voicecall.initiate'), false);
 });
 test('administrator removal allows only confirmed terminal records and preserves admission accounting', async () => {
   const f = engineFixture(), brief = await f.engine.prepare(request, identity), selection = [{ id: brief.id, revision: brief.revision }];
@@ -179,7 +248,7 @@ test('administrator transcripts report output bounds and recheck current authori
   const f = engineFixture({
     assertHistoryCurrent() { if (!current) throw new Error('retired-administrator-request'); },
     onRpc(method) { if (revoke && method === 'chat.history') current = false; },
-    history: input => ({ sessionKey: input.sessionKey, sessionId: input.sessionId, hasMore: false,
+    history: input => ({ sessionKey: input.sessionKey, sessionId: identity.sessionId, hasMore: false,
       messages: [{ role: 'assistant', provider: 'openclaw', model: 'voice-call',
         content: `Voice call ${f.callId}\nTranscript:\n` + Array(600).fill('Assistant: Synthetic bounded speech.').join('\n') }] }),
   });
@@ -226,6 +295,35 @@ test('native retained-history methods require current administrator scopes and c
   f.store.entries = async () => { const result = await entries(); current = false; return result; };
   assert.equal((await invoke('snfx.calls.history', scopes, { operation: 'list' })).ok, false);
   assert.equal(f.rows.size, 1); assert.deepEqual(f.effects, []);
+});
+test('provider evidence gateway requires live admin read authority before and after the provider read', async () => {
+  const methods = new Map(), id = randomUUID(), sid = `CA${'a'.repeat(32)}`;
+  let current = true, revoke = false, reads = 0;
+  const source = fs.readFileSync(path.join(root, 'integrations', 'openclaw', 'snfx-calls', 'index.mjs'), 'utf8')
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
+  const plugin = new Function('definePluginEntry', 'requests', 'engines', source)(value => value,
+    require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine: () => ({
+      async retainedProviderEvidence(requestId) {
+        reads++; assert.equal(requestId, id); if (revoke) current = false;
+        return { source: 'frost-calls-provider-evidence', id, sid, status: 'completed', durationSeconds: 12 };
+      },
+    }) });
+  plugin.register({ pluginConfig: {}, logger: { warn() {} }, on() {}, registerTool() {},
+    registerGatewayMethod(name, handler) { methods.set(name, handler); },
+    runtime: { config: { current: () => ({}) }, state: { openKeyedStoreV2() { return {}; } } } });
+  const invoke = async (scopes, params = { operation: 'provider-evidence', id }) => {
+    let response;
+    await methods.get('snfx.calls.history')({ params, client: { connect: { role: 'operator', scopes } },
+      hasCurrentClientAuthority: () => current, respond(ok, payload) { response = { ok, payload }; } });
+    return response;
+  };
+  assert.equal((await invoke(['operator.read'])).ok, false);
+  assert.equal(reads, 0);
+  assert.equal((await invoke(['operator.read', 'operator.admin'], { operation: 'provider-evidence', id, sid })).ok, false);
+  assert.equal(reads, 0);
+  assert.equal((await invoke(['operator.read', 'operator.admin'])).payload.sid, sid);
+  revoke = true;
+  assert.equal((await invoke(['operator.read', 'operator.admin'])).ok, false);
 });
 function dashboard() {
   return { source: 'communications-dashboard', channels: { signal: { history: true, draft: true },
@@ -292,6 +390,23 @@ test('administrator history router accepts only explicit local-history operation
   assert.equal((await routeRequest(router, { operation: 'start', id: randomUUID() })).status, 400);
   assert.equal((await routeRequest(router, { operation: 'remove-local', records: [], confirmLocalRemoval: false })).status, 400);
   assert.equal(requests.length, 1);
+});
+test('administrator exact provider receipt excludes private fields and cannot be substituted', async () => {
+  const id = randomUUID(), sid = `CA${'a'.repeat(32)}`;
+  let response = { source: 'frost-calls-provider-evidence', id, sid, status: 'completed', durationSeconds: 12 }, reads = 0;
+  const router = createCommunicationCallsHistoryRouter({ enabled: () => true,
+    connect: async () => ({ methods: ['snfx.calls.history'],
+      async request(method, input) { reads++; assert.equal(method, 'snfx.calls.history');
+        assert.deepEqual(input, { operation: 'provider-evidence', id }); return response; },
+      async stop() {} }) });
+  assert.equal((await routeRequest(router, { operation: 'provider-evidence', id })).status, 200);
+  for (const change of [{ id: randomUUID() }, { sid: 'invalid' }, { durationSeconds: -1 }, { phone: 'private' }]) {
+    const saved = response; response = { ...response, ...change };
+    assert.equal((await routeRequest(router, { operation: 'provider-evidence', id })).status, 502);
+    response = saved;
+  }
+  assert.equal((await routeRequest(router, { operation: 'provider-evidence', id, sid })).status, 400);
+  assert.equal(reads, 5);
 });
 test('native direct-operator reads still require exact current personal grants; operator sends cannot bypass approval', async () => {
   const dir = path.join(root, 'integrations', 'openclaw', 'snfx-communications');
@@ -440,6 +555,38 @@ test('shared Calls page browses paginated administrator history without inheriti
     && row.input.confirmLocalRemoval === true));
   assert.equal(operations.some(row => ['start', 'end', 'steer', 'reconcile'].includes(row.input.operation)), false);
   view.clear(); assert.equal(dom.timers.size, 0);
+});
+test('administrator explicitly checks exact Twilio evidence without starting a call', async () => {
+  const dom = domFixture(), f = engineFixture(), operations = [], sid = `CA${'a'.repeat(32)}`;
+  const brief = await f.engine.prepare(request, identity);
+  Object.assign(f.rows.get(brief.id), { phase: 'started', callId: f.callId,
+    terminalCall: { callId: f.callId, state: 'completed', startedAt: Date.now() - 3000, endedAt: Date.now() } });
+  let failure = false;
+  const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);
+  const view = createCallsWidget({ document: dom.document, window: dom.globals.window,
+    surface: 'page', historyEndpoint: '/fixture-history', conversation: () => ({ id: '' }),
+    fetch: async (url, init) => {
+      const input = JSON.parse(init.body); operations.push(input.operation);
+      if (url !== '/fixture-history') return { ok: true, json: async () => ({ source: 'frost-calls', ready: true, checks: [] }) };
+      if (input.operation === 'provider-evidence') return failure
+        ? { ok: false, status: 502, json: async () => ({ message: 'unavailable' }) }
+        : { ok: true, json: async () => ({ source: 'frost-calls-provider-evidence', id: brief.id, sid, status: 'completed', durationSeconds: 12 }) };
+      const page = await f.engine.retainedHistory({});
+      page.calls[0].ledger = { actionId: brief.id, idempotencyKey: 'b'.repeat(64), state: 'succeeded', externalRef: sid, manualResolution: null };
+      return { ok: true, json: async () => page };
+    } });
+  view.start(); await settle();
+  const scope = view.element.querySelector('[aria-label="Call history scope"]');
+  scope.value = 'deployment'; scope.fire('change'); await settle();
+  assert.equal(operations.includes('provider-evidence'), false);
+  dom.button(view.element, 'Check Twilio evidence').fire('click'); await settle();
+  assert.match(view.element.textContent, new RegExp(`Twilio REST · ${sid} · completed · 12s`));
+  assert.match(view.element.textContent, /does not establish conversation or booking success/);
+  failure = true; dom.button(view.element, 'Check Twilio evidence').fire('click'); await settle();
+  assert.match(view.element.textContent, /Twilio evidence could not be verified/);
+  assert.doesNotMatch(view.element.textContent, /Twilio REST ·/);
+  assert.equal(operations.some(op => ['start', 'end', 'steer', 'reconcile'].includes(op)), false);
+  view.clear();
 });
 test('Messaging split view makes history reads explicit, escapes source text and stages only', async () => {
   const dom = domFixture(), operations = [], proposals = [], todos = [], id = randomUUID();
