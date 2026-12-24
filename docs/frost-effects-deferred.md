@@ -53,10 +53,15 @@ source-retention and non-atomic Google-delete warnings.
   verified Twilio Call SID. The native call UUID is not a Twilio SID. Calls with
   an attempting or unknown ledger row cannot be restarted or removed; the Admin
   resolution records the owner's decision but never resends the call.
-- Signal and WhatsApp adapters expose a source-accepted response and, where
-  supplied, a message ID; they do not expose provider delivery confirmation.
-  Messaging sends therefore remain `unknown` and locked, even after source
-  acceptance. No automatic resend or delivery-success inference is added here.
+- Supported Signal dispatch uses `channel.outbound.loadAdapter('signal')` /
+  `sendFormattedText` and currently normalizes only `messageId`; the interface
+  does not expose delivered/read status in the result. Supported WhatsApp
+  dispatch uses the existing Streamable HTTP MCP `send_message` tool and parses
+  only a source acceptance line plus message ID. It does not expose a structured
+  delivery or read-receipt status and no separate delivery-history reconciler is
+  currently implemented. Messaging sends therefore remain `unknown` and locked,
+  even after source acceptance. No automatic resend or delivery-success
+  inference is added here.
 - The standalone legacy `/api/frost/todo` route and native `snfx.todo` provider
   connection create a separately scoped ledger row before each Graph mutation.
   The native client settles only after verified readback is corroborated by
