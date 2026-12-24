@@ -29,6 +29,14 @@ receipt. If the native UUID, scoped Gateway connection or provider evidence is
 unavailable, the call stays locked. Startup does not automatically recover
 attempting rows: an attempt may still be active in another process.
 
+In administrator retained history, **Check Twilio evidence** explicitly reads
+the exact outbound call's SID, status and provider duration. The retained
+action, effects ledger and current native outbound call must agree on that
+SID; current administrator read authority is rechecked throughout. The result
+contains no provider credentials, phone numbers or raw provider payload. A
+provider status does not establish what was said or whether the task succeeded,
+and this single-call check cannot rule out other account calls.
+
 The configured owner can inspect locked effects in the same Admin panel and
 record a done or failed decision with a note. Owner access uses the existing
 private `KEEPER_REVIEW_OWNER_USER_ID` account binding and current credential

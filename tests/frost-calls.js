@@ -9,12 +9,41 @@ const { validateRequest, toBrief, allowDestination } = require('../integrations/
 const { createCallEngine, deliveredMessages, projectReport } = require('../integrations/openclaw/snfx-calls/engine.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const { createFrostCallsRouter, projectCallReceipt } = require('../lib/frostCalls');
-const { reconcileTwilioCall } = require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs');
+const { reconcileTwilioCall, readTwilioCallEvidence } = require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs');
 
 const identity = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'fixture-session' };
 const request = { objective: 'Ask about appointment availability', destinationName: 'Fixture garage',
   telephoneNumber: '+15550001234', category: 'availability',
   openingMessage: 'Hello, I am Frost, an AI assistant. May I ask about appointments?' };
+test('exact outbound Twilio evidence is bounded, redacted and requires the expected account, direction and SID', async () => {
+  const accountSid = `AC${'a'.repeat(32)}`, sid = `CA${'b'.repeat(32)}`;
+  const voiceConfig = () => ({ twilio: { accountSid, authToken: 'fixture-secret' } });
+  let record = { sid, account_sid: accountSid, direction: 'outbound-api', status: 'completed', duration: '32',
+    from: 'private', to: 'private', secret: 'private' }, reads = 0;
+  const fetchImpl = async (url, options) => {
+    reads++;
+    assert.equal(url, `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Calls/${sid}.json`);
+    assert.equal(options.method, 'GET'); assert.equal(options.redirect, 'error');
+    return new Response(JSON.stringify(record));
+  };
+  assert.deepEqual(await readTwilioCallEvidence({ sid, voiceConfig, fetchImpl, env: {} }),
+    { sid, status: 'completed', durationSeconds: 32 });
+  for (const change of [{ sid: `CA${'c'.repeat(32)}` }, { account_sid: `AC${'c'.repeat(32)}` },
+    { direction: 'inbound' }, { status: 'bogus' }, { duration: '-1' }, { duration: undefined }]) {
+    const saved = record; record = { ...record, ...change };
+    await assert.rejects(readTwilioCallEvidence({ sid, voiceConfig, fetchImpl, env: {} }), /call-provider-evidence-unavailable/);
+    record = saved;
+  }
+  record.duration = null;
+  assert.equal((await readTwilioCallEvidence({ sid, voiceConfig, fetchImpl, env: {} })).durationSeconds, null);
+  const before = reads;
+  await assert.rejects(readTwilioCallEvidence({ sid, voiceConfig: () => ({}), fetchImpl, env: {} }), /call-provider-evidence-unavailable/);
+  assert.equal(reads, before);
+  await assert.rejects(readTwilioCallEvidence({ sid, voiceConfig, env: {}, fetchImpl: async () => new Response('x'.repeat(65537)) }),
+    /call-provider-evidence-unavailable/);
+  await assert.rejects(readTwilioCallEvidence({ sid, voiceConfig, env: {}, fetchImpl: async () => new Response('', { status: 401 }) }),
+    /call-provider-evidence-unavailable/);
+});
 function fixture(options = {}) {
   const rows = new Map(); let version = 0; let initiations = 0; let summaries = 0; let states = [];
   const callIdentity = options.identity || identity;
@@ -57,13 +86,16 @@ function fixture(options = {}) {
       callState = 'completed'; return { success: true };
     }
     if (method === 'voicecall.steer') return { success: true };
-    if (method === 'chat.history') return { sessionKey: callIdentity.sessionKey,
-      sessionId: options.wrongHistoryIdentity ? 'retired-session' : callIdentity.sessionId, hasMore: false,
-      messages: options.noReport ? [] : [
-        { role: 'user', content: report },
-        { role: 'assistant', provider: 'different-provider', model: 'voice-call', content: report },
-        { role: 'assistant', provider: 'openclaw', model: 'voice-call', content: report },
-      ] };
+    if (method === 'chat.history') {
+      assert.deepEqual(Object.keys(params).sort(), ['agentId', 'limit', 'maxBytes', 'offset', 'sessionKey', 'toolResultMaxChars']);
+      return { sessionKey: callIdentity.sessionKey,
+        sessionId: options.wrongHistoryIdentity ? 'retired-session' : callIdentity.sessionId, hasMore: false,
+        messages: options.noReport ? [] : [
+          { role: 'user', content: report },
+          { role: 'assistant', provider: 'different-provider', model: 'voice-call', content: report },
+          { role: 'assistant', provider: 'openclaw', model: 'voice-call', content: report },
+        ] };
+    }
     throw new Error(`Unexpected RPC ${method}`);
   }
   const config = { allowedNumbers: [request.telephoneNumber], maxCallsPerHour: 2, retentionDays: 7 };

@@ -141,13 +141,14 @@ export default definePluginEntry({
           || !/^CA[0-9a-f]{32}$/i.test(call.providerCallId || '')) return null;
       return twilioReconciliation.reconcileTwilioCall({ sid: call.providerCallId, voiceConfig });
     };
-    const createEngine = (call, assertCurrent) => {
+    const createEngine = (call, assertCurrent, signal) => {
       const owner = voiceConfig().agentId;
       return engines.createCallEngine({
         store: api.runtime.state.openKeyedStoreV2(storeOptions, { assertCurrent }),
         config, rpc: call, readiness: () => readiness(call),
         effects,
         reconcileCall: reconcileTwilioCall,
+        readProviderEvidence: sid => twilioReconciliation.readTwilioCallEvidence({ sid, voiceConfig, signal }),
         historyAgentId: owner,
         assertHistoryCurrent: assertCurrent,
         assertCallCurrent: async identity => {
@@ -241,16 +242,17 @@ export default definePluginEntry({
           if (!params || typeof params !== 'object' || Array.isArray(params)
               || (removal ? params.operation !== 'remove-local' || params.confirmLocalRemoval !== true
                 || Object.keys(params).some(key => !['operation', 'records', 'confirmLocalRemoval'].includes(key))
-                : !['list', 'detail'].includes(params.operation))) {
+                : !['list', 'detail', 'provider-evidence'].includes(params.operation))) {
             requests.fail('invalid-call-history-operation', 'Choose an explicit retained-history operation.');
           }
-          const engine = createEngine(rpc, assertCurrent);
+          const engine = createEngine(rpc, assertCurrent, signal);
           const { operation, ...input } = params;
-          if (operation === 'detail' && (Object.keys(input).length !== 1 || !requests.UUID.test(input.id || ''))) {
+          if (['detail', 'provider-evidence'].includes(operation) && (Object.keys(input).length !== 1 || !requests.UUID.test(input.id || ''))) {
             requests.fail('invalid-call-history-operation', 'Choose a retained local call for detail.');
           }
           const result = removal ? await engine.removeHistory(params.records)
-            : operation === 'detail' ? await engine.retainedDetail(params.id) : await engine.retainedHistory(input);
+            : operation === 'detail' ? await engine.retainedDetail(params.id)
+              : operation === 'provider-evidence' ? await engine.retainedProviderEvidence(params.id) : await engine.retainedHistory(input);
           assertCurrent();
           options.respond(true, result);
         } catch (error) {

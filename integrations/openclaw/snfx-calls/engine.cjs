@@ -58,7 +58,7 @@ function projectReport(raw) {
   }
   return result;
 }
-function createCallEngine({ store, rpc, readiness, config, summarize, effects = null, reconcileCall = null, consulting = () => false, now = Date.now,
+function createCallEngine({ store, rpc, readiness, config, summarize, effects = null, reconcileCall = null, readProviderEvidence = null, consulting = () => false, now = Date.now,
   historyAgentId, authorizeHistory, assertCallCurrent = async () => {}, assertHistoryCurrent = () => {} }) {
   const ttlMs = config.retentionDays * 86400000;
   async function change(id, observation, value) {
@@ -243,7 +243,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     for (let page = 0; page < 10; page++) {
       assertAllowed();
       const result = await rpc('chat.history', { sessionKey: row.sessionKey, agentId: row.agentId,
-        sessionId: row.sessionId, limit: 100, maxBytes: 524288, toolResultMaxChars: 2000, offset });
+        limit: 100, maxBytes: 524288, toolResultMaxChars: 2000, offset });
       assertAllowed();
       if (result?.sessionKey !== row.sessionKey || result.sessionId !== row.sessionId) {
         fail('call-session-retired', 'The call report belongs to a different native session generation.', 409);
@@ -509,6 +509,30 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     assertHistoryCurrent();
     return { source: 'frost-calls-history', operation: 'detail', scope, provider: PROVIDER_HISTORY, call };
   }
+  async function retainedProviderEvidence(id) {
+    const unavailable = () => fail('call-provider-evidence-unavailable', 'Exact provider evidence could not be verified.', 502);
+    assertHistoryCurrent();
+    const row = (await retainedRow(id)).value;
+    if (row.id !== id || !['dispatching', 'started'].includes(row.phase) || !UUID.test(row.callId || '')
+        || typeof readProviderEvidence !== 'function') unavailable();
+    const ledger = (await withLedger(row, view(row))).ledger;
+    assertHistoryCurrent();
+    if (!ledger || !ledger.externalRef) unavailable();
+    const response = await rpc('voicecall.status', { callId: row.callId });
+    assertHistoryCurrent();
+    const call = response?.call;
+    if (response?.found !== true || call?.callId !== row.callId || call.provider !== 'twilio'
+        || call.direction !== 'outbound' || call.providerCallId !== ledger.externalRef) unavailable();
+    const evidence = await readProviderEvidence(ledger.externalRef);
+    assertHistoryCurrent();
+    const current = (await retainedRow(id)).value;
+    if (current.phase !== row.phase || current.callId !== row.callId || current.effectIdempotencyKey !== row.effectIdempotencyKey
+        || current.revision !== row.revision || evidence?.sid !== ledger.externalRef) unavailable();
+    const currentLedger = (await withLedger(current, view(current))).ledger;
+    assertHistoryCurrent();
+    if (currentLedger?.externalRef !== ledger.externalRef) unavailable();
+    return { source: 'frost-calls-provider-evidence', id, ...evidence };
+  }
   async function redactRecords(records, resolve, terminalOnly = false) {
     if (!Array.isArray(records) || !records.length || records.length > 20
         || new Set(records.map(row => row?.id)).size !== records.length) {
@@ -553,7 +577,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     return { source: 'frost-calls-history', operation: 'remove-local', scope,
       ...await redactRecords(records, id => retainedRow(id, false), true) };
   }
-  return { prepare, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, removeHistory, detail: async (id, identity) =>
+  return { prepare, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, retainedProviderEvidence, removeHistory, detail: async (id, identity) =>
     snapshotOne((await owned(id, identity)).value, identity, true) };
 }
 module.exports = { createCallEngine, deliveredMessages, projectReport, TERMINAL, HISTORY_SCOPE };
