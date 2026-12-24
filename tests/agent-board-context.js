@@ -39,7 +39,7 @@ check('explicit agent status requests select the canonical agent', () => {
   );
   assert.strictEqual(detectAgentBoardRequest('Open Google.com in a browser.'), null);
   assert.strictEqual(detectAgentBoardRequest('What does nexus mean?'), null);
-  // v5.122.0: the executable roster is frost-mind's six personas.
+  // v5.122.0: the executable roster is Frost's six personas.
   for (const retired of ['echo', 'sentinel', 'curator', 'aureus', 'pulse', 'envoy']) {
     assert.strictEqual(detectAgentBoardRequest(`Open the ${retired} board and summarize its current briefing.`), null, retired);
   }

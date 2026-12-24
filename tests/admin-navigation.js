@@ -296,11 +296,11 @@ test('Twilio and the phone widget remain native-owned and do not acquire ATHENA 
   assert.match(callsWidget, /Initiation was not confirmed\. Do not retry/);
   assert.match(callsWidget, /Provider-wide Twilio logs are unavailable/);
   assert.match(callsWidget, /Local removal never deletes carrier records or native transcripts/);
-  assert.match(router, /agentId: 'frost-voice'/);
-  assert.match(router, /agentId: 'frost-mind'/);
-  assert.match(serverSource, /talkAgentId = 'frost-voice'/);
+  assert.match(router, /agentId: 'frost'/);
+  assert.doesNotMatch(router, /frost-voice|frost-mind/);
+  assert.match(serverSource, /loadTalkAgent/);
+  assert.doesNotMatch(serverSource, /frost-voice|frost-mind/);
   assert.doesNotMatch(serverSource, /runtimeMode: settings\.frost\?\.runtimeMode/);
-  assert.match(serverSource, /Talk agent is not frost-voice/);
 });
 
 test('local speech exposes one action that tests the service and refreshes its models', () => {

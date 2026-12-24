@@ -117,7 +117,7 @@ async function main() {
       { role: 'assistant', content: c15 },
     ] }).privateMcpAllowed, true);
   });
-  await check('native route: public and private turns reach frost-mind without client or server source routing', async () => {
+  await check('native route: public and private turns reach Frost without client or server source routing', async () => {
     const start = sources.app.indexOf('function resolveMcpTurnRoute(');
     assert.ok(start >= 0, 'actual client resolver exists');
     const end = sources.app.indexOf('\n      }', start);
@@ -127,13 +127,13 @@ async function main() {
     });
     for (const text of [...positive, ...privateTurns]) {
       const route = JSON.parse(JSON.stringify(await resolver(text)));
-      assert.deepStrictEqual(route, { route: 'agent', provider: 'openclaw', agentId: 'frost-mind' }, text);
+      assert.deepStrictEqual(route, { route: 'agent', provider: 'openclaw', agentId: 'frost' }, text);
     }
     assert.strictEqual(fetches, 0);
     const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
     assert.ok(!server.includes("app.post('/api/ai/route'"), 'the private/public classifier route is gone');
     const chat = fragment(server, "app.post('/api/ai/chat'", "\napp.post('/api/ai/transcribe'");
-    assert.match(chat, /agentId: 'frost-mind'/);
+    assert.match(chat, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/);
     for (const forbidden of ['classifyMcpTurn', 'classifyHomeAssistantTurn', 'listMcpToolsCached',
       'withSiteRag', 'withAgentBoardContext', 'searchSearxng', 'connectorTelemetryToolRequirement']) {
       assert.ok(!chat.includes(forbidden), 'native chat route must not run ' + forbidden);

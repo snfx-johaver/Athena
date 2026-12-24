@@ -498,7 +498,7 @@ async function main() {
       source.indexOf("app.post('/api/frost/voice/events'"));
     assert.ok(route.length > 200);
     assert.doesNotMatch(route, /connectorTelemetryToolRequirement|runOpenAiToolLoop|withSiteRag|withAgentBoardContext/);
-    assert.match(route, /agentId: 'frost-mind'/);
+    assert.match(route, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[\s\S]*?agentId: routedAgentId/);
   });
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail === 0 ? 0 : 1);

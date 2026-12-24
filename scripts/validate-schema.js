@@ -23,7 +23,7 @@ async function main() {
       '006_instance_settings.sql', '007_admin_bootstrap.sql', '008_account_security.sql',
       '009_communication_corpus.sql', '010_email_cache_period.sql', '011_whatsapp_archive_metadata.sql',
       '011_keeper_graph_sync.sql', '012_keeper_content.sql', '013_keeper_memory_review.sql',
-      '015_frost_effects.sql', '016_frost_todo_effect_guard.sql',
+      '015_frost_effects.sql', '016_frost_todo_effect_guard.sql', '017_frost_effect_approval_receipts.sql',
       '018_frost_remaining_effect_guards.sql'];
     for (let pass = 0; pass < 2; pass++) {
       for (const migration of migrations) {
@@ -31,7 +31,8 @@ async function main() {
       }
     }
     for (const table of ['social_users', 'reader_feeds', 'reader_entries', 'reader_editions', 'reader_books', 'reader_book_notes', 'blog_posts', 'user_sessions', 'admin_users', 'audit_log', 'instance_settings',
-      'admin_account_security', 'admin_passkeys', 'admin_auth_challenges', 'admin_access_tokens', 'system_access_tokens']) {
+      'admin_account_security', 'admin_passkeys', 'admin_auth_challenges', 'admin_access_tokens', 'system_access_tokens',
+      'frost_effect_approval_receipts']) {
       const { rows } = await db.query('SELECT to_regclass($1)::text AS name', [table]);
       assert.equal(rows[0].name, table, `Migration did not create ${table}`);
     }

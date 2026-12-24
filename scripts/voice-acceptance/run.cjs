@@ -252,7 +252,7 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       if (url.pathname === '/api/ai/transcribe') {
         if (mode !== 'voice') return;
         try {
-          if (request.postDataJSON()?.source !== 'frost-voice') return;
+          if (request.postDataJSON()?.source !== 'frost') return;
         } catch { return; }
       }
       let resolve;
@@ -291,7 +291,7 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
       if (mode !== 'voice' || pathname !== '/api/ai/transcribe') return;
       let source;
       try { source = response.request().postDataJSON()?.source; } catch { return; }
-      if (source !== 'frost-voice') return;
+      if (source !== 'frost') return;
       readBody(response, data => {
         if (typeof data.text === 'string') frames.push({
           type: 'conversation.item.input_audio_transcription.completed', transcript: data.text,

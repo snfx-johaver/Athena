@@ -8,8 +8,8 @@ export function registerHearthClock(api, { now = () => new Date() } = {}) {
       async execute(_id, params, signal) {
         signal?.throwIfAborted();
         if (!params || typeof params !== "object" || Array.isArray(params) || Object.keys(params).length
-            || context?.agentId !== "frost-voice" || typeof context.assertInvocationCurrent !== "function") {
-          throw new Error("Time requires a current frost-voice invocation and empty arguments");
+            || context?.agentId !== "frost" || typeof context.assertInvocationCurrent !== "function") {
+          throw new Error("Time requires a current frost invocation and empty arguments");
         }
         context.assertInvocationCurrent();
         const timeZone = api.runtime.config.current().agents?.defaults?.userTimezone
@@ -26,7 +26,7 @@ export function registerHearthClock(api, { now = () => new Date() } = {}) {
       || policy.allowPromptModification === false) return;
 
   api.on("before_prompt_build", (_event, context) => {
-    if (context?.agentId !== "frost-voice" || !context.sessionKey?.startsWith("agent:frost-voice:")) return;
+    if (context?.agentId !== "frost" || !context.sessionKey?.startsWith("agent:frost:")) return;
     const config = api.runtime.config.current();
     if (config?.plugins?.entries?.["snfx-board-publisher"]?.config?.hearthClock !== true) return;
     const configuredZone = config.agents?.defaults?.userTimezone;

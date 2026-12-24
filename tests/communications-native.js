@@ -53,11 +53,12 @@ async function fixture() {
     readPage: async input => { pages.push(input); return readPage(input); }, now: () => clock });
   const sources = { describe: () => ({ hash: sourceHash }),
     prepare: async () => ({ async dispatch(check) { check(); sent++; }, async close() {} }) };
+  const effects = { async begin() {}, async attempting() {}, async settle() {} };
   return { entries, getEntry, store, grant, context, reader, pages, sources, config,
     setPage(value) { readPage = value; }, invalidate() { current = false; },
     advance(ms) { clock += ms; }, corrupt(value) { state = value; }, saves: () => saves,
     sent: () => sent, changeSource() { sourceHash = 'fixture-source-v2'; },
-    sender: options => createMessagingSender({ store, getEntry, sources, now: () => clock, ...options }),
+    sender: options => createMessagingSender({ store, getEntry, sources, effects, now: () => clock, ...options }),
   };
 }
 test('bounded Signal reader returns only authorized projected text and honest missing coverage', async () => {
@@ -380,6 +381,34 @@ test('messaging persists before transport and retains an unconfirmed source rece
   assert.equal(calls[2][2], 'unknown');
   assert.equal(calls[2][3].externalRef, 'provider-message-1');
 });
+test('approved messaging without a ledger fails before consuming the draft or sending', async () => {
+  const f = await fixture(), sender = f.sender({ effects: null }), { draft, event } = await staged(f, sender);
+  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /message-effects-ledger-required/);
+  assert.equal(f.store.status().attemptCount, 0);
+  assert.ok(f.store.read().drafts[draft.draftId]);
+  assert.equal(f.sent(), 0);
+});
+test('success-shaped invalid ledger receipts cannot authorize message dispatch', async () => {
+  const { createMessagingEffects } = await load('send-policy.mjs');
+  for (const invalidOperation of ['begin', 'attempting']) {
+    const f = await fixture();
+    const effects = createMessagingEffects({ baseUrl: 'https://ledger.fixture', bearer: 'fixture',
+      fetchImpl: async (_url, options) => {
+        const input = JSON.parse(options.body);
+        const effect = input.operation === invalidOperation ? null : {
+          action_id: input.actionId, idempotency_key: input.idempotencyKey, tool: input.tool,
+          state: 'intended', args_hash: input.argsHash, task_id: input.taskId,
+          tool_call_id: input.toolCallId, approval_receipt: input.approvalReceipt,
+        };
+        return { ok: true, json: async () => ({ source: 'frost-effects', effect }) };
+      } });
+    const sender = f.sender({ effects }), { event } = await staged(f, sender);
+    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /effects-bridge-invalid-receipt/);
+    assert.equal(f.sent(), 0);
+  }
+});
 test('messaging tool binds the stock per-call turn and rejects changed or replayed invocations', async () => {
   const { bindMessagingSendTool } = await load('send-policy.mjs');
   const f = await fixture(), base = { ...f.context };
@@ -433,11 +462,14 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
   const { createMessagingEffects } = await load('send-policy.mjs');
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/017_frost_effect_approval_receipts.sql'), 'utf8'));
   let unavailable = false, sends = 0;
-  const store = createFrostEffectsStore(() => ({ query: (...args) => {
+  const query = (...args) => {
     if (unavailable) throw new Error('isolated store unavailable');
     return db.query(...args);
-  } }));
+  };
+  const pool = { query, connect: async () => ({ query, release() {} }) };
+  const store = createFrostEffectsStore(() => pool);
   const bearer = 'b'.repeat(43), tokenHash = createHash('sha256').update(bearer).digest('hex');
   const bridge = createCommunicationBridge({ repository: { get: async (_scope, key) =>
     key === 'nativeEffects-messaging' ? { tokenHash } : null } });
@@ -447,6 +479,14 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
   try {
     const effects = createMessagingEffects({ baseUrl: `http://127.0.0.1:${server.address().port}`, bearer });
     const f = await fixture(), sender = f.sender({ effects }), { event } = await staged(f, sender);
+    const missingReceipt = await fetch(`http://127.0.0.1:${server.address().port}/api/communication/native/frost-effects`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'begin', actionId: '00000000-0000-4000-8000-000000000099',
+        idempotencyKey: 'missing-approval-receipt', taskId: f.context.runId, toolCallId: 'missing-receipt-call',
+        tool: 'messaging.send', argsHash: 'a'.repeat(64), args: {} }),
+    });
+    assert.equal(missingReceipt.status, 403, 'The independently scoped messaging bridge requires an approval receipt');
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_effects')).rows[0].count, 0);
     sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
     f.sources.prepare = async () => ({ async dispatch(check) {
       check();
@@ -471,10 +511,20 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
     }, async close() {} });
     const acceptedResult = await acceptedSender.send(accepted.context, acceptedDraft.event.params, accepted.context.toolCallId);
     assert.equal(acceptedResult.status, 'unknown');
-    const acceptedRow = await store.get((await db.query("SELECT idempotency_key FROM frost_effects WHERE external_ref='source-only-receipt'")).rows[0].idempotency_key);
+    const effect = (await db.query("SELECT action_id, idempotency_key, task_id, tool_call_id, args_hash FROM frost_effects WHERE external_ref='source-only-receipt'")).rows[0];
+    const acceptedRow = await store.get(effect.idempotency_key);
     assert.equal(acceptedRow.state, 'unknown');
     assert.equal(acceptedRow.task_id, accepted.context.runId);
     assert.equal(acceptedRow.tool_call_id, accepted.context.toolCallId);
+    const savedReceipt = (await db.query('SELECT receipt FROM frost_effect_approval_receipts WHERE action_id=$1', [effect.action_id])).rows[0].receipt;
+    assert.equal(savedReceipt.source, 'openclaw.plugin-approval');
+    assert.equal(savedReceipt.decision, 'allow-once');
+    assert.equal(savedReceipt.actionHash, effect.args_hash);
+    assert.equal(savedReceipt.binding.agentId, accepted.context.agentId);
+    assert.equal(savedReceipt.binding.sessionKey, accepted.context.sessionKey);
+    assert.equal(savedReceipt.binding.sessionId, accepted.context.sessionId);
+    assert.equal(savedReceipt.binding.runId, effect.task_id);
+    assert.equal(savedReceipt.binding.toolCallId, effect.tool_call_id);
     await assert.rejects(acceptedSender.send(accepted.context, acceptedDraft.event.params, accepted.context.toolCallId));
     const next = await fixture();
     next.context.toolCallId = 'unavailable-call';
@@ -670,7 +720,7 @@ test('supported Signal adapter retains exact source account/direct target and fi
     sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
     if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
     else await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), error =>
-      error.message === 'message-outcome-unknown-approval-consumed-do-not-retry');
+      error.code === 'message-outcome-unknown-approval-consumed-do-not-retry');
     assert.equal(io, mode === 'stale-at-handoff' ? 0 : 1);
     assert.equal(f.store.status().attemptCount, 1);
     assert.equal(sender.evaluate(event, f.context).block, true);
@@ -1061,6 +1111,15 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
     assert.equal(typeof sendTool.prepareBeforeToolCallParams, 'function');
     assert.equal(typeof sendTool.finalizeBeforeToolCallParams, 'function');
     await assert.rejects(sendTool.execute('fixture-call', { draftId: caller.sessionId }), /current-message-invocation/);
+    const hookContext = { agentId: f.context.agentId, sessionKey: f.context.sessionKey,
+      sessionId: f.context.sessionId, runId: f.context.runId };
+    const input = { draftId: caller.sessionId };
+    assert.deepEqual(policies[0].evaluate({ toolName: 'messaging_send', params: input }, f.context),
+      { block: true, blockReason: 'message-app-approval-receipt-required' });
+    const prepared = sendTool.prepareBeforeToolCallParams(input, { toolCallId: 'fixture-call', hookContext });
+    const finalized = sendTool.finalizeBeforeToolCallParams(prepared, prepared);
+    await assert.rejects(sendTool.execute('fixture-call', finalized), /message-app-approval-receipt-required/);
+    assert.equal(writes, 0, 'Unreceipted sending must not mutate state');
     assert.deepEqual(tools.get('messaging_readiness').parameters,
       { type: 'object', additionalProperties: false, properties: {} });
     await assert.rejects(tools.get('messaging_readiness').execute('readiness', { channel: 'signal' }),

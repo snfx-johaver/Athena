@@ -296,7 +296,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=43');
+      communicationView = await import('/js/communication/index.js?v=46');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -9312,7 +9312,7 @@
           nativeComposer.reset();
           currentConversationId = '';
           currentConversationTitle = '';
-          currentNativeAgentId = nativeFrostAgentId;
+          currentNativeAgentId = name === 'code' ? 'forge' : nativeFrostAgentId;
           nativeConversationReadOnly = false;
           nativeModelWriteError = false;
           nativeLoadedMessages = [];
@@ -9373,9 +9373,9 @@
         historyGroupStorageError = 'Chat group preferences could not be loaded on this browser.';
         console.warn(historyGroupStorageError, error);
       }
-      var nativeFrostAgentId = 'frost-mind';
+      var nativeFrostAgentId = 'frost';
       var nativeLatestFrostId = '';
-      var currentNativeAgentId = 'frost-mind';
+      var currentNativeAgentId = 'frost';
       var nativeConversationReadOnly = false;
       var nativeModelWriteError = false;
       var nativeNextOffset = null;
@@ -9448,7 +9448,7 @@
         currentConversationId = '';
         if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
         currentConversationTitle = '';
-        currentNativeAgentId = agentId || nativeFrostAgentId;
+        currentNativeAgentId = experience === 'code' ? 'forge' : agentId || nativeFrostAgentId;
         nativeConversationReadOnly = false;
         nativeModelWriteError = false;
         renderNativeThinking({});
@@ -9551,7 +9551,7 @@
         currentConversationId = '';
         if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
         nativeConversationReadOnly = false;
-        currentNativeAgentId = nativeFrostAgentId;
+        currentNativeAgentId = experience === 'code' ? 'forge' : nativeFrostAgentId;
         currentConversationTitle = '';
         selectedOpenclawModel = experience === 'code'
           ? codeModelSelection : experienceStore.model(experience);
@@ -10498,7 +10498,7 @@
       historyReady = refreshConversationList().then(function(conversations) {
         if (historyRestoreGeneration !== browserConversationGeneration || historyClearing) return;
         if (nativeConversationMode) {
-          currentNativeAgentId = nativeFrostAgentId;
+          currentNativeAgentId = experience === 'code' ? 'forge' : nativeFrostAgentId;
           var savedExperienceId = experienceStore.session(experience);
           if (savedExperienceId) return openConversation(savedExperienceId);
           selectedOpenclawModel = experienceStore.model(experience);
@@ -10912,7 +10912,7 @@
         });
         var payload = await response.json();
         if (!response.ok || payload.taskId !== taskId || payload.correlationId !== correlationId
-            || payload.agentId !== 'frost-voice' || typeof payload.text !== 'string' || !payload.text.trim()) {
+            || payload.agentId !== 'frost' || typeof payload.text !== 'string' || !payload.text.trim()) {
           throw new Error(payload.error || 'Frost task response was not confirmed');
         }
         return payload.text;
@@ -11583,7 +11583,7 @@
         });
       }
       function resolveMcpTurnRoute() {
-        return Promise.resolve({ route: 'agent', provider: 'openclaw', agentId: 'frost-mind' });
+        return Promise.resolve({ route: 'agent', provider: 'openclaw', agentId: 'frost' });
       }
       function renderRequiredTelemetryUnavailable(route) {
         var label = route && route.label === 'Signal' ? 'Signal' : 'WhatsApp';
@@ -12952,7 +12952,7 @@
             + '. Effects already executed may not be reversible.');
         }
         var requestedAgent = taskExperience === 'chat' || surface === 'voice'
-          ? { id: 'frost-mind', name: 'Frost' }
+          ? { id: 'frost', name: 'Frost' }
           : forgeTask ? { id: 'forge', name: 'FORGE' } : nativeTurn ? { id: currentNativeAgentId,
           name: (nativeAgents.find(function(agent) { return agent.id === currentNativeAgentId; }) || {}).name || assistantText('Frost') }
           : resolveAgentTaskOwner(objective, taskRuntime);
@@ -13135,6 +13135,89 @@
           var visibleNativeApproval = null;
           var nativeDecisionInFlight = false;
           var nativeDecisionNeedsRefresh = false;
+          var visibleNativeQuestion = null;
+          var nativeQuestionInFlight = false;
+          var nativeQuestionAnswered = false;
+          var attemptedNativeQuestions = new Set();
+          function renderNativeQuestion(question) {
+            var key = question.id + ':' + question.fingerprint;
+            if (visibleNativeQuestion === key) return;
+            visibleNativeQuestion = key;
+            nativeQuestionAnswered = false;
+            taskMessage.textContent = '';
+            var heading = document.createElement('strong');
+            heading.textContent = 'Frost needs your answer';
+            var form = document.createElement('form');
+            question.questions.forEach(function(item, index) {
+              var group = document.createElement('fieldset');
+              var legend = document.createElement('legend');
+              legend.textContent = item.header + ': ' + item.question;
+              group.appendChild(legend);
+              item.options.forEach(function(option) {
+                var label = document.createElement('label');
+                var radio = document.createElement('input');
+                radio.type = 'radio';
+                radio.name = 'question-' + index;
+                radio.value = option.label;
+                radio.required = true;
+                label.appendChild(radio);
+                label.appendChild(document.createTextNode(' ' + option.label
+                  + (option.description ? ' — ' + option.description : '')));
+                group.appendChild(label);
+              });
+              form.appendChild(group);
+            });
+            var submit = document.createElement('button');
+            submit.type = 'submit';
+            submit.textContent = 'Submit answer';
+            form.appendChild(submit);
+            var notice = document.createElement('p');
+            notice.textContent = 'Only the choices shown are supported. This answer does not itself authorize or confirm an external action; '
+              + 'WhatsApp and Signal sends and model-started calls are unavailable.';
+            form.appendChild(notice);
+            if (attemptedNativeQuestions.has(question.id)) {
+              nativeQuestionAnswered = true;
+              form.querySelectorAll('input, button').forEach(function(element) { element.disabled = true; });
+              notice.textContent = 'An answer was already submitted or could not be confirmed; it will not be resent. '
+                + 'WhatsApp and Signal sends and model-started calls remain unavailable.';
+            }
+            form.addEventListener('submit', function(event) {
+              event.preventDefault();
+              if (nativeQuestionInFlight || nativeQuestionAnswered) return;
+              var answers = {};
+              var groups = form.querySelectorAll('fieldset');
+              question.questions.forEach(function(item, index) {
+                var selected = groups[index].querySelector('input:checked');
+                if (selected) answers[item.questionId] = selected.value;
+              });
+              if (Object.keys(answers).length !== question.questions.length) return;
+              nativeQuestionInFlight = true;
+              attemptedNativeQuestions.add(question.id);
+              form.querySelectorAll('input, button').forEach(function(element) { element.disabled = true; });
+              window.snfxCsrfFetch('/api/frost/tasks/' + encodeURIComponent(task.id) + '/questions/'
+                + encodeURIComponent(question.id) + '/answer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json',
+                  'X-CSRF-Token': window.snfxCsrfToken ? window.snfxCsrfToken() : '' },
+                body: JSON.stringify({ fingerprint: question.fingerprint, answers: answers }),
+              }).then(function(response) {
+                if (!response.ok) throw new Error('The answer could not be confirmed.');
+                return response.json();
+              }).then(function(result) {
+                if (result.questionSubmitted !== true) throw new Error('The answer could not be confirmed.');
+                nativeQuestionAnswered = true;
+                notice.textContent = 'Answer submitted; it is not an external-action approval receipt. '
+                  + 'WhatsApp and Signal sends and model-started calls remain unavailable.';
+              }).catch(function() {
+                nativeQuestionAnswered = true;
+                notice.textContent = 'The answer could not be confirmed and will not be resent automatically. '
+                  + 'WhatsApp and Signal sends and model-started calls remain unavailable.';
+              }).finally(function() { nativeQuestionInFlight = false; });
+            });
+            taskMessage.append(heading, form);
+            if (nativeActivity) taskMessage.appendChild(nativeActivity);
+            taskMessage.appendChild(cancelControl);
+          }
           var waitingForNativeContinuation = false;
           var unconfirmedOutcomeReported = false;
           var nativeContinuationNotice = assistantText('The native turn ended, but its delegated reply has not been verified. Frost will keep checking without resending the request.');
@@ -13560,6 +13643,20 @@
                 }));
               }
               if (turn.interrupted) return;
+              var nativeQuestions = latest.native_projection && latest.native_projection.questions;
+              if (nativeQuestions && nativeQuestions.status === 'available' && nativeQuestions.items.length) {
+                renderNativeQuestion(nativeQuestions.items[0]);
+                return;
+              }
+              if (nativeQuestionInFlight) return;
+              if (nativeQuestions && nativeQuestions.reason === 'native_question_read_failed') {
+                taskMessage.textContent = 'Frost question status is unavailable. This check did not submit an answer.';
+                if (nativeActivity) taskMessage.appendChild(nativeActivity);
+                taskMessage.appendChild(cancelControl);
+                visibleNativeQuestion = null;
+                return;
+              }
+              visibleNativeQuestion = null;
               var approvals = latest.native_pending_approvals || [];
               if (approvals.length) {
                 renderVisibleApproval(approvals[0]);
@@ -14676,7 +14773,7 @@
 
         var chatModel = '';
         var chatStarted = performance.now();
-        var activityLabel = 'OpenClaw / frost-mind';
+        var activityLabel = 'OpenClaw / Frost';
         var executionVisibility = null;
         var requestProvider = 'openclaw';
         return fetch('/api/ai/chat', {

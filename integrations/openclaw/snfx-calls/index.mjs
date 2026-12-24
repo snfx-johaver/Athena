@@ -48,12 +48,14 @@ export default definePluginEntry({
       check('provider', voice.provider === 'twilio', 'Configure Twilio for Voice Call.');
       check('mode', voice.realtime?.enabled === true && voice.streaming?.enabled !== true,
         'Enable realtime voice only; do not enable streaming.');
-      check('agent', /^[a-z0-9_-]{1,80}$/i.test(voice.agentId || ''), 'Select the existing owning Frost agent.');
+      check('agent', /^[a-z0-9_-]{1,80}$/i.test(voice.agentId || ''), 'Select the existing owning call agent.');
       check('session', voice.sessionScope === 'per-call', 'Use isolated per-call sessions.');
       check('consult', voice.realtime?.toolPolicy === 'owner' && voice.realtime?.consultPolicy === 'substantive',
         'Enable substantive consults with the owning agent tool policy.');
       check('reports', voice.reports?.enabled === true && voice.reports?.includeTranscript === true
         && voice.live?.transcript === true, 'Enable stock reports and live transcript delivery.');
+      check('report-generation', voice.agentId !== 'nexus',
+        'NEXUS calling is held until report delivery can be bound to the original requester session generation.');
       check('outbound', voice.outbound?.defaultMode === 'conversation', 'Use outbound conversation mode.');
       check('inbound', voice.inboundPolicy === 'allowlist', 'Use an inbound allowlist; leave it empty unless callbacks are authorized.');
       check('recording', voice.twilio?.record !== true, 'Raw audio recording must remain disabled for this integration.');
@@ -141,22 +143,33 @@ export default definePluginEntry({
           || !/^CA[0-9a-f]{32}$/i.test(call.providerCallId || '')) return null;
       return twilioReconciliation.reconcileTwilioCall({ sid: call.providerCallId, voiceConfig });
     };
-    const createEngine = (call, assertCurrent) => engines.createCallEngine({
-      store: api.runtime.state.openKeyedStoreV2(storeOptions, { assertCurrent }),
-      config, rpc: call, readiness: () => readiness(call),
-      effects,
-      reconcileCall: reconcileTwilioCall,
-      historyAgentId: voiceConfig().agentId,
-      assertHistoryCurrent: assertCurrent,
-      authorizeHistory: async identity => { assertCurrent(); await checkIdentity(identity, call); assertCurrent(); },
-      consulting: key => consults.has(key) && Date.now() - consults.get(key).at < 120000,
-      summarize: async (report, agentId) => {
-        const result = await api.runtime.subagent.complete({ agentId, message: report,
-          extraSystemPrompt: RESULT_PROMPT, timeoutMs: 60000 });
-        if (typeof result.text !== 'string') throw new Error('call-result-unavailable');
-        return JSON.parse(result.text.replace(/^```(?:json)?\s*|\s*```$/g, '').trim());
-      },
-    });
+    const createEngine = (call, assertCurrent, signal) => {
+      const owner = voiceConfig().agentId;
+      return engines.createCallEngine({
+        store: api.runtime.state.openKeyedStoreV2(storeOptions, { assertCurrent }),
+        config, rpc: call, readiness: () => readiness(call),
+        effects,
+        reconcileCall: reconcileTwilioCall,
+        readProviderEvidence: sid => twilioReconciliation.readTwilioCallEvidence({ sid, voiceConfig, signal }),
+        historyAgentId: owner,
+        assertHistoryCurrent: assertCurrent,
+        assertCallCurrent: async identity => {
+          assertCurrent();
+          if (voiceConfig().agentId !== owner) requests.fail('call-owner-unavailable', 'The call owner changed. Review the call again.', 409);
+          await checkIdentity(identity, call);
+          assertCurrent();
+          if (voiceConfig().agentId !== owner) requests.fail('call-owner-unavailable', 'The call owner changed. Review the call again.', 409);
+        },
+        authorizeHistory: async identity => { assertCurrent(); await checkIdentity(identity, call, true); assertCurrent(); },
+        consulting: key => consults.has(key) && Date.now() - consults.get(key).at < 120000,
+        summarize: async (report, agentId) => {
+          const result = await api.runtime.subagent.complete({ agentId, message: report,
+            extraSystemPrompt: RESULT_PROMPT, timeoutMs: 60000 });
+          if (typeof result.text !== 'string') throw new Error('call-result-unavailable');
+          return JSON.parse(result.text.replace(/^```(?:json)?\s*|\s*```$/g, '').trim());
+        },
+      });
+    };
     // These hooks observe actual native consult turns, never their prompts or reasoning.
     api.on('before_prompt_build', (_event, context) => {
       if (context?.sessionKey?.startsWith(`agent:${voiceConfig().agentId}:voice:athena:`)) {
@@ -168,10 +181,14 @@ export default definePluginEntry({
       const consult = consults.get(context.sessionKey);
       if (consult && consult.runId === context.runId) consults.delete(context.sessionKey);
     });
-    async function checkIdentity(identity, call = rpc) {
-      if (identity.agentId !== voiceConfig().agentId || typeof identity.sessionKey !== 'string'
+    async function checkIdentity(identity, call = rpc, history = false) {
+      const owner = voiceConfig().agentId;
+      const accepted = identity.agentId === owner
+        || history && owner === 'frost' && identity.agentId === 'frost-mind'
+        || owner === 'nexus' && (identity.agentId === 'frost' || history && identity.agentId === 'frost-mind');
+      if (!accepted || typeof identity.sessionKey !== 'string'
           || !identity.sessionKey.startsWith(`agent:${identity.agentId}:`) || !identity.sessionId) {
-        requests.fail('call-owner-unavailable', 'Use the configured owning Frost agent conversation.', 409);
+        requests.fail('call-owner-unavailable', 'Use an authorized call conversation.', 409);
       }
       const session = (await call('sessions.describe', { key: identity.sessionKey, agentId: identity.agentId }))?.session;
       if (session?.key !== identity.sessionKey || session.sessionId !== identity.sessionId || session.archived) {
@@ -228,16 +245,17 @@ export default definePluginEntry({
           if (!params || typeof params !== 'object' || Array.isArray(params)
               || (removal ? params.operation !== 'remove-local' || params.confirmLocalRemoval !== true
                 || Object.keys(params).some(key => !['operation', 'records', 'confirmLocalRemoval'].includes(key))
-                : !['list', 'detail'].includes(params.operation))) {
+                : !['list', 'detail', 'provider-evidence'].includes(params.operation))) {
             requests.fail('invalid-call-history-operation', 'Choose an explicit retained-history operation.');
           }
-          const engine = createEngine(rpc, assertCurrent);
+          const engine = createEngine(rpc, assertCurrent, signal);
           const { operation, ...input } = params;
-          if (operation === 'detail' && (Object.keys(input).length !== 1 || !requests.UUID.test(input.id || ''))) {
+          if (['detail', 'provider-evidence'].includes(operation) && (Object.keys(input).length !== 1 || !requests.UUID.test(input.id || ''))) {
             requests.fail('invalid-call-history-operation', 'Choose a retained local call for detail.');
           }
           const result = removal ? await engine.removeHistory(params.records)
-            : operation === 'detail' ? await engine.retainedDetail(params.id) : await engine.retainedHistory(input);
+            : operation === 'detail' ? await engine.retainedDetail(params.id)
+              : operation === 'provider-evidence' ? await engine.retainedProviderEvidence(params.id) : await engine.retainedHistory(input);
           assertCurrent();
           options.respond(true, result);
         } catch (error) {
@@ -259,6 +277,9 @@ export default definePluginEntry({
         if (!params || Object.keys(params).some(key => !['identity', 'operation', 'request', 'id', 'revision', 'message', 'carrierVerifiedEnded', 'records', 'confirmLocalRemoval'].includes(key))
             || !['prepare', 'start', 'snapshot', 'detail', 'end', 'steer', 'reconcile', 'remove-local'].includes(params.operation)) {
           requests.fail('invalid-call-operation', 'Choose a supported call operation.');
+        }
+        if (params.operation === 'start' && voiceConfig().agentId === 'nexus') {
+          requests.fail('call-report-binding-unavailable', 'NEXUS calls are held until exact requester-generation delivery is supported.', 409);
         }
         await checkIdentity(params.identity || {});
         assertCurrent();

@@ -239,7 +239,7 @@ check('the native chat route leaves responsibility questions to OpenClaw instead
     server.indexOf("app.post('/api/frost/voice/events'"));
   assert.ok(route.length > 200, 'actual native chat route extracted');
   assert.doesNotMatch(route, /responsibilitySummary|detectAgentResponsibilityRequest/);
-  assert.match(route, /runOpenclawConversation\(\{[\s\S]*agentId: 'frost-mind'/);
+  assert.match(route, /runOpenclawConversation\(\{[\s\S]*agentId: routedAgentId/);
 });
 
 check('50 consecutive production-shaped prompts remain clean', () => {

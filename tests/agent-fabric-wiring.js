@@ -74,13 +74,16 @@ check('modern recovery renders reply state without inventing current-turn descen
     const match = source.match(/onSnapshot: (function\(latest\) \{[^]*?)\n            \},\n            onEvent:/);
     assert.ok(match, 'Execute the shipped recovery snapshot callback');
     const message = { innerHTML: '', children: [], appendChild(child) { this.children.push(child); } };
+    const seenQuestions = [];
     const context = { turn: { interrupted: false }, nativeDecisionInFlight: false,
+      nativeQuestionInFlight: false, visibleNativeQuestion: null, nativeActivity: null,
       nativeDecisionNeedsRefresh: false, visibleNativeApproval: null,
       task: { title: 'Recovered conversation' }, taskExecution: {}, cancelControl: { updateTask() {} }, nativeTurn: false,
       taskMessage: message, formatMarkdown: value => value,
-      appendExecutionVisibility() {}, renderVisibleApproval() {} };
+      appendExecutionVisibility() {}, renderVisibleApproval() {},
+      renderNativeQuestion(question) { seenQuestions.push(question.id); } };
     vm.runInNewContext('this.snapshot = ' + match[1] + '\n}', context);
-    return { snapshot: context.snapshot, message, context };
+    return { snapshot: context.snapshot, message, context, seenQuestions };
   }
   function verify(source) {
     const view = renderer(source);
@@ -110,6 +113,10 @@ check('modern recovery renders reply state without inventing current-turn descen
     } });
     assert.match(view.message.innerHTML, /Current turn: active; 1 attributed descendants/);
     assert.match(view.message.innerHTML, /1 descendants; 1 active; 0 unknown/);
+    view.snapshot({ native_projection: { questions: { status: 'available', items: [{ id: 'ask-owned' }] } } });
+    assert.deepEqual(view.seenQuestions, ['ask-owned']);
+    view.snapshot({ native_projection: { questions: { status: 'unavailable', reason: 'native_question_read_failed' } } });
+    assert.match(view.message.textContent, /question status is unavailable/i);
     const previous = view.message.innerHTML;
     view.context.turn.interrupted = true;
     view.snapshot({ native_projection: { protocol: 'openclaw-chat-v1' } });

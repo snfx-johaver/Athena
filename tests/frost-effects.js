@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
-const { effectKey, createFrostEffectsStore } = require('../lib/frostEffects');
+const { effectKey, argsHash, createFrostEffectsStore } = require('../lib/frostEffects');
 const { createFrostTodoReconciler } = require('../lib/frostEffectsHttp');
 
 async function checkLegacyUpgrade() {
@@ -26,6 +26,9 @@ async function checkLegacyUpgrade() {
     const todoGuard = fs.readFileSync(path.join(__dirname, '..', 'migrate', '016_frost_todo_effect_guard.sql'), 'utf8');
     await db.exec(todoGuard);
     await db.exec(todoGuard);
+    const approvals = fs.readFileSync(path.join(__dirname, '..', 'migrate', '017_frost_effect_approval_receipts.sql'), 'utf8');
+    await db.exec(approvals);
+    await db.exec(approvals);
     const remainingGuard = fs.readFileSync(path.join(__dirname, '..', 'migrate', '018_frost_remaining_effect_guards.sql'), 'utf8');
     await db.exec(remainingGuard);
     await db.exec(remainingGuard);
@@ -81,7 +84,7 @@ async function checkOwnerReview() {
     connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
   const store = createFrostEffectsStore(() => pool);
   const id = '00000000-0000-4000-8000-000000000102';
-  await store.begin({ actionId: id, idempotencyKey: 'owner-review', taskId: 'turn', tool: 'messaging.send' });
+  await store.begin({ actionId: id, idempotencyKey: 'owner-review', taskId: 'turn', tool: 'twilio.call' });
   await store.attempting('owner-review');
   await store.settle('owner-review', 'unknown');
   let actor = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
@@ -129,7 +132,7 @@ async function checkOwnerReview() {
     assert.deepEqual(resolution, { previous_state: 'unknown', decision: 'failed', note: 'Checked provider status' });
     assert.equal((await (await fetch(url)).json()).effects.length, 0);
     await store.begin({ actionId: '00000000-0000-4000-8000-000000000103',
-      idempotencyKey: 'review-intended', taskId: 'turn-2', tool: 'messaging.send' });
+      idempotencyKey: 'review-intended', taskId: 'turn-2', tool: 'twilio.call' });
     const intended = (await (await fetch(url)).json()).effects[0];
     const done = await fetch(`${url}/${intended.action_id}/resolve`, { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: intended.state,
@@ -175,7 +178,9 @@ async function main() {
   await checkOwnerReview();
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));
-  const pool = { query: (...args) => db.query(...args) };
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '017_frost_effect_approval_receipts.sql'), 'utf8'));
+  const query = (...args) => db.query(...args);
+  const pool = { query, connect: async () => ({ query, release() {} }) };
   const store = createFrostEffectsStore(() => pool);
 
   const args = { to: '+15550001111', body: 'short test brief' };
@@ -196,15 +201,40 @@ async function main() {
   assert.equal((await secondProcess.reconcile(key, async () => null)).state, 'attempting');
   assert.equal((await secondProcess.reconcile(key, async () => ({ confirmed: false }))).state, 'attempting');
   assert.equal((await store.get(key)).state, 'attempting', 'Another process must not recover a live attempt without evidence');
+  const messageArgs = {};
+  const messageReceipt = callId => ({
+    version: 1, receiptId: '00000000-0000-4000-8000-000000000111',
+    source: 'openclaw.plugin-approval', decision: 'allow-once',
+    approvedAt: '2026-12-23T12:00:00.000Z', actionHash: argsHash(messageArgs),
+    binding: { agentId: 'main', sessionKey: 'agent:main:personal',
+      sessionId: '00000000-0000-4000-8000-000000000112',
+      runId: '00000000-0000-4000-8000-000000000115', toolCallId: callId },
+  });
   const invocation = { actionId: '00000000-0000-4000-8000-000000000008',
-    idempotencyKey: 'invocation-key', taskId: 'turn-1', toolCallId: 'call-1', tool: 'messaging.send', args: {} };
-  await store.begin(invocation);
+    idempotencyKey: 'invocation-key', taskId: '00000000-0000-4000-8000-000000000115', toolCallId: 'call-1', tool: 'messaging.send',
+    args: messageArgs, approvalReceipt: messageReceipt('call-1') };
+  const approvedMessage = await store.begin(invocation);
+  assert.equal(approvedMessage.approval_receipt.receiptId, invocation.approvalReceipt.receiptId);
+  assert.equal((await db.query("SELECT receipt->>'decision' AS decision FROM frost_effect_approval_receipts WHERE action_id=$1",
+    [invocation.actionId])).rows[0].decision, 'allow-once');
+  await assert.rejects(store.begin({ ...invocation, approvalReceipt: undefined, idempotencyKey: 'no-receipt' }),
+    { code: 'frost-effect-approval-required' });
+  await assert.rejects(store.begin({ ...invocation, toolCallId: undefined, approvalReceipt: undefined,
+    idempotencyKey: 'missing-tool-call' }), { code: 'frost-effect-approval-required' });
+  await assert.rejects(store.begin({ ...invocation, idempotencyKey: 'wrong-args',
+    args: { changed: true } }), { code: 'frost-effect-approval-required' });
   await assert.rejects(store.begin({ ...invocation, actionId: '00000000-0000-4000-8000-000000000009',
     idempotencyKey: 'different-key' }), { code: 'frost-effect-conflict' });
   const distinct = { ...invocation, actionId: '00000000-0000-4000-8000-000000000010',
-    idempotencyKey: 'other-invocation-key', toolCallId: 'call-2' };
+    idempotencyKey: 'other-invocation-key', toolCallId: 'call-2', approvalReceipt: {
+      ...messageReceipt('call-2'), receiptId: '00000000-0000-4000-8000-000000000113',
+    } };
   assert.equal((await store.begin(distinct)).tool_call_id, 'call-2',
     'Different tool calls in the same turn remain distinct actions');
+  await assert.rejects(store.begin({ ...distinct, actionId: '00000000-0000-4000-8000-000000000114',
+    idempotencyKey: 'replayed-approval', toolCallId: 'call-3',
+    approvalReceipt: { ...distinct.approvalReceipt, binding: { ...distinct.approvalReceipt.binding, toolCallId: 'call-3' } } }),
+  { code: 'frost-effect-approval-reused' });
   await assert.rejects(store.begin({ ...invocation, taskId: null }), /valid turn and tool call/);
   await store.settle(key, 'unknown');
   await assert.rejects(store.attempting(key), { code: 'frost-effect-unknown' });

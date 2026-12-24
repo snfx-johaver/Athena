@@ -125,7 +125,7 @@ export function registerIngressReplies(api, { now = () => new Date(), fetchImpl 
     logger: { warn: () => api.logger.error("Frost ingress forecast unavailable") },
   });
   api.on("before_agent_reply", async (event, context) => {
-    if (context?.agentId !== "frost-mind" || context.trigger !== "user"
+    if (context?.agentId !== "frost" || context.trigger !== "user"
         || !context.runId || !context.sessionId || !context.sessionKey
         || context.inputProvenance && context.inputProvenance.kind !== "external_user") return;
     const config = api.runtime.config.current();

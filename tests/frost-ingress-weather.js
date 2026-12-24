@@ -38,7 +38,7 @@ const { pathToFileURL } = require('node:url');
     });
     return forecast;
   } });
-  const ctx = { agentId: 'frost-mind', trigger: 'user', runId: 'r', sessionId: 's', sessionKey: 'k' };
+  const ctx = { agentId: 'frost', trigger: 'user', runId: 'r', sessionId: 's', sessionKey: 'k' };
 
   const started = Date.now();
   const nl = await handler({ cleanedBody: 'Wat voor weer is het?' }, ctx);
@@ -90,9 +90,9 @@ const { pathToFileURL } = require('node:url');
     'Weather? Uh, will it rain tomorrow?', 'Weather? Uh, tomorrow?', 'Weather? Uh... tomorrow?']) {
     assert.equal(await handler({ cleanedBody: text }, ctx), undefined, text);
   }
-  const beforeVoice = forecastReads;
+  const beforeRetiredAgent = forecastReads;
   assert.equal(await handler({ cleanedBody: 'Will it be cold tonight?' }, { ...ctx, agentId: 'frost-voice' }), undefined);
-  assert.equal(forecastReads, beforeVoice, 'voice does not invoke forecast before its native handoff');
+  assert.equal(forecastReads, beforeRetiredAgent, 'the retired voice agent cannot invoke ingress templates');
   failForecast = true;
   assert.match((await handler({ cleanedBody: 'Should I bring an umbrella tomorrow?' }, ctx)).reply.text, /cannot check/i);
   failForecast = false;

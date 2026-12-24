@@ -110,7 +110,7 @@ check('unrelated, combined and named-location questions stay on the normal route
 check('spoken turns carry the site zone; server chat no longer answers the clock itself', () => {
   assert.match(voice, /timeZone:\s*window\.SNFXTime\.preferences\.siteTimeZone/);
   assert.doesNotMatch(server, /currentTimeAnswer\(clean|clock = buildClockContext\(/,
-    'v5.122.0 chat is bound to native frost-voice, which owns time and date');
+    'time and date are answered by fixed fast-path templates');
 });
 check('live clock answers respect the site AM/PM format, including midnight', () => {
   const clock = buildClockContext('Europe/Amsterdam', instant, '12');

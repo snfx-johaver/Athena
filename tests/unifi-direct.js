@@ -191,18 +191,22 @@ async function main() {
     assert.throws(() => patchConfig({ ...base, plugins: { $include: './plugins.json5' } }, options), /\$include/);
   });
 
-  await test('v4.1 routes every Chat turn to frost-mind, which owns UniFi alongside legacy main', async () => {
+  await test('Chat routes to Frost without silently widening legacy UniFi ownership', async () => {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const match = app.match(/function resolveMcpTurnRoute\(\) \{[^]*?\n      \}/);
     assert.ok(match, 'actual client router exists');
     const resolve = vm.runInNewContext(`${match[0]}\nresolveMcpTurnRoute;`, { Promise });
     for (const text of ['Report UniFi Network health', 'Turn off the office lights']) {
-      assert.equal(JSON.stringify(await resolve(text)), JSON.stringify({ route: 'agent', provider: 'openclaw', agentId: 'frost-mind' }));
+      assert.equal(JSON.stringify(await resolve(text)), JSON.stringify({ route: 'agent', provider: 'openclaw', agentId: 'frost' }));
     }
     const { ownsUnifi } = await import('../integrations/openclaw/snfx-unifi/controls.mjs');
     const configuration = { authorityMode: 'frost-primary' };
-    for (const agentId of ['main', 'frost-mind']) assert.equal(ownsUnifi(agentId, configuration), true, agentId);
-    for (const agentId of ['frost-voice', 'grid', 'scout', undefined]) assert.equal(ownsUnifi(agentId, configuration), false, String(agentId));
+    assert.equal(ownsUnifi('frost', configuration), true);
+    for (const agentId of ['main', 'frost-mind', 'frost-voice', 'grid', 'scout', undefined]) {
+      assert.equal(ownsUnifi(agentId, configuration), false, String(agentId));
+    }
+    assert.equal(ownsUnifi('frost', {}), false, 'Frost authority remains opt-in');
+    assert.equal(ownsUnifi('grid', {}), true, 'Default authority remains GRID-owned');
   });
 
   await test('Actual UniFi SSE error event renders the server reason and is persisted, not "couldn\'t reach the server"', async () => {
@@ -475,14 +479,14 @@ async function main() {
       controller, mode: next => { mode = next; }, revoke: () => { current = false; },
       expire: () => { clock = 120000; } };
   }
-  await test('Primary Frost mode uses native main authority without granting a persona silo', async () => {
+  await test('Primary Frost mode uses Frost authority without granting a persona silo', async () => {
       const configuration = { authorityMode: 'frost-primary' };
-      const options = { configuration, context: { agentId: 'main', sessionKey: 'agent:main:test' } };
+      const options = { configuration, context: { agentId: 'frost', sessionKey: 'agent:frost:test' } };
       const f = controlsFixture('network', 'wifi-enable', undefined, options);
       assert.equal((await f.invoke()).structuredContent.status, 'verified');
       assert.equal(f.mutations().length, 1);
       await assert.rejects(f.tool.execute('call', f.params));
-      for (const agentId of ['grid', 'scout', 'frost', undefined]) {
+      for (const agentId of ['main', 'frost-mind', 'frost-voice', 'grid', 'scout', undefined]) {
         const blocked = controlsFixture('network', 'wifi-enable', undefined,
           { ...options, context: { ...options.context, agentId } });
         await assert.rejects(blocked.invoke());
@@ -502,7 +506,7 @@ async function main() {
   await test('Native v2 controls use current invocation authority without a legacy permission getter', async () => {
     const f = controlsFixture('network', 'wifi-enable', undefined, {
       configuration: { authorityMode: 'frost-primary' },
-      context: { agentId: 'main', sessionKey: 'agent:main:test' },
+      context: { agentId: 'frost', sessionKey: 'agent:frost:test' },
     });
     delete f.hookContext.getPermissionMode;
     assert.equal((await f.invoke()).structuredContent.status, 'verified');
@@ -518,7 +522,7 @@ async function main() {
     ]) {
       const f = controlsFixture('network', 'wifi-enable', undefined, {
         configuration: { authorityMode: 'frost-primary' },
-        context: { agentId: 'main', sessionKey: 'agent:main:test' },
+        context: { agentId: 'frost', sessionKey: 'agent:frost:test' },
       });
       delete f.hookContext.getPermissionMode;
       await assert.rejects(f.invoke({ onApproval: () => revoke(f) }));
@@ -820,10 +824,10 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
     assert.equal(probe.clients, 0);
     assert.deepEqual(probe.reads, []);
   };
-  await test('Opt-in primary mode reads every native operation as main and rejects legacy/unknown owners', async () => {
+  await test('Opt-in primary mode reads every native operation as Frost and rejects legacy/unknown owners', async () => {
     const { tools } = readFixture({ authorityMode: 'frost-primary' });
     for (const { descriptor } of tools) {
-      const context = { ...readContext(), agentId: 'main', sessionKey: 'agent:main:test' };
+      const context = { ...readContext(), agentId: 'frost', sessionKey: 'agent:frost:test' };
       for (const operation of descriptor.create(context).parameters.properties.operation.enum) {
         const result = await descriptor.create(context).execute('read', { operation });
         assert.equal(result.structuredContent.operation, operation);
@@ -833,7 +837,10 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
     for (const authorityMode of ['frost-primary', 'unrecognized']) {
       const fixture = readFixture({ authorityMode });
       for (const { descriptor } of fixture.tools) {
-        for (const agentId of authorityMode === 'frost-primary' ? ['grid', 'scout', undefined] : ['grid', 'main']) {
+        const rejectedOwners = authorityMode === 'frost-primary'
+          ? ['main', 'frost-mind', 'frost-voice', 'grid', 'scout', undefined]
+          : ['grid', 'main', 'frost', 'frost-mind', 'frost-voice'];
+        for (const agentId of rejectedOwners) {
           await assert.rejects(descriptor.create({ ...readContext(), agentId })
             .execute('read', { operation: 'health' }), /current native owning/);
           noReadIo();

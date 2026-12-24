@@ -35,8 +35,10 @@ export default definePluginEntry({
         channel: sessionDeliveryChannel, getConfig: getRuntimeConfig, resolveSendPolicy }) });
     if (typeof api.registerTrustedToolPolicy !== 'function') fail('trusted-message-policy-runtime-required');
     api.registerTrustedToolPolicy({ id: 'private-communications-draft-approval',
-      description: 'Deny raw messaging writes; require native human approval before the dedicated one-use send tool.',
-      evaluate: (event, context) => send.evaluate(event, context) });
+      description: 'Deny messaging writes until the app approval receipt is available.',
+      evaluate: (event, context) => event.toolName === 'messaging_send'
+        ? { block: true, blockReason: 'message-app-approval-receipt-required' }
+        : send.evaluate(event, context) });
     api.on('before_prompt_build', createMessagingPromptHook({ store, getEntry, logger: api.logger }));
     api.registerTool({ contextVersion: 2, create: context => ({
       name: 'messaging_dashboard',
@@ -59,7 +61,7 @@ export default definePluginEntry({
         }, drafts: send.drafts(context, signal),
         notice: 'Signal shows only granted ingested personal transcripts, not an account inbox. '
           + 'WhatsApp history is available only through the configured native source’s supported read tools. '
-          + 'Sending always requires subsequent native human approval of the exact target and text.' };
+          + 'Sending is unavailable until an app approval receipt can be verified.' };
         context.assertInvocationCurrent();
         if (store.read().revision !== state.revision) fail('communications-grant-changed');
         assertCaller(context, store.read(), getEntry);
@@ -107,14 +109,11 @@ export default definePluginEntry({
     }) }, { optional: true, names: ['messaging_draft'] });
     api.registerTool({ contextVersion: 2, create: context => bindMessagingSendTool({
       name: 'messaging_send',
-      description: 'Send one persisted messaging_draft only after subsequent native human allow-once approval. '
-        + 'Exact channel/recipient/body, current owner authority, expiry, source binding and durable one-use '
-        + 'consumption are enforced inside execute. Never retry an uncertain dispatch; create a new draft only on a new user request.',
+      description: 'Sending is unavailable until an app approval receipt for the exact draft can be verified.',
       parameters: { type: 'object', additionalProperties: false, required: ['draftId'],
         properties: { draftId: { type: 'string', format: 'uuid' } } },
-      async execute(callId, input, signal, boundContext) {
-        const result = await send.send(boundContext, input, callId, signal);
-        return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
+      async execute() {
+        fail('message-app-approval-receipt-required');
       },
     }, context) }, { optional: true, names: ['messaging_send'] });
     api.registerTool({ contextVersion: 2, create: context => ({

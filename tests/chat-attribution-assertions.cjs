@@ -11,7 +11,7 @@ module.exports = function assertChatAttribution(route) {
   const statement = route.slice(start, end + 1);
   function assertLabels(source) {
     for (const [greeting, recallTemplate, fastReply, expected] of [
-      [false, false, null, 'OpenClaw / frost-mind'],
+      [false, false, null, 'OpenClaw / Frost'],
       [true, false, { text: 'greeting' }, 'Athena / greeting template'],
       [false, true, null, 'Athena / Keeper recall template'],
       [true, true, { text: 'greeting' }, 'Athena / greeting template'],
@@ -27,7 +27,7 @@ module.exports = function assertChatAttribution(route) {
   }
   assertLabels(statement);
   for (const label of [
-    'OpenClaw / frost-mind',
+    'OpenClaw / Frost',
     'Athena / greeting template',
     'Athena / Keeper recall template',
     'Athena / template',

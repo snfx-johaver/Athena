@@ -10,7 +10,7 @@ const { buildNativeCandidate, preservedPolicyPaths } = require('../integrations/
 const source = {
   agents: { ownership: 'explicit', defaults: { models: { 'github-copilot/auto': { agentRuntime: { id: 'copilot' } } } },
     entries: {
-      main: { identity: { name: 'Frost' }, tools: { profile: 'minimal', deny: ['snfx-unifi'] } },
+      frost: { identity: { name: 'Frost' }, tools: { profile: 'minimal', deny: ['snfx-unifi'] } },
       grid: { identity: { name: 'GRID' }, default: true, tools: { allow: ['unifi_network__read'] } },
     } },
   tools: { profile: 'messaging', allow: ['legacy'], byProvider: { old: { deny: ['*'] } },
@@ -32,6 +32,8 @@ const candidate = buildNativeCandidate(source);
 assert.deepEqual(source, before, 'source must be untouched');
 for (const key of ['auth', 'models', 'channels', 'mcp']) assert.deepEqual(candidate[key], source[key]);
 assert.deepEqual(candidate.plugins.allow, source.plugins.allow);
+assert.equal(candidate.agents.defaults.systemAgent.agentId, 'frost');
+assert.equal(candidate.talk.agentId, 'frost');
 assert.equal(candidate.skills, undefined, 'candidate does not invent the retired stock 11.10 Workshop key');
 for (const mode of ['off', 'propose', 'auto']) {
   const selected = structuredClone(source);
@@ -50,15 +52,16 @@ for (const mode of ['off', 'propose', 'auto']) {
   assert.deepEqual(buildNativeCandidate(legacy).skills, legacy.skills, 'caller-selected legacy policy remains unchanged');
 }
 assert.deepEqual(candidate.agents.defaults.models, source.agents.defaults.models);
-assert.equal(Object.hasOwn(candidate.agents.entries.main, 'default'), false);
+assert.equal(Object.hasOwn(candidate.agents.entries.frost, 'default'), false);
 assert.equal(Object.hasOwn(candidate.agents.entries.grid, 'default'), false);
 assert.deepEqual(candidate.agents.entries.grid.identity, source.agents.entries.grid.identity);
-assert.deepEqual(candidate.agents.entries.main.tools, source.agents.entries.main.tools);
+assert.deepEqual(candidate.agents.entries.frost.tools, source.agents.entries.frost.tools);
 assert.deepEqual(candidate.agents.entries.grid.tools, source.agents.entries.grid.tools);
 const localGenerationPolicies = {
   llama: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
 };
 assert.deepEqual(candidate.tools.byProvider, { ...source.tools.byProvider, ...localGenerationPolicies });
+assert.deepEqual(candidate.tools.deny, ['voice_call']);
 assert.equal(candidate.tools.profile, source.tools.profile);
 assert.equal(candidate.tools.alsoAllow, undefined, 'Enabled plugins do not imply optional tool grants');
 assert.deepEqual(candidate.tools.exec, source.tools.exec);
@@ -72,12 +75,12 @@ disabledDiscovery.tools.toolSearch = { enabled: false, mode: 'directory' };
 assert.deepEqual(buildNativeCandidate(disabledDiscovery).tools.toolSearch, disabledDiscovery.tools.toolSearch);
 const unrestricted = structuredClone(source);
 delete unrestricted.tools;
-delete unrestricted.agents.entries.main.tools;
+delete unrestricted.agents.entries.frost.tools;
 delete unrestricted.agents.entries.grid.tools;
 const shared = buildNativeCandidate(unrestricted);
 assert.deepEqual(shared.tools, { profile: 'full', toolSearch: { enabled: true, mode: 'tools' },
-  byProvider: localGenerationPolicies });
-assert.equal(shared.agents.entries.main.tools, undefined, 'No persona-specific route or allowlist is required');
+  deny: ['voice_call'], byProvider: localGenerationPolicies });
+assert.equal(shared.agents.entries.frost.tools, undefined, 'No persona-specific route or allowlist is required');
 assert.equal(shared.agents.entries.grid.tools, undefined);
 const restrictive = structuredClone(source);
 restrictive.tools.alsoAllow = ['existing'];
@@ -86,21 +89,32 @@ restrictive.tools.toolsBySender = { fixture: { allow: ['read'] } };
 restrictive.agents.defaults.tools = { deny: ['write'] };
 assert.deepEqual(buildNativeCandidate(restrictive).tools,
   { ...restrictive.tools, byProvider: { ...restrictive.tools.byProvider, ...localGenerationPolicies },
-    toolSearch: { enabled: true, mode: 'tools' } });
+    deny: ['exec', 'snfx-unifi', 'voice_call'], toolSearch: { enabled: true, mode: 'tools' } });
+const alreadyDenied = structuredClone(restrictive);
+alreadyDenied.tools.deny.push('voice_call');
+alreadyDenied.agents.entries.frost.tools.allow = ['voice_call', 'frost_call'];
+alreadyDenied.tools.byProvider.llama = { allow: ['voice_call', 'frost_call'] };
+const deniedCandidate = buildNativeCandidate(alreadyDenied);
+assert.deepEqual(deniedCandidate.tools.deny, ['exec', 'snfx-unifi', 'voice_call']);
+assert.deepEqual(deniedCandidate.agents.entries.frost.tools.allow, ['voice_call', 'frost_call']);
+assert.deepEqual(deniedCandidate.tools.byProvider.llama.allow, ['voice_call', 'frost_call']);
+assert.deepEqual(buildNativeCandidate(deniedCandidate), deniedCandidate);
+assert.throws(() => buildNativeCandidate({ ...source, tools: { deny: 'voice_call' } }));
+assert.throws(() => buildNativeCandidate({ ...source, tools: { deny: [null] } }));
 assert.deepEqual(buildNativeCandidate(restrictive).agents.defaults.tools, restrictive.agents.defaults.tools);
 assert.deepEqual(preservedPolicyPaths(source), [
-  'agents.entries.grid.tools.allow', 'agents.entries.main.tools.deny',
-  'agents.entries.main.tools.profile', 'tools.allow', 'tools.byProvider', 'tools.profile',
+  'agents.entries.frost.tools.deny', 'agents.entries.frost.tools.profile',
+  'agents.entries.grid.tools.allow', 'tools.allow', 'tools.byProvider', 'tools.profile',
 ]);
 assert.equal(candidate.tools.elevated, undefined);
 assert.equal(candidate.agents.defaults.elevatedDefault, undefined);
 assert.equal(candidate.agents.defaults.subagents, undefined);
 const delegation = structuredClone(source);
 delegation.agents.defaults.subagents = { allowAgents: [], maxSpawnDepth: 2 };
-delegation.agents.entries.main.subagents = { allowAgents: ['main'], thinking: 'off' };
+delegation.agents.entries.frost.subagents = { allowAgents: ['frost'], thinking: 'off' };
 const delegated = buildNativeCandidate(delegation);
 assert.deepEqual(delegated.agents.defaults.subagents, delegation.agents.defaults.subagents);
-assert.deepEqual(delegated.agents.entries.main.subagents, delegation.agents.entries.main.subagents);
+assert.deepEqual(delegated.agents.entries.frost.subagents, delegation.agents.entries.frost.subagents);
 assert.deepEqual(candidate.tools.github, source.tools.github);
 assert.deepEqual(candidate.plugins.entries['snfx-unifi'].config,
   { ...source.plugins.entries['snfx-unifi'].config, authorityMode: 'frost-primary' });
@@ -122,7 +136,10 @@ for (const thinking of [undefined, 'off', 'high']) {
   if (thinking) configured.agents.defaults.models['llama/qwen3.8:27b-q4_K_M'].params.thinking = thinking;
   const rebuilt = buildNativeCandidate(configured);
   assert.deepEqual(rebuilt.models, configured.models, 'Provider models and output budgets are not rewritten');
-  assert.deepEqual(rebuilt.agents.defaults, configured.agents.defaults,
+  assert.deepEqual(rebuilt.agents.defaults, {
+    ...configured.agents.defaults,
+    systemAgent: { agentId: 'frost' },
+  },
     'Model defaults, fallback policy and explicit reasoning preferences remain native');
   assert.deepEqual(buildNativeCandidate(rebuilt), rebuilt);
 }
@@ -169,6 +186,122 @@ for (const invalid of [
   { agents: { entries: { grid: {} } } },
   { ...source, plugins: { entries: { test: { config: { $include: 'private.json' } } } } },
 ]) assert.throws(() => buildNativeCandidate(invalid));
+const legacyMain = structuredClone(source);
+legacyMain.agents.entries.main = legacyMain.agents.entries.frost;
+delete legacyMain.agents.entries.frost;
+const canonical = buildNativeCandidate(legacyMain);
+assert.deepEqual(Object.keys(canonical.agents.entries).sort(), ['frost', 'grid']);
+assert.deepEqual(canonical.agents.entries.frost, legacyMain.agents.entries.main);
+assert.throws(() => buildNativeCandidate({ ...source, agents: { ...source.agents,
+  entries: { ...source.agents.entries, main: {} } } }), /one canonical/);
+
+const split = structuredClone(source);
+const personas = ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
+split.agents.defaults.model = { primary: 'llama/qwen3.8-27b', fallbacks: [] };
+split.agents.defaults.systemAgent = { agentId: 'frost-mind', fixture: true };
+split.agents.defaults.subagents = { maxConcurrent: 2, maxSpawnDepth: 2, thinking: 'off' };
+delete split.agents.entries.frost;
+for (const id of personas) split.agents.entries[id] = { identity: { name: id } };
+split.agents.entries.forge.model = { primary: 'github-copilot/gpt-6.2-sol', fallbacks: [] };
+split.agents.entries['frost-mind'] = {
+  identity: { name: 'Frost' }, workspace: '/private/workspaces/frost-mind',
+  agentDir: '/private/agents/frost-mind/agent',
+  model: { primary: 'llama/qwen3.8-27b', fallbacks: [] },
+  tools: { allow: ['sessions_spawn', 'existing'], deny: ['hearth_assist'] },
+  subagents: { allowAgents: personas, requireAgentId: true, thinking: 'off' },
+  memory: { search: { enabled: true } },
+};
+split.agents.entries['frost-voice'] = {
+  workspace: '/private/workspaces/frost-voice',
+  model: { primary: 'llama-voice/qwen3-4b-instruct-2507', fallbacks: [] },
+  tools: { allow: [], deny: ['*'], codeMode: { enabled: false } },
+  skills: [], memory: { search: { enabled: false } },
+};
+split.talk = { agentId: 'frost-voice', provider: 'existing' };
+split.bindings = [{ agentId: 'frost-mind', match: { channel: 'signal' } },
+  { agentId: 'frost-voice', match: { channel: 'whatsapp' } },
+  { agentId: 'grid', match: { channel: 'other' } }];
+split.plugins.entries['active-memory'] = { config: { agents: ['frost-mind'], mode: 'existing' } };
+split.plugins.entries['voice-call'] = { enabled: true, config: {
+  agentId: 'frost-mind', inboundPolicy: 'allowlist', allowFrom: ['+15550000001'],
+  numbers: { '+15550000002': { inboundGreeting: 'fixture', agentId: 'frost-mind' } },
+} };
+const splitBefore = structuredClone(split);
+const migrated = buildNativeCandidate(split);
+assert.deepEqual(split, splitBefore, 'split source is not mutated');
+assert.deepEqual(Object.keys(migrated.agents.entries).sort(), ['frost', ...personas].sort());
+assert.deepEqual(migrated.agents.entries.frost, {
+  ...split.agents.entries['frost-mind'],
+  subagents: { ...split.agents.entries['frost-mind'].subagents, requireAgentId: true },
+});
+assert.deepEqual(migrated.agents.defaults.subagents,
+  { ...split.agents.defaults.subagents, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true });
+assert.deepEqual(migrated.agents.defaults.systemAgent, { agentId: 'frost', fixture: true });
+assert.deepEqual(migrated.talk, { agentId: 'frost', provider: 'existing' });
+assert.deepEqual(migrated.bindings.map(binding => binding.agentId), ['frost', 'frost', 'grid']);
+assert.deepEqual(migrated.bindings.map(binding => binding.match), split.bindings.map(binding => binding.match));
+assert.deepEqual(migrated.plugins.entries['active-memory'].config, { agents: ['frost'], mode: 'existing' });
+assert.deepEqual(migrated.plugins.entries['voice-call'], {
+  ...split.plugins.entries['voice-call'],
+  config: { ...split.plugins.entries['voice-call'].config, agentId: 'frost',
+    numbers: { '+15550000002': { inboundGreeting: 'fixture', agentId: 'frost' } } },
+}, 'Only documented call owners change; inbound restrictions and other per-number settings remain untouched');
+for (const key of ['auth', 'models', 'channels', 'mcp']) assert.deepEqual(migrated[key], split[key]);
+assert.deepEqual(migrated.agents.entries.frost.tools, split.agents.entries['frost-mind'].tools,
+  'migration never broadens the existing tool grant');
+assert.deepEqual(buildNativeCandidate(migrated), migrated, 'split candidate is idempotent');
+const v4Source = structuredClone(source);
+v4Source.agents.entries = { main: { workspace: '/private/workspace', tools: { deny: ['existing'] } } };
+for (const id of personas) v4Source.agents.entries[id] = {};
+const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
+const v4 = configureV4(v4Source, {
+  mode: 'local', frontierModel: 'github-copilot/gpt-6.2-sol',
+  modelCatalogs: { forge: { models: [{ key: 'github-copilot/gpt-6.2-sol', available: true }] } },
+  mindUrl: 'http://mind.example.test/v1', voiceUrl: 'http://voice.example.test/v1',
+  embeddingUrl: 'http://embedding.example.test/v1',
+});
+const v4Migrated = buildNativeCandidate(v4);
+assert.deepEqual(Object.keys(v4Migrated.agents.entries).sort(), ['frost', ...personas].sort(),
+  'configuration produced by the retired v4 generator migrates offline');
+assert.deepEqual(v4Migrated.agents.entries.frost.tools, v4.agents.entries['frost-mind'].tools);
+assert.deepEqual(v4Migrated.channels, v4.channels);
+assert.deepEqual(v4Migrated.auth, v4.auth);
+assert.deepEqual(v4Migrated.mcp, v4.mcp);
+assert.deepEqual(v4Migrated.models, v4.models);
+for (const mutate of [
+  x => { delete x.agents.entries['frost-voice']; },
+  x => { x.agents.entries.frost = {}; },
+  x => { x.agents.entries.main = {}; },
+  x => { x.agents.entries.unclassified = {}; },
+  x => { delete x.agents.entries.nexus; },
+  x => { x.agents.entries['frost-mind'].subagents.allowAgents = ['grid']; },
+  x => { x.agents.entries['frost-mind'].subagents.maxConcurrent = 3; },
+  x => { x.agents.entries['frost-mind'].subagents.maxSpawnDepth = 3; },
+  x => { x.agents.entries['frost-mind'].model.fallbacks = ['github-copilot/auto']; },
+  x => { x.agents.entries['frost-mind'].model.primary = 'github-copilot/qwen3.8-27b'; },
+  x => { x.agents.entries['frost-voice'].tools.alsoAllow = ['exec']; },
+  x => { x.agents.entries['frost-voice'].memory.search.enabled = true; },
+  x => { delete x.agents.entries['frost-voice'].memory; },
+  x => { x.agents.entries['frost-voice'].subagents = { allowAgents: ['nexus'] }; },
+  x => { x.agents.entries.forge.model.primary = 'llama/qwen3.8-27b'; },
+  x => { x.agents.entries.nexus.model = 'llama-voice/qwen3-4b-instruct-2507'; },
+  x => { x.talk.agentId = 'grid'; },
+  x => { x.bindings.push({ agentId: 'main', match: { channel: 'fixture' } }); },
+  x => { x.plugins.entries['active-memory'].config.agents.push('frost-voice'); },
+  x => { x.plugins.entries.other = { config: { agents: { 'frost-mind': { allow: ['write'] } } } }; },
+  x => { x.plugins.entries.other = { config: { sessionKey: 'agent:frost-mind:fixture' } }; },
+  x => { x.plugins.entries['voice-call'].config.agentId = 'grid'; },
+  x => { x.plugins.entries['voice-call'].config.agentId = 'nexus'; },
+  x => { delete x.plugins.entries['voice-call'].config.agentId; },
+  x => { x.plugins.entries['voice-call'].config.numbers['+15550000002'].agentId = 'grid'; },
+  x => { x.plugins.entries['voice-call'].config.numbers['+15550000002'].agentId = 'nexus'; },
+]) {
+  const ambiguous = structuredClone(split);
+  mutate(ambiguous);
+  const snapshot = structuredClone(ambiguous);
+  assert.throws(() => buildNativeCandidate(ambiguous), 'ambiguous split configuration must fail closed');
+  assert.deepEqual(ambiguous, snapshot, 'rejected input is not modified');
+}
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-native-candidate-'));
 const input = path.join(dir, 'source.json');
@@ -179,9 +312,17 @@ try {
   fs.writeFileSync(input, JSON.stringify(source));
   const created = run();
   assert.equal(created.status, 0, created.stderr);
-  assert.match(created.stderr, /agents\.entries\.main\.tools\.deny/);
+  assert.match(created.stderr, /agents\.entries\.frost\.tools\.deny/);
   assert.doesNotMatch(created.stderr, /private-fixture|credentialFiles|network\.json/);
   assert.deepEqual(JSON.parse(fs.readFileSync(output)), candidate);
+  fs.writeFileSync(input, JSON.stringify(split));
+  const splitOutput = path.join(dir, 'split-candidate.json');
+  const splitCreated = run(splitOutput);
+  assert.equal(splitCreated.status, 0, splitCreated.stderr);
+  assert.match(splitCreated.stderr, /qualify persona grants, guidance, credentials and native references/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(splitOutput)), migrated);
+  fs.unlinkSync(splitOutput);
+  fs.writeFileSync(input, JSON.stringify(source));
   assert.notEqual(run().status, 0, 'existing output cannot be replaced');
   assert.notEqual(run(input).status, 0, 'source cannot be replaced');
   assert.deepEqual(JSON.parse(fs.readFileSync(input)), source);

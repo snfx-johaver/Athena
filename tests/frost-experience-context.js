@@ -21,7 +21,7 @@ assert.throws(() => experienceEnvelope({ objective: 'Hello', codeContext: { proj
 console.log('ok ordinary Chat has no Navigator or Code context; explicit UI context stays bounded and untrusted');
 
 const code = experienceEnvelope({ experience: 'code', objective: 'Build a game', conversationId: id,
-  codeContext: { projectId: id, selectedFile: 'src/game.js' } }, { agentId: 'main' });
+  codeContext: { projectId: id, selectedFile: 'src/game.js' } }, { agentId: 'forge' });
 const work = nativeWorkContext(code, { worktree: { id: 'native-project',
   path: '/native/isolated-project', branch: 'native-project' }, workspaceDir: '/native/isolated-project' });
 assert.equal(work.workspace, '/native/isolated-project');
@@ -50,17 +50,23 @@ for (const invalid of [
 }
 for (const path of ['../secret', '/etc/passwd', '.env', 'src/../../x', 'node_modules/pkg/index.js']) {
   assert.throws(() => experienceEnvelope({ experience: 'code', conversationId: id,
-    codeContext: { projectId: id, selectedFile: path } }, { agentId: 'main' }));
+    codeContext: { projectId: id, selectedFile: path } }, { agentId: 'forge' }));
 }
 assert.throws(() => nativeWorkContext(code, { workspaceDir: '/native/main' }));
 assert.throws(() => nativeWorkContext(code, { workspaceDir: '/native/main',
   worktree: { id: 'native-project', path: '/native/isolated-project', branch: 'native-project' } }));
 assert.throws(() => experienceEnvelope({ experience: 'code', conversationId: id,
-  codeContext: { projectId: id } }, { agentId: 'forge' }));
-console.log('ok Code context is bound to Frost and its selected native isolated project');
+  codeContext: { projectId: id } }, { agentId: 'main' }), /Code runs on FORGE/);
+console.log('ok Code context is bound to FORGE and its selected native isolated project');
 
-const source = { agents: { defaults: { model: { primary: 'local/model' }, compaction: { memoryFlush: { enabled: false } } },
-  entries: { main: { name: 'Frost', tools: { deny: ['private-write'] }, memory: { search: { enabled: true } } } } },
+const source = { agents: {
+  defaults: { model: { primary: 'local/model', fallbacks: [] }, systemAgent: { agentId: 'frost' },
+    compaction: { memoryFlush: { enabled: false } } },
+  entries: {
+    frost: { name: 'Frost', tools: { deny: ['private-write'] }, memory: { search: { enabled: true } } },
+    forge: { name: 'FORGE', model: { primary: 'github-copilot/gpt-6.2-sol', fallbacks: [] }, tools: {} },
+  },
+}, talk: { agentId: 'frost' },
 tools: { profile: 'full', deny: ['external-send'], toolSearch: { enabled: true, mode: 'tools' } },
 models: { providers: { llama: { models: [{ id: 'qwen3.8:27b-q4_K_M', name: 'Qwen 27B', reasoning: true }] } } },
 plugins: { slots: { memory: 'knowledge' }, entries: { 'active-memory': { enabled: true }, dreaming: { enabled: true } } } };
@@ -70,26 +76,37 @@ assert.deepEqual(source, before);
 assert.deepEqual(configured.plugins, source.plugins);
 assert.deepEqual(configured.agents.defaults.model, source.agents.defaults.model);
 assert.deepEqual(configured.agents.defaults.compaction.memoryFlush, source.agents.defaults.compaction.memoryFlush);
-assert.deepEqual(configured.agents.entries.main.tools.deny, source.agents.entries.main.tools.deny);
-assert.equal(configured.agents.entries.main.tools.fs.workspaceOnly, true);
-assert.equal(configured.agents.entries.main.model, source.agents.entries.main.model,
+assert.deepEqual(configured.agents.entries.frost.tools.deny, source.agents.entries.frost.tools.deny);
+assert.equal(configured.agents.entries.frost.tools.fs.workspaceOnly, true);
+assert.equal(configured.agents.entries.frost.tools.codeMode.enabled, false);
+assert.equal(configured.agents.entries.frost.model, source.agents.entries.frost.model,
   'setup preserves an inherited primary instead of guessing an available model');
+assert.equal(configured.agents.entries.forge.tools.codeMode.enabled, true);
+assert.equal(configured.talk.agentId, 'frost');
 assert.equal(configured.browser.enabled, true);
 assert.deepEqual(configured.tools.deny, source.tools.deny);
 assert.deepEqual(configureFrostExperiences(configured), configured);
 const without27b = structuredClone(source);
 without27b.models.providers.llama.models = [{ id: 'llama/other', name: 'Other', reasoning: true }];
-assert.deepEqual(configureFrostExperiences(without27b).agents.entries.main.model,
-  without27b.agents.entries.main.model);
+assert.deepEqual(configureFrostExperiences(without27b).agents.entries.frost.model,
+  without27b.agents.entries.frost.model);
 const tighter = structuredClone(source);
-tighter.agents.entries.main.tools.codeMode = {
+tighter.agents.entries.forge.tools.codeMode = {
   executor: 'quickjs', maxOutputBytes: 8192, searchDefaultLimit: 1, maxPendingToolCalls: 2,
 };
 tighter.agents.defaults.compaction.maxActiveTranscriptBytes = 65536;
 const bounded = configureFrostExperiences(tighter);
-assert.deepEqual(bounded.agents.entries.main.tools.codeMode,
-  { ...tighter.agents.entries.main.tools.codeMode, enabled: true });
+assert.deepEqual(bounded.agents.entries.forge.tools.codeMode,
+  { ...tighter.agents.entries.forge.tools.codeMode, enabled: true });
 assert.equal(bounded.agents.defaults.compaction.maxActiveTranscriptBytes, 65536);
 assert.deepEqual(bounded.tools.deny, tighter.tools.deny);
 assert.throws(() => configureFrostExperiences({ ...source, tools: { toolSearch: false } }));
+assert.throws(() => configureFrostExperiences({ ...source, agents: { ...source.agents,
+  entries: { forge: source.agents.entries.forge } } }), /Frost and Forge/);
+const localForge = structuredClone(source);
+localForge.agents.entries.forge.model.primary = 'llama/qwen3.8:27b';
+assert.throws(() => configureFrostExperiences(localForge), /explicit frontier model/);
+const fallbackForge = structuredClone(source);
+fallbackForge.agents.entries.forge.model.fallbacks = ['local/model'];
+assert.throws(() => configureFrostExperiences(fallbackForge), /automatic fallbacks/);
 console.log('ok stock context budgets are idempotent and preserve models, memory, Dreaming, tools and grants');

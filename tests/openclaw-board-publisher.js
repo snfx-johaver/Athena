@@ -26,13 +26,13 @@ async function testHearthClock() {
     on(name, handler) { assert.equal(name, 'before_prompt_build'); hook = handler; } };
   registerHearthClock(api, { now: () => new Date(instant) });
   assert.deepEqual(tools.map(tool => tool.registration), [{ optional: true, names: ['time'] }]);
-  const timeTool = tools[0].definition.create({ agentId: 'frost-voice', assertInvocationCurrent() {} });
+  const timeTool = tools[0].definition.create({ agentId: 'frost', assertInvocationCurrent() {} });
   const observed = await timeTool.execute('call', {});
   assert.equal(observed.details.timeZone, 'Europe/Amsterdam');
-  await assert.rejects(tools[0].definition.create({ agentId: 'nexus', assertInvocationCurrent() {} }).execute('call', {}), /frost-voice/);
+  await assert.rejects(tools[0].definition.create({ agentId: 'nexus', assertInvocationCurrent() {} }).execute('call', {}), /current frost invocation/);
   await assert.rejects(timeTool.execute('call', { zone: 'UTC' }), /empty arguments/);
   const event = new Proxy({}, { get() { throw new Error('conversation must not be read'); } });
-  const hearth = { agentId: 'frost-voice', sessionKey: 'agent:frost-voice:main' };
+  const hearth = { agentId: 'frost', sessionKey: 'agent:frost:main' };
   const clock = () => {
     const result = hook(event, hearth);
     assert.deepEqual(Object.keys(result), ['appendContext'], 'Clock must not alter the prompt prefix or system context');
@@ -539,6 +539,14 @@ async function testHearthAssist() {
 async function main() {
   await testHearthClock();
   await testHearthAssist();
+  const { frostEffectPolicy } = await import(pathToFileURL(path.join(
+    __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'v4-policy.mjs')).href);
+  const effect = { toolName: 'messaging_send', params: { text: 'fixture' } };
+  const invocation = { sessionId: 'session', sessionKey: 'agent:frost:session',
+    runId: 'run', toolCallId: 'call' };
+  assert.equal(frostEffectPolicy(effect, { ...invocation, agentId: 'frost-mind' }).block, true);
+  assert.equal(frostEffectPolicy(effect, { ...invocation, agentId: 'frost' }).requireApproval.pluginId,
+    'snfx-board-publisher');
   const dependencyStageArg = process.argv.indexOf('--hearth-dependency-stage');
   if (dependencyStageArg !== -1) {
     const stage = path.resolve(process.argv[dependencyStageArg + 1] || '');
@@ -590,7 +598,7 @@ async function main() {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
     assert(staged.files.some(file => file.path === 'transcript-normalization.cjs'));
-    assert.equal(require(path.join(extension, 'voice-profile.cjs')).greetingPhrase('Hey Frost, um, hello!'), 'hello');
+    assert.equal(staged.files.some(file => file.path === 'voice-profile.cjs'), false);
     assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh, tomorrow?'), 'en');
     assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh... tomorrow?'), 'en');
     assert(staged.files.some(file => file.path === 'pulse-refresh.mjs'),
@@ -689,7 +697,8 @@ async function main() {
           assert.equal(tools.includes('hearth_assist'), nativePrimary);
           assert.equal(tools.includes('knowledge_search'), !nativePrimary);
           assert.equal(tools.includes('knowledge_get_document'), !nativePrimary);
-          assert.equal(hooks.filter(name => name === 'agent_end').length, 1, 'Only the voice-profile turn cleanup may observe agent_end; retired activity boards must not be recreated');
+          assert.equal(hooks.filter(name => name === 'agent_end').length, 0,
+            'The unified publisher must not register the retired voice-profile cleanup hook');
           assert.equal(hooks.includes('before_tool_call'), true);
           assert.equal(services.length, nativePrimary ? 2 : 3);
           assert.equal(methods.length, 2, 'site drafting and native ECHO proof verifier are retained');
@@ -706,9 +715,9 @@ async function main() {
           registerTool() {}, registerService() {}, registerGatewayMethod() {},
           on(name, handler) { if (name === 'before_prompt_build') clockHooks.push(handler); },
         });
-        assert.ok(clockHooks.some(hook => hook({}, { agentId: 'frost-voice',
-          sessionKey: 'agent:frost-voice:main' })?.appendContext?.includes('[UTC]')),
-        'The packaged entry must register the enabled frost-voice clock hook');
+        assert.ok(clockHooks.some(hook => hook({}, { agentId: 'frost',
+          sessionKey: 'agent:frost:main' })?.appendContext?.includes('[UTC]')),
+        'The packaged entry must register the enabled Frost clock hook');
         const ingressConfig = { plugins: { entries: { 'snfx-board-publisher': {
           enabled: true, hooks: { allowConversationAccess: true }, config: { ingressReplies: true },
         } } } };
@@ -742,7 +751,7 @@ async function main() {
         global.Date = class extends originalDate {
           constructor(...args) { super(...(args.length ? args : ['2026-12-17T10:00:00Z'])); }
         };
-        const context = { agentId: 'frost-mind', trigger: 'user', runId: 'r', sessionId: 's', sessionKey: 'k' };
+        const context = { agentId: 'frost', trigger: 'user', runId: 'r', sessionId: 's', sessionKey: 'k' };
         const ingress = ingressHooks[0];
         const tomorrow = await ingress({ cleanedBody: 'Hey Frost, what is tomorrow’s forecast please?' }, context);
         assert.match(tomorrow.reply.text, /2 to 8 °C.*75%/);
@@ -769,7 +778,7 @@ async function main() {
         assert.equal(await ingress({ cleanedBody: 'weather? will it rain tomorrow?' }, context), undefined);
         assert.equal(await ingress({ cleanedBody: 'Will it be cold tonight?' },
           { ...context, agentId: 'frost-voice' }), undefined);
-        assert.equal(weatherReads, 14, 'Only frost-mind weather requests access the configured source');
+        assert.equal(weatherReads, 14, 'Only Frost weather requests access the configured source');
         weatherUnavailable = true;
         assert.match((await ingress({ cleanedBody: 'Will it be cold tonight?' }, context)).reply.text, /cannot check/);
         global.Date = originalDate;
@@ -1475,7 +1484,8 @@ async function main() {
       errorCode: 'probe_failed',
     },
   });
-  assert.equal(registeredHooks.filter(name => name === 'agent_end').length, 1, 'Only the voice-profile turn cleanup may observe agent_end; no completed turn may recreate retired activity boards');
+  assert.equal(registeredHooks.filter(name => name === 'agent_end').length, 0,
+    'The unified publisher must not register the retired voice-profile cleanup hook');
   const originalFetch = global.fetch;
 
   assert.strictEqual(actionTesting.safeWorkerId('openclaw:nas:snfx-board-publisher'),
@@ -1765,7 +1775,7 @@ async function main() {
     board_checksum: 'a'.repeat(64),
     item_id: 'follow-up-1',
     item_label: 'Send the agreed reminder',
-    agent_key: 'atlas',
+    agent_key: 'nexus',
     action_type: 'do_now',
     capability: 'message.send',
     action_payload: {
@@ -1815,16 +1825,16 @@ async function main() {
     workerId: 'openclaw:test:snfx-board-publisher',
     pollMs: 300000,
     spoolPath,
-    agentIds: ['atlas'],
+    agentIds: ['nexus'],
     execute: async ({ agentId, message }) => {
       executeCalls++;
-      assert.strictEqual(agentId, 'atlas');
+      assert.strictEqual(agentId, 'nexus');
       assert.match(message, /Operation: message\.send/);
       assert.match(message, /Authorization mode: execute/);
       assert.match(message, /Approved message target: Joris/);
       assert.match(
         message,
-        /Contract tools: \["web_search",.*"messaging_send",.*"knowledge_get_document"\]/
+        /Contract tools: \["nexus_brief_inspect",.*"messaging_send",.*"knowledge_get_document"\]/
       );
       return {
         text: '{"schemaVersion":1,"operation":"message.send","status":"completed","summary":"Sent once.","evidence":[{"messageId":"m1"}],"changes":["message sent"],"validation":["message read back"],"handoffs":[],"errors":[]}',
@@ -1874,7 +1884,7 @@ async function main() {
   assert.match(consumerSource, /await inspectChannels\(\["signal", "whatsapp"\]\)/);
   assert.match(consumerSource, /delivery_outcome_unknown/);
 
-  console.log('OpenClaw board publisher: 56 checks passed');
+  console.log('OpenClaw board publisher: 58 checks passed');
 }
 
 main().catch((error) => {

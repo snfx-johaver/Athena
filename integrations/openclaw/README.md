@@ -1,13 +1,16 @@
 # OpenClaw deployment integration
 
-ATHENA routes Chat and voice turns per-turn using the owner-approved
-[Frost Option B architecture](../../docs/frost-reference-architecture.md).
-One `frost` agent handles all non-template turns and delegates long or
-multi-step work to the six personas. The older `frost-core/` staged-rebuild candidate
-and its v4 guidance are historical, not current routing authority. Generation
-stages private config/skill assets but never activates a runtime or recreates
-jobs. Preserve private identity/voice guidance, existing native auth
-directories, board IDs and revisioned schedules.
+In the [Frost Option B architecture](../../docs/frost-reference-architecture.md),
+ATHENA routes every ingress with fixed rules: recognized fast paths use
+templates; everything else goes to the canonical `frost` agent. Frost answers
+directly with tools, widgets and voice, and spawns the six personas only for
+long or multi-step work. Talk binds to `frost`; FORGE always uses the explicit
+frontier model. The six-file native guidance set is packaged by
+`scripts/frost-install.cjs`. The older `frost-core/` v4 staging rehearsal is
+not the active runtime or guidance source. Generation stages private
+config/skill assets but never activates a runtime or recreates jobs. Preserve
+private identity/voice guidance, existing native auth directories, board IDs
+and revisioned schedules.
 
 New deployers and AI setup assistants should start with the
 [full-stack setup guide](../../docs/full-stack-setup.md) for service selection,
@@ -293,7 +296,7 @@ Those online pages are rolling documentation, not proof of pinned-version suppor
 ### Experience context and Code workspaces
 
 Chat/Agent/Quick are Athena presentation envelopes over one native Frost.
-Quick uses the main native identity and its managed worktree; Athena exposes
+Quick uses the canonical Frost identity and its managed worktree; Athena exposes
 only the stock uncommitted diff as a read-only Changes view. The Files editor,
 Preview bundler, Output view and their native file APIs are not part of the
 Athena Code experience. Deliver is a separate task flow to the existing FORGE
@@ -301,17 +304,18 @@ worker contract and OpenClaw's authenticated `gh` skill; Athena does not write
 to GitHub or create a native workspace for Deliver.
 
 `configure-frost-experiences.cjs` transforms a **resolved private configuration**
-without copying instance values into source. It preserves model selection,
-memory/Dreaming, grants, denials and approval policy. Its bounded defaults are:
-main-agent skills catalogue 7,000 characters, stock transcript compaction at
+without copying instance values into source. It preserves Frost model selection,
+memory/Dreaming, grants, denials and approval policy, requires Forge's explicit
+frontier model without fallbacks, and confines Code Mode to Forge. Its bounded defaults are:
+Frost skills catalogue 7,000 characters, stock transcript compaction at
 96 KiB, four preserved turns/4,096 recent tokens and a 6,000-character summary.
 The stock compact formatter retained all 43 inspected skills at this catalogue
 budget (6,009 rendered characters); this is not a universal catalogue guarantee.
 Existing tighter bounds remain tighter.
 
 The helper enables existing native tools-mode discovery with a three-result
-default, stock main-agent Code Mode catalogue access with 32 KiB result bounds,
-and main-agent `tools.fs.workspaceOnly`. Native Code Mode is lazy tool
+default, stock Forge Code Mode catalogue access with 32 KiB result bounds,
+and Frost/Forge `tools.fs.workspaceOnly`. Native Code Mode is lazy tool
 presentation, not the Athena Code experience or a second coding agent: normal
 tools remain available through the native catalogue, without loading every
 schema into ordinary chat. It does not authorize tools
@@ -716,12 +720,13 @@ privacy merely to validate installation.
 
 ## Staged Frost rebuild
 
-`frost-core/` supplies the fresh candidate identity, shared voice, contextual
-Council personas and isolated rehearsal generator. It does not transplant
-legacy policies, reset production or change unrelated site features.
-The private integration snapshot stays separate from active staging files.
-See [Frost reference architecture](../../docs/frost-reference-architecture.md) for current limitations,
-critical migration work and the approval-required production cutover.
+The `frost-core/` v4 staged-rebuild generator is legacy and is not used by the
+fresh installer. `scripts/frost-install.cjs` generates the canonical `frost`
+entry, six specialist entries and their workspaces from the execution
+contracts, while packaging only the exact six native guidance files. It does
+not activate a runtime, rewrite existing native state or recreate jobs. See
+[Frost reference architecture](../../docs/frost-reference-architecture.md) for
+migration limitations and approval requirements.
 
 ### Native response efficiency
 
@@ -1609,7 +1614,7 @@ OpenClaw source's `tool-search-runtime.ts`, `tool-search.ts` and
 
 ## Primary Frost native candidate (no live cutover)
 
-Frost is the identity/guidance of OpenClaw native `main`, not another agent
+Frost is the canonical OpenClaw native `frost` identity, not another agent
 service, planner, router or orchestration layer. `build-native-candidate.cjs`
 is offline configuration tooling: it creates a separate private candidate,
 never installs, restarts, applies configuration, copies prompts or executes
@@ -1629,22 +1634,26 @@ The output must not already exist. The pure API is
 It leaves input untouched, is idempotent, and preserves parent-provided fresh
 workspace/agentDir pointers. The measured schema is OpenClaw 2026.9.8
 build17c8d17: `agents.entries` is an object keyed by agent ID, **not**
-`agents.list`. `main` must already exist.
+`agents.list`. A `frost` entry must exist, a legacy `main` entry can be renamed,
+or a supported split configuration can be migrated as described below.
 
-The candidate preserves all identities, model/provider definitions (including
+The candidate preserves other identities and model/provider definitions (including
 existing native provider and GitHub Copilot runtime mappings), auth profiles, MCP
 connections, Signal/WhatsApp channels, plugin configuration/credentials and
 native transport settings. It preserves native tool profiles,
 allow/alsoAllow/deny/provider/sender controls and subagent allowlists. Without
 a configured profile it defaults to native `tools.profile: "full"`; enabled
 plugins do not automatically acquire optional-tool grants. It makes
-`main` the native default agent id (legacy `default` markers are removed because
+`frost` the native system and Talk agent id (legacy `default` markers are removed because
 installed OpenClaw rejects them under explicit ownership) and retains
 `agents.ownership: "explicit"`. It does not create wildcard worker grants.
 Workers are exceptional, not a prerequisite for crossing a domain boundary.
 Native shell host/sandbox, exec approval and elevated settings are preserved,
 not replaced with an assistant-imposed ask-always or read-only posture. Existing
 native exec-approval persistence is separate and must also be qualified.
+The global native tool policy denies the stock `voice_call` tool while the
+reviewed Calls widget continues through its authenticated Gateway operation.
+Other execution surfaces and existing live sessions still require qualification.
 
 Microsoft Graph policies remain unchanged: catalogue enablement must not union
 one persona's grants into other identities. Candidate generation preserves
@@ -1652,15 +1661,44 @@ each service's exact per-agent Graph policy; no cross-identity grant-union
 helper is provided. GitHub, M365, messaging and device integrations are not
 read-only products merely because an acceptance check exercises only reads.
 
+For the retired split, the offline candidate accepts exactly `frost-mind`,
+`frost-voice` and the six persona entries, with the six-persona spawn allowlist,
+`llama`-provider Qwen3.8-27B without fallback, Forge on the explicit frontier
+model without fallback, and a tool-denied, memory-disabled voice agent. It
+retains the mind's workspace, agent directory, model and tool policy as Frost,
+maps explicit split channel bindings and the known active-memory agent list,
+maps the known Voice Call owner and per-number `frost-mind` owners to Frost
+without changing inbound admission, and bounds subagent concurrency and depth
+to one. Other explicit call owners require review. A missing agent, conflicting
+identity, unexpected Talk/system binding, nontrivial voice authority, changed
+model, ambiguous policy or other unresolved retired-agent reference is rejected
+instead of guessed. The source and external workspace files are never modified.
+The stock bounds live under `agents.defaults.subagents`; per-agent configuration
+retains the six-persona allowlist and explicit agent-ID requirement.
+
+This is a **candidate, not a complete installation migration**. Preserving the
+old tool policies can leave Frost's direct HA access or NEXUS's communication
+grants absent; no privileges are silently added. Before any separately approved
+apply, qualify the candidate against the installed OpenClaw schema and actual
+private configuration and local provider endpoint, review those grants, provision the exact Option B
+workspace guidance without overwriting private data, and reconcile existing
+sessions, credentials, schedules and agent-specific state. The old voice
+workspace, provider and assets are not deleted by this tool. No live cutover or
+receipt-backed calls are implied by a successful candidate.
+Qualify Frost call-session ownership and requester-report delivery on the
+installed stock runtime before a live switch; the offline candidate and widget
+fixtures do not establish this behavior. Stock requester delivery can target a
+replacement session generation; moving call ownership to NEXUS remains deferred.
+
 ### Skills and capability composition
 
-The Athena image carries `frost-core/`, its candidate builder, guidance-sync
-helper, and the FORGE/GRID contracts under `/app/integrations/openclaw/` on both
-fresh installs and app upgrades. This is delivery of reusable configuration and
-policy sources, not a live Gateway configuration apply. Private native state,
-credentials and generated snapshots stay outside the image. Existing native
-configuration is changed only through a separately qualified guarded migration;
-an app restart never overwrites OpenClaw workspaces, grants, memory or schedules.
+The Athena image still contains legacy `frost-core/` code and historical tests
+under `/app/integrations/openclaw/`; the fresh native installer does not load
+that staged-rebuild generator. It packages the native guidance and selected
+extensions directly. Private native state, credentials and generated snapshots
+stay outside the image. Existing native configuration is changed only through
+a separately qualified guarded migration; an app restart never overwrites
+OpenClaw workspaces, grants, memory or schedules.
 
 Native Tool Search defaults to enabled `tools` mode only where no explicit
 setting exists. Existing disabled discovery, directory mode, limits, MCP
@@ -1798,13 +1836,12 @@ surfaces separately, and obtain owner approval before any live cutover.
 
 ### Reusable defaults and private local guidance
 
-Repository `frost-core/guidance/FROST.md`, `VOICE.md`, personas and ENVOY
-instructions contain reusable architecture/methods, not a particular user's
-name, signature, employer alignment, newsletter format or personal voice.
-Personal identity and communication preferences belong in the installation's
-existing Admin-backed user settings or explicit untracked native deployment
-inputs. These builders do not read Admin tables, introduce a prompt loader or
-deploy anything.
+The active native workspace guidance is the exact six-file set under
+`native-guidance/`; the legacy `frost-core/guidance/` projection is not loaded
+by the fresh installer. Personal identity and communication preferences belong
+in the installation's existing Admin-backed user settings or explicit
+untracked native deployment inputs. These builders do not read Admin tables,
+introduce a prompt loader or deploy anything.
 
 `createStage(source, { guidance })` accepts a complete object with exactly
 `'FROST.md'` and `'VOICE.md'` string values. Both files must be nonempty, valid

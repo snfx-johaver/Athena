@@ -56,7 +56,7 @@ async function main() {
   let busy = false, semanticAvailable = true, semanticEngine = 'pgvector', discoverySettings = { backgroundAI: 'auto' };
   let afterSemanticSearch = () => {};
   const existing = [];
-  let binding = { agentId: 'main', sessionKey: 'fixture', runId: randomUUID() };
+  let binding = { agentId: 'keeper', sessionKey: 'fixture', runId: randomUUID() };
   const extensions = {
     search: async (_owner, input) => {
       if (!semanticAvailable) throw new Error('fixture embedding provider unavailable');
@@ -665,7 +665,7 @@ async function main() {
     let manualRecords = [], manualQuote = '', manualExecutions = 0;
     const manualRun = await service.runManual(owner, async ({ runId, onLifecycleEvent }) => {
       manualExecutions++;
-      const manualBinding = { agentId: 'main', sessionKey: 'fixture', runId };
+      const manualBinding = { agentId: 'keeper', sessionKey: 'fixture', runId };
       const batch = await service.next(owner, manualBinding);
       assert.equal(batch.status, 'ready', JSON.stringify({ batch, manual: await service.manualRun(owner, runId) }));
       assert(batch.records.length <= 4);
@@ -684,7 +684,7 @@ async function main() {
       ] };
       const endpoint = 'https://snfx.invalid/api/frost/keeper-native';
       const sessionId = 'manual-binding-fixture';
-      const context = { agentId: 'main', sessionKey: 'fixture', sessionId,
+      const context = { agentId: 'keeper', sessionKey: 'fixture', sessionId,
         assertInvocationCurrent() {}, getRuntimeConfig: () => ({ plugins: { entries: {
           'snfx-keeper-native': { enabled: true, config: { endpoint } },
         } } }) };
@@ -743,7 +743,7 @@ async function main() {
       manualRecords, manualQuote, evidence: manualRun.candidate_records[0].evidence,
     })}`);
     assert.equal((await service.status(owner)).background_ai, 'off', 'manual execution leaves the saved Background AI setting Off');
-    assert.equal((await service.next(owner, { agentId: 'main', sessionKey: 'fixture', runId: manualRun.run_id })).status,
+    assert.equal((await service.next(owner, { agentId: 'keeper', sessionKey: 'fixture', runId: manualRun.run_id })).status,
       'disabled', 'a completed manual run cannot claim a second batch');
     assert((await service.status(owner)).pending_source_work > 0, 'the bounded run leaves remaining backlog untouched');
     assert.equal((await service.prepare(owner)).evaluated, 0, 'source-only preparation remains idempotent');
@@ -760,7 +760,7 @@ async function main() {
       [staleOwner, staleIds[index], index]);
     }
     const staleRun = await service.runManual(staleOwner, async ({ runId, onLifecycleEvent }) => {
-      const staleBinding = { agentId: 'main', sessionKey: 'stale-fixture', runId };
+      const staleBinding = { agentId: 'keeper', sessionKey: 'stale-fixture', runId };
       const batch = await service.next(staleOwner, staleBinding);
       assert.equal(batch.status, 'ready');
       assert.deepEqual(batch.records.map(record => record.record_id), staleIds.slice(0, 2));
@@ -795,7 +795,7 @@ async function main() {
     await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
       VALUES($1,'document',$2,'obsolete',now(),'pending')`, [emptyOwner, staleIds[3]]);
     const emptyRun = await service.runManual(emptyOwner, async ({ runId }) => {
-      const batch = await service.next(emptyOwner, { agentId: 'main', sessionKey: 'empty-fixture', runId });
+      const batch = await service.next(emptyOwner, { agentId: 'keeper', sessionKey: 'empty-fixture', runId });
       assert.deepEqual(batch, { status: 'idle', reason: 'no_eligible_work_in_batch' });
       return { ok: true, nativeSubmission: { state: 'terminal' } };
     });
@@ -808,7 +808,7 @@ async function main() {
       VALUES($1,'document',$2,'obsolete',now(),'pending')`, [zeroOwner, staleIds[0]]);
     let zeroBinding;
     const zeroRun = await service.runManual(zeroOwner, async ({ runId }) => {
-      zeroBinding = { agentId: 'main', sessionKey: 'zero-fixture', runId };
+      zeroBinding = { agentId: 'keeper', sessionKey: 'zero-fixture', runId };
       return { ok: true, nativeSubmission: { state: 'terminal' } };
     });
     assert.equal(zeroRun.status, 'uncertain');
@@ -852,7 +852,7 @@ async function main() {
       }, isInteractiveBusy: async () => false, onError: (error, context) => errors.push(context),
       onDiagnostic: event => diagnosticEvents.push(event) });
     const aborted = await abortService.runManual(abortOwner, async ({ runId, onLifecycleEvent }) => {
-      const currentBinding = { agentId: 'main', sessionKey: 'abort-fixture', runId };
+      const currentBinding = { agentId: 'keeper', sessionKey: 'abort-fixture', runId };
       const batch = await abortService.next(abortOwner, currentBinding);
       remainingSettings = 3;
       await assert.rejects(abortService.complete(abortOwner, currentBinding,
@@ -915,7 +915,7 @@ async function main() {
       readSettings: () => discoverySettings, isInteractiveBusy: async () => false,
       onError: (error, context) => errors.push(context) });
     const late = await racingService.runManual(lateOwner, async ({ runId, onLifecycleEvent }) => {
-      const currentBinding = { agentId: 'main', sessionKey: 'late-fixture', runId };
+      const currentBinding = { agentId: 'keeper', sessionKey: 'late-fixture', runId };
       const batch = await racingService.next(lateOwner, currentBinding);
       abortOnCommit = true;
       await racingService.complete(lateOwner, currentBinding,
@@ -935,7 +935,7 @@ async function main() {
     await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
       VALUES($1,'document',$2,'obsolete',now(),'pending')`, [failureOwner, staleIds[0]]);
     const failedRun = await service.runManual(failureOwner, async ({ runId, onLifecycleEvent }) => {
-      const failedBinding = { agentId: 'main', sessionKey: 'failure-fixture', runId };
+      const failedBinding = { agentId: 'keeper', sessionKey: 'failure-fixture', runId };
       assert.equal((await service.next(failureOwner, failedBinding)).status, 'ready');
       assert.equal((await service.next(failureOwner, { ...failedBinding, toolCallId: 'another-call' })).status, 'disabled');
       for (let i = 0; i < 2; i++) {
