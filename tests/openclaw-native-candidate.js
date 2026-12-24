@@ -243,8 +243,8 @@ assert.deepEqual(migrated.bindings.map(binding => binding.match), split.bindings
 assert.deepEqual(migrated.plugins.entries['active-memory'].config, { agents: ['frost'], mode: 'existing' });
 assert.deepEqual(migrated.plugins.entries['voice-call'], {
   ...split.plugins.entries['voice-call'],
-  config: { ...split.plugins.entries['voice-call'].config, agentId: 'nexus',
-    numbers: { '+15550000002': { inboundGreeting: 'fixture', agentId: 'nexus' } } },
+  config: { ...split.plugins.entries['voice-call'].config, agentId: 'frost',
+    numbers: { '+15550000002': { inboundGreeting: 'fixture', agentId: 'frost' } } },
 }, 'Only documented call owners change; inbound restrictions and other per-number settings remain untouched');
 for (const key of ['auth', 'models', 'channels', 'mcp']) assert.deepEqual(migrated[key], split[key]);
 assert.deepEqual(migrated.agents.entries.frost.tools, split.agents.entries['frost-mind'].tools,
@@ -291,8 +291,10 @@ for (const mutate of [
   x => { x.plugins.entries.other = { config: { agents: { 'frost-mind': { allow: ['write'] } } } }; },
   x => { x.plugins.entries.other = { config: { sessionKey: 'agent:frost-mind:fixture' } }; },
   x => { x.plugins.entries['voice-call'].config.agentId = 'grid'; },
+  x => { x.plugins.entries['voice-call'].config.agentId = 'nexus'; },
   x => { delete x.plugins.entries['voice-call'].config.agentId; },
   x => { x.plugins.entries['voice-call'].config.numbers['+15550000002'].agentId = 'grid'; },
+  x => { x.plugins.entries['voice-call'].config.numbers['+15550000002'].agentId = 'nexus'; },
 ]) {
   const ambiguous = structuredClone(split);
   mutate(ambiguous);

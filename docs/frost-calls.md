@@ -51,15 +51,16 @@ The widget's direct start uses the prepared call UUID as its action identity;
 it is not a native model-tool invocation or an approval from a native question.
 An authenticated administrator explicitly starts the reviewed revision; the
 Gateway and effects ledger still enforce ownership and no automatic redial.
-NEXUS is the intended owner for new native calls. **NEXUS starts are held**:
-the pinned stock Voice Call runtime resolves the requester session generation
-at delivery, not initiation, so it may deliver a report to a replacement
-conversation. Do not remove the hold until delivery is bound to the original
-generation on the installed stock runtime. The Frost widget remains bound to
-its authenticated Frost conversation and exact native session generation.
-Administrator retained history includes Frost and legacy `frost-mind` records
-without changing their ownership; those records are read-only in that view.
-An unavailable original session does not authorize reading a replacement.
+For this cutover, Frost remains the Voice Call owner. NEXUS ownership is deferred;
+NEXUS starts remain held until a generation-safe report path is available.
+The pinned stock runtime resolves the requester session generation at delivery,
+not initiation, so even Frost-owned calls may deliver a report to a replacement
+conversation. The widget's exact-generation checks do not prevent that stock
+delivery risk. The Frost widget remains bound to its authenticated Frost
+conversation and exact native session generation. Administrator retained history
+includes legacy `frost-mind` records without changing their ownership; those
+records are read-only in that view. An unavailable original session does not
+authorize reading a replacement through the history view.
 If the origin or call owner changes before dispatch, the reserved action remains
 uncertain and must be reconciled, never automatically retried.
 
@@ -103,7 +104,7 @@ OpenClaw. Do not force-install an incompatible plugin or fork core.
    rules. Realtime's bound `openclaw_end_call` remains independent of that
    general tool.
 4. **Merge**, never replace, `config/frost-calls.patch.json` into the private
-   OpenClaw configuration. Set its agent ID to **NEXUS** and review each
+   OpenClaw configuration. Set its agent ID to **Frost** and review each
    per-number inbound route without widening the existing inbound policy or
    allowlist. Keep NEXUS's normal tool policy. Set the plugin's `responseModel` to an existing
    frontier model when the agent's general default is a local model. In the

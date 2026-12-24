@@ -502,12 +502,12 @@ test('Calls widget binds NEXUS conversation operations to the configured native 
     identity: { agentId: 'nexus', sessionKey, sessionId }, operation: 'start', id: callId, revision,
   });
 });
-test('external Calls tool prepares through caller-bound SDK admission and cannot start a call', async () => {
+test('Frost widget starts through operator admission while the model tool cannot start a call', async () => {
   const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'frost-session' };
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
-  const f = fixture({ identity, callOwner: 'nexus' }); let factory, execute, getReadiness;
+  const f = fixture({ identity, callOwner: 'frost' }); let factory, execute, getReadiness;
   const originalFetch = globalThis.fetch;
   const effectRows = new Map();
   globalThis.fetch = async (_target, options) => {
@@ -526,7 +526,9 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   let current = true, retiredSession = false, retireDuringRead = false;
   const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
     'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation', source)(value => value,
-    () => { throw new Error('authenticated RPC-only dispatcher called from a tool'); },
+    async (method, params) => ({ ok: true, payload: method === 'sessions.describe'
+      ? { session: { key: params.key, sessionId: retiredSession ? 'retired' : identity.sessionId } }
+      : await f.engineRpc(method, params) }),
     async () => ({ provider: {} }), () => false, requests,
     require('../integrations/openclaw/snfx-calls/engine.cjs'), async (method, options, params, authority) => {
       calls.push(method);
@@ -581,6 +583,44 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   await assert.rejects(tool.execute('fixture-extra', { operation: 'snapshot', request }), /only prepare or inspect/);
   assert.equal(f.initiations(), 0);
   assert.ok(!calls.includes('voicecall.initiate'));
+  config.plugins.entries['voice-call'].config.agentId = 'frost';
+  await getReadiness({ respond(ok, result) { assert.equal(ok, true); readiness = result; } });
+  assert.equal(readiness.ready, true);
+  const conversationId = randomUUID();
+  const router = createFrostCallsRouter({
+    enabled: () => true,
+    readConversation: async (owner, id) => {
+      assert.equal(owner, 'owner'); assert.equal(id, conversationId);
+      return { mode: 'agent', provider: 'openclaw', native_agent_id: identity.agentId,
+        native_session_key: identity.sessionKey, native_session_id: identity.sessionId };
+    },
+    connect: async () => ({
+      methods: ['sessions.describe', 'snfx.calls.execute'],
+      async request(method, params) {
+        if (method === 'sessions.describe') return { session: { key: params.key, sessionId: identity.sessionId } };
+        return new Promise((resolve, reject) => {
+          void execute({ params, client: { connect: { role: 'operator', scopes: ['operator.write'] } },
+            hasCurrentClientAuthority: () => true,
+            respond(ok, payload, error) { if (ok) resolve(payload); else reject(new Error(error.message)); } });
+        });
+      },
+      async stop() {},
+    }),
+    onError() {},
+  });
+  const route = body => new Promise((resolve, reject) => {
+    const res = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; },
+      json(value) { resolve({ status: this.statusCode, body: value }); } };
+    router.handle({ method: 'POST', url: '/', session: { username: 'owner' }, body: { conversationId, ...body } }, res,
+      error => reject(error || new Error('The Calls route did not respond')));
+  });
+  const prepared = await route({ operation: 'prepare', request });
+  assert.equal(prepared.status, 200);
+  const started = await route({ operation: 'start', id: prepared.body.id, revision: prepared.body.revision });
+  assert.equal(started.status, 200);
+  assert.equal(started.body.callId, f.callId);
+  assert.equal(f.initiations(), 1);
+  assert.equal([...effectRows.values()].find(effect => effect.action_id === prepared.body.id)?.state, 'attempting');
   const controller = new AbortController(); controller.abort();
   const beforeAbort = calls.length;
   await assert.rejects(tool.execute('fixture-aborted', { operation: 'prepare', request }, controller.signal), { name: 'AbortError' });

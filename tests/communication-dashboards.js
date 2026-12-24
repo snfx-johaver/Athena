@@ -169,6 +169,25 @@ test('NEXUS administrator can read Frost and legacy origins without acquiring th
   assert.equal(JSON.stringify([...f.rows]), before);
   assert.deepEqual(f.effects, []);
 });
+test('Frost administrator retains legacy call history without acquiring its action or removal authority', async () => {
+  const frost = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: randomUUID() };
+  const legacy = { agentId: 'frost-mind', sessionKey: 'agent:frost-mind:fixture', sessionId: randomUUID() };
+  const other = { agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: randomUUID() };
+  const f = engineFixture({ identity: frost });
+  const own = await f.engine.prepare(request, frost);
+  const previous = await f.engine.prepare(request, legacy);
+  const excluded = await f.engine.prepare(request, other);
+  const before = JSON.stringify([...f.rows]);
+  const list = await f.engine.retainedHistory();
+  assert.deepEqual(new Set(list.calls.map(row => row.id)), new Set([own.id, previous.id]));
+  assert.equal(projectCallHistoryReceipt('list', list), list);
+  assert.equal((await f.engine.retainedDetail(previous.id)).call.origin.sessionId, legacy.sessionId);
+  await assert.rejects(f.engine.retainedDetail(excluded.id), /not found/);
+  await assert.rejects(f.engine.start(previous.id, previous.revision, frost), /not found/);
+  await assert.rejects(f.engine.removeHistory([{ id: previous.id, revision: previous.revision }]), /not found/);
+  assert.equal(JSON.stringify([...f.rows]), before);
+  assert.deepEqual(f.effects, []);
+});
 test('administrator detail is read-only and refuses transcript substitution for retired source generations', async () => {
   const f = engineFixture(), brief = await f.engine.prepare(request, identity);
   await f.engine.start(brief.id, brief.revision, identity); f.setState('completed');
@@ -295,6 +314,50 @@ test('native retained-history methods require current administrator scopes and c
   f.store.entries = async () => { const result = await entries(); current = false; return result; };
   assert.equal((await invoke('snfx.calls.history', scopes, { operation: 'list' })).ok, false);
   assert.equal(f.rows.size, 1); assert.deepEqual(f.effects, []);
+});
+test('Frost native history reads only the exact legacy session generation', async () => {
+  const frost = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: randomUUID() };
+  const legacy = { agentId: 'frost-mind', sessionKey: 'agent:frost-mind:fixture', sessionId: randomUUID() };
+  const f = engineFixture({ identity: frost }), methods = new Map();
+  const brief = await f.engine.prepare(request, legacy);
+  Object.assign(f.rows.get(brief.id), { phase: 'started', callId: f.callId });
+  let currentSession = legacy.sessionId, historyReads = 0;
+  const source = fs.readFileSync(path.join(root, 'integrations', 'openclaw', 'snfx-calls', 'index.mjs'), 'utf8')
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
+  const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'requests', 'engines', source)(value => value,
+    async (method, params) => {
+      if (method === 'sessions.describe') return { ok: true, payload: { session: { key: params.key, sessionId: currentSession } } };
+      if (method === 'voicecall.status') return { ok: true, payload: { found: true,
+        call: { callId: f.callId, state: 'completed', startedAt: 1, endedAt: 2 } } };
+      if (method === 'chat.history') {
+        historyReads++;
+        return { ok: true, payload: { sessionKey: legacy.sessionKey, sessionId: legacy.sessionId, hasMore: false,
+          messages: [{ role: 'assistant', provider: 'openclaw', model: 'voice-call',
+            content: `Voice call ${f.callId}\nOutcome: completed\n\nTranscript:\nCallee: Confirmed.` }] } };
+      }
+      throw new Error(`Unexpected RPC ${method}`);
+    }, require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine });
+  plugin.register({ pluginConfig: {}, logger: { warn() {} }, on() {}, registerTool() {},
+    registerGatewayMethod(name, handler) { methods.set(name, handler); },
+    runtime: { config: { current: () => ({ plugins: { entries: { 'voice-call': { config: { agentId: 'frost' } } } } }) },
+      state: { openKeyedStoreV2(_options, authority) { authority.assertCurrent(); return f.store; } } } });
+  const detail = async () => {
+    let response;
+    await methods.get('snfx.calls.history')({ params: { operation: 'detail', id: brief.id },
+      client: { connect: { role: 'operator', scopes: ['operator.read', 'operator.admin'] } },
+      hasCurrentClientAuthority: () => true, respond(ok, payload) { response = { ok, payload }; } });
+    return response;
+  };
+  const original = await detail();
+  assert.equal(original.ok, true);
+  assert.deepEqual(original.payload.call.transcript, ['Callee: Confirmed.']);
+  assert.equal(projectCallHistoryReceipt('detail', original.payload), original.payload);
+  currentSession = randomUUID();
+  const rebound = await detail();
+  assert.equal(rebound.ok, true);
+  assert.deepEqual(rebound.payload.call.transcript, []);
+  assert.equal(rebound.payload.call.transcriptComplete, false);
+  assert.equal(historyReads, 1, 'A replacement generation must not be read');
 });
 test('provider evidence gateway requires live admin read authority before and after the provider read', async () => {
   const methods = new Map(), id = randomUUID(), sid = `CA${'a'.repeat(32)}`;
