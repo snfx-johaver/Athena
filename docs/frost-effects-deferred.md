@@ -98,13 +98,18 @@ claims a single-use receipt with an attempting ledger row. Staging, approval and
 claiming fail closed without a server-side origin verifier. Native
 `allow-once` decisions and scoped plugin credentials are not app approvals.
 
+The Activity panel can display the complete stored action, owner, origin and
+brief hash for a pending intent. Approval is disabled unless the server verifies
+that intent's origin, and the server repeats that verification on decision.
+An uncertain response requires an explicit refresh and is never resent.
 No stock proof of the originating root run and child run was established, so
-no verifier is configured and there is no intent producer or approval UI yet.
+no verifier is configured and there is no production intent producer.
 The existing call and messaging paths have not been converted to this receipt
 contract; their existing behavior must not be interpreted as satisfying it.
 Do not enable NEXUS effects using these components until the exact provenance,
-current authority and dispatch boundary are independently verified. Calls also
-remain blocked where report delivery to the original session is unverified.
+current authority, complete tool-specific action schema and dispatch boundary
+are independently verified. Calls also remain blocked where report delivery
+to the original session is unverified.
 
 The effects test includes an opt-in two-connection PostgreSQL receipt race.
 It requires the existing disposable test database configuration and a database

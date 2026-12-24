@@ -188,7 +188,17 @@ async function checkApprovalReceipts() {
     const staged = await store.stage({ session, tool: 'messaging.send', action, origin });
     const listing = await (await fetch(url)).json();
     assert.deepEqual(listing.intents[0].action, action);
+    assert.deepEqual(listing.intents[0].origin, origin);
+    assert.deepEqual(listing.intents[0].owner, { id: session.userId.slice(6), username: 'owner', credentialVersion: 3 });
+    assert.equal(listing.intents[0].canApprove, true);
     assert.equal(listing.intents[0].briefHash, staged.brief_hash);
+    assert.equal((await disabled.pending(session))[0].canApprove, false);
+    await assert.rejects(disabled.decide(session, { id: staged.id, briefHash: staged.brief_hash, decision: 'approve' }),
+      { code: 'approval-origin-unverified' });
+    validOrigin = false;
+    assert.equal((await (await fetch(url)).json()).intents[0].canApprove, false);
+    assert.equal((await decision(staged.id, { briefHash: staged.brief_hash, decision: 'approve' })).status, 503);
+    validOrigin = true;
     actor = { ...session, credentialVersion: 2 };
     assert.equal((await fetch(url)).status, 403);
     actor = session;
@@ -235,6 +245,101 @@ async function checkApprovalReceipts() {
     await assert.rejects(store.claim({ session, id: approvedExpired.id, tool: 'twilio.call', action, origin }),
       { code: 'approval-receipt-unavailable' });
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
+}
+
+async function checkApprovalReceiptView() {
+  const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+  const { document, globals, load } = fixtureDom();
+  globals.window.snfxCsrfToken = () => 'test-csrf';
+  const host = document.createElement('main');
+  document.body.append(host);
+  const { createApprovalReceiptView } = load('approvalReceiptView.js', ['createApprovalReceiptView']);
+  let scope = 'a'.repeat(64), outcome = 'uncertain', intent = {
+    id: '00000000-0000-4000-8000-000000000101', briefHash: 'b'.repeat(64),
+    tool: 'messaging.send', action: { message: '<img src=x> \u202e', recipient: 'fixture' },
+    origin: { conversationId: 'original', child: { runId: 'run' } },
+    owner: { id: 'owner-id', username: 'owner', credentialVersion: 3 },
+    expiresAt: new Date(Date.now() + 60000).toISOString(), canApprove: false,
+  };
+  const requests = [];
+  const fetcher = async (url, init) => {
+    requests.push({ url, ...init });
+    if (init.method === 'POST') {
+      if (outcome === 'uncertain') throw new Error('response lost');
+      return new Response(JSON.stringify({ id: intent.id, decision: 'approve' }));
+    }
+    return new Response(JSON.stringify({ intents: [intent] }));
+  };
+  const view = createApprovalReceiptView(host, { accountScope: () => scope, fetch: fetcher });
+  const button = name => host.querySelectorAll('button').find(item => item.textContent === name);
+  await view.refresh();
+  assert.equal(button('Approve').disabled, true, 'An unverified origin must not offer approval');
+  assert.match(host.textContent, /Approval unavailable/);
+  assert.match(host.textContent, /<img src=x> \\u202e/);
+  assert.equal(host.querySelector('img'), null);
+  assert.match(host.textContent, /"conversationId": "original"/);
+  assert.match(host.textContent, /"credentialVersion": 3/);
+  assert.match(host.textContent, new RegExp(intent.briefHash));
+  button('Approve').fire('click');
+  assert.equal(requests.filter(item => item.method === 'POST').length, 0);
+
+  intent = { ...intent, canApprove: true };
+  await view.refresh();
+  button('Approve').fire('click');
+  button('Approve').fire('click');
+  await settle();
+  const posts = requests.filter(item => item.method === 'POST');
+  assert.equal(posts.length, 1, 'A pending decision is never sent twice');
+  assert.deepEqual(JSON.parse(posts[0].body), { briefHash: intent.briefHash, decision: 'approve' });
+  assert.equal(posts[0].headers['X-CSRF-Token'], 'test-csrf');
+  assert.match(host.textContent, /Decision not confirmed/);
+  const before = requests.length;
+  await view.refresh();
+  assert.equal(requests.length, before, 'Uncertain decisions cannot be automatically refreshed or resent');
+  outcome = 'confirmed';
+  button('Refresh approvals').fire('click');
+  await settle();
+  button('Approve').fire('click');
+  await settle();
+  assert.match(host.textContent, /Decision recorded.*does not confirm/);
+  assert.equal(requests.filter(item => item.method === 'POST').length, 2);
+
+  intent = { ...intent, expiresAt: new Date(Date.now() - 1000).toISOString() };
+  await view.refresh();
+  button('Approve').fire('click');
+  await settle();
+  assert.match(host.textContent, /expired/);
+  assert.equal(requests.filter(item => item.method === 'POST').length, 2);
+  scope = 'c'.repeat(64);
+  view.clear();
+  assert.equal(host.hidden, true);
+  assert.doesNotMatch(host.textContent, /fixture/);
+
+  let release;
+  const delayedHost = document.createElement('main');
+  document.body.append(delayedHost);
+  const delayed = createApprovalReceiptView(delayedHost, { accountScope: () => scope,
+    fetch: () => new Promise(resolve => { release = resolve; }) });
+  const pending = delayed.refresh();
+  scope = 'd'.repeat(64);
+  delayed.clear();
+  release(new Response(JSON.stringify({ intents: [{ ...intent, canApprove: true }] })));
+  await pending;
+  assert.equal(delayedHost.hidden, true, 'An old account response cannot restore approval details');
+  assert.doesNotMatch(delayedHost.textContent, /fixture/);
+
+  intent = { ...intent, expiresAt: new Date(Date.now() + 60000).toISOString() };
+  await view.refresh();
+  let releaseCsrf;
+  globals.window.snfxRefreshCsrfToken = () => new Promise(resolve => { releaseCsrf = resolve; });
+  button('Approve').fire('click');
+  scope = 'e'.repeat(64);
+  view.clear();
+  releaseCsrf('test-csrf');
+  await settle();
+  assert.equal(requests.filter(item => item.method === 'POST').length, 2,
+    'An account transition during CSRF refresh must not send a decision');
+  assert.equal(host.hidden, true);
 }
 
 async function checkApprovalReceiptPostgresRace() {
@@ -331,6 +436,7 @@ async function checkApprovalReceiptPostgresRace() {
 async function main() {
   await checkLegacyUpgrade();
   await checkApprovalReceipts();
+  await checkApprovalReceiptView();
   await checkApprovalReceiptPostgresRace();
   const todoRow = { action_id: '00000000-0000-4000-8000-000000000121', idempotency_key: 'todo-action',
     task_id: 'todo-native:list-one:task-one', tool: 'microsoft.todo.native' };

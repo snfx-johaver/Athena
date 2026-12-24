@@ -1176,6 +1176,12 @@
   color: var(--muted);
 }
 
+.frost-receipt-brief {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .frost-cc-task-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
