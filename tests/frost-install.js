@@ -45,7 +45,12 @@ try {
   assert.equal(config.agents.defaults.systemAgent.agentId, 'frost');
   assert.equal(config.talk.agentId, 'frost');
   assert.deepEqual(Object.keys(config.agents.entries), ['frost', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
-  assert.deepEqual(config.agents.entries.frost.subagents.allowAgents, ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
+  assert.deepEqual(config.agents.entries.frost.subagents, {
+    allowAgents: ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'], requireAgentId: true,
+  });
+  assert.deepEqual(config.agents.defaults.subagents, {
+    maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true,
+  });
   assert.deepEqual(config.agents.entries.frost.model, { primary: 'fixture/model', fallbacks: [] });
   for (const id of ['grid', 'hearth', 'atlas', 'nexus', 'keeper']) {
     assert.equal(config.agents.entries[id].model, undefined, id);
@@ -68,6 +73,7 @@ try {
   assert.equal(config.agents.defaults.tools, undefined);
   assert.equal(config.agents.defaults.elevatedDefault, undefined);
   assert.equal(config.tools.profile, 'full');
+  assert.deepEqual(config.tools.deny, ['voice_call']);
   assert.deepEqual(config.tools.toolSearch, {
     enabled: true,
     mode: 'tools',

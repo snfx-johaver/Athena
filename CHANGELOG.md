@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.139.0](https://github.com/snfx-johaver/Athena/compare/v5.138.1...v5.139.0) (2026-12-24)
+
+
+### Added
+
+* ledger native Microsoft To Do mutations ([#948](https://github.com/snfx-johaver/Athena/issues/948)) ([74a8c0b](https://github.com/snfx-johaver/Athena/commit/74a8c0b5292548996832a7ddce9f395c3b98eecc))
+
 ## [5.138.1](https://github.com/snfx-johaver/Athena/compare/v5.138.0...v5.138.1) (2026-12-23)
 
 

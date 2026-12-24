@@ -5,7 +5,7 @@ export function mountEffectsAdmin(host, options) {
   const summary = doc.createElement('summary');
   summary.textContent = 'Effect ledger and scoped credentials';
   const explanation = doc.createElement('p');
-  explanation.textContent = 'Locked effects may still be running. Verify provider state and that execution has stopped before resolving. A manual decision is logged and never resends an effect. Use separate private credentials for calls and messaging; the widget bridge key cannot write this ledger.';
+  explanation.textContent = 'Locked effects may still be running. Verify provider state and that execution has stopped before resolving. A manual decision is logged and never resends an effect. Use separate private credentials for calls, messaging and the legacy To Do plugin; the widget bridge key cannot write this ledger.';
   const status = doc.createElement('p');
   status.setAttribute('role', 'status');
   const list = doc.createElement('div');
@@ -26,7 +26,7 @@ export function mountEffectsAdmin(host, options) {
     if (!response.ok) throw new Error(data.error || 'Effect operation was not confirmed.');
     return data;
   }
-  for (const scope of ['calls', 'messaging']) {
+  for (const scope of ['calls', 'messaging', 'todo']) {
     const form = doc.createElement('form');
     const label = doc.createElement('label');
     const confirmation = doc.createElement('input');

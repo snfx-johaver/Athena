@@ -308,7 +308,7 @@ export function createCallsWidget(options = {}) {
     ask.disabled = busy || !conversation().id || ownerUnavailable;
     manual.disabled = busy || !conversation().id || ownerUnavailable;
     const start = current.querySelector('[data-call-start]');
-    if (start) start.disabled = true;
+    if (start) start.disabled = busy || pending || !ready?.ready || !conversation().id || ownerUnavailable;
     removeAll.disabled = busy || pending || !calls.some(eligible);
     scopeSelect.disabled = busy || pending;
     previous.disabled = busy || pending || !historyCursors.length;
@@ -449,10 +449,8 @@ export function createCallsWidget(options = {}) {
           if (!call.ledger) controls.append(button('Edit brief', () => edit(call.request)));
           const start = button('Start call', () => void mutate('start', { id: call.id, revision: call.revision }), 'is-primary');
           start.setAttribute('data-call-start', 'true');
-          start.disabled = true;
-          start.title = 'Call initiation is disabled until app approval and durable effect receipts are available.';
+          start.disabled = busy || pending || !ready?.ready || !conversation().id || ownerUnavailable;
           controls.append(start); card.append(controls);
-          card.append(node('small', '', 'Call initiation is unavailable until app approval and durable effects-ledger receipts are connected.'));
         } else if (!call.error) {
           card.append(node('p', 'frost-calls-error', 'This call action is already recorded in the ledger. Do not retry; prepare a new brief instead.'));
         }

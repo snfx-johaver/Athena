@@ -136,8 +136,13 @@ function signInFailure(data) {
   if (data?.error === 'expired_token') return 'microsoft-sign-in-expired';
   return 'microsoft-sign-in-failed';
 }
-function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.now,
+function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.now, effects = null, requireEffects = false,
   rootDir = path.join(process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw'), 'credentials', 'snfx-todo') }) {
+  const TODO_EFFECT_TOOL = 'microsoft.todo.native';
+  const effectEvidenceByAction = new Map();
+  if (effects && ['begin', 'attempting', 'reconcile'].some(method => typeof effects[method] !== 'function')) {
+    throw new TypeError('Microsoft To Do effects client is incomplete');
+  }
   const filePath = path.join(rootDir, 'microsoft.json');
   let queue = Promise.resolve();
   let pending = null;
@@ -163,6 +168,24 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
     const result = queue.then(() => { assertCurrent(); return work(); });
     queue = result.catch(() => {});
     return result;
+  }
+  function rememberEffectEvidence(actionId, evidence) {
+    if (effectEvidenceByAction.size >= 100) effectEvidenceByAction.delete(effectEvidenceByAction.keys().next().value);
+    effectEvidenceByAction.set(actionId, { ...evidence, expiresAt: now() + 10 * 60 * 1000 });
+  }
+  function effectEvidence(input) {
+    if (!object(input) || Object.keys(input).some(key => !['actionId', 'idempotencyKey'].includes(key))
+        || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.actionId || '')
+        || input.idempotencyKey !== input.actionId) return null;
+    const evidence = effectEvidenceByAction.get(input.actionId);
+    if (!evidence || evidence.expiresAt <= now()) {
+      effectEvidenceByAction.delete(input.actionId);
+      return null;
+    }
+    if (evidence.idempotencyKey !== input.idempotencyKey) return null;
+    const { state, externalRef, taskId } = evidence;
+    return { source: 'microsoft-todo', actionId: input.actionId,
+      idempotencyKey: input.idempotencyKey, state, externalRef, taskId, confirmed: true };
   }
   function status(state = read()) {
     return { source: 'microsoft-todo', revision: state.revision, configured: !!state.values,
@@ -249,6 +272,9 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
   }
   async function execute(input, signal, assertCurrent) {
     validateRequest(input);
+    const mutation = !['lists', 'snapshot'].includes(input.operation);
+    if (mutation && requireEffects && !effects) fail('effects-bridge-unconfigured');
+    if (mutation && !input.requestId) input = { ...input, requestId: randomUUID() };
     return serial(async () => {
       const state = read();
       if (!state.values || !state.refreshToken) fail('microsoft-todo-not-connected');
@@ -258,17 +284,69 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
         if (!response.ok) fail('microsoft-todo-reconnect-required');
         await tokens(state, data, assertCurrent);
       }
-      return executeTodoOperation(input, { accessToken: state.accessToken,
-        defaultListId: state.values.defaultListId, fetchImpl, now, signal, assertCurrent: () => {
+      let actionId = null;
+      let ledgerTaskId = null;
+      let verifiedEvidence = null;
+      const assertWriteRow = (row, expectedState) => {
+        if (!row || row.action_id !== actionId || row.idempotency_key !== actionId
+            || row.tool !== TODO_EFFECT_TOOL || row.task_id !== ledgerTaskId
+            || expectedState && row.state !== expectedState) fail('todo-write-sent-refresh-required');
+        return row;
+      };
+      let result;
+      try {
+        result = await executeTodoOperation(input, { accessToken: state.accessToken,
+          defaultListId: state.values.defaultListId, fetchImpl, now, signal, assertCurrent: () => {
           assertCurrent();
           if (read().revision !== state.revision) fail('todo-settings-conflict');
-        } });
+          }, beforeWrite: async () => {
+            if (!effects) {
+              if (requireEffects) fail('effects-bridge-unconfigured');
+              return;
+            }
+            actionId = input.requestId;
+            const resourceId = input.taskId || 'collection';
+            ledgerTaskId = `todo-native:${input.listId}:${resourceId}`;
+            const begun = await effects.begin({
+              actionId, idempotencyKey: actionId, taskId: ledgerTaskId, tool: TODO_EFFECT_TOOL,
+              args: input, guardArgs: { listId: input.listId, resourceId: input.taskId || null },
+            });
+            assertWriteRow(begun, 'intended');
+            assertWriteRow(await effects.attempting(actionId), 'attempting');
+          }, onVerifiedWrite: ({ externalRef }) => {
+            if (!actionId) return;
+            verifiedEvidence = { state: 'succeeded', externalRef, taskId: ledgerTaskId };
+            rememberEffectEvidence(actionId, { ...verifiedEvidence, idempotencyKey: actionId });
+          }, onDefinitiveWriteFailure: ({ externalRef }) => {
+            if (!actionId) return;
+            verifiedEvidence = { state: 'failed', externalRef, taskId: ledgerTaskId };
+            rememberEffectEvidence(actionId, { ...verifiedEvidence, idempotencyKey: actionId });
+          } });
+      } catch (error) {
+        if (actionId && verifiedEvidence?.state === 'failed') {
+          let settled;
+          try { settled = await effects.reconcile(actionId); }
+          catch (settleError) { fail('todo-write-sent-refresh-required', settleError); }
+          assertWriteRow(settled, 'failed');
+          effectEvidenceByAction.delete(actionId);
+        }
+        throw error;
+      }
+      if (actionId) {
+        let settled;
+        try { settled = await effects.reconcile(actionId); }
+        catch (error) { fail('todo-write-sent-refresh-required', error); }
+        assertWriteRow(settled, 'succeeded');
+        effectEvidenceByAction.delete(actionId);
+      }
+      return result;
     }, assertCurrent);
   }
-  return { settings, execute };
+  return { settings, execute, effectEvidence };
 }
 async function executeTodoOperation(input, { accessToken, defaultListId = '', fetchImpl = fetch,
-  now = Date.now, signal, assertCurrent = () => {}, beforeWrite = async () => {} }) {
+  now = Date.now, signal, assertCurrent = () => {}, beforeWrite = async () => {},
+  onVerifiedWrite = async () => {}, onDefinitiveWriteFailure = async () => {} }) {
       validateRequest(input);
       const deadline = AbortSignal.any([AbortSignal.timeout(35000), ...(signal ? [signal] : [])]);
       let writeAttempted = false;
@@ -284,8 +362,19 @@ async function executeTodoOperation(input, { accessToken, defaultListId = '', fe
             Prefer: 'outlook.body-content-type="text"' }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
         assertCurrent();
         if (allowMissing && response.status === 404) return null;
-        if (!response.ok) fail(response.status === 412 ? 'todo-conflict'
-          : response.status === 429 ? 'microsoft-todo-throttled' : 'microsoft-todo-request-failed');
+        if (!response.ok) {
+          const code = response.status === 412 ? 'todo-conflict'
+            : response.status === 429 ? 'microsoft-todo-throttled' : 'microsoft-todo-request-failed';
+          if (method !== 'GET' && response.status >= 400 && response.status < 500
+              && ![408, 425].includes(response.status)) {
+            await onDefinitiveWriteFailure({ externalRef: input.taskId || input.listId, code });
+            const error = new Error(code);
+            error.code = code;
+            error.todoWriteNotSent = true;
+            throw error;
+          }
+          fail(code);
+        }
         if (method === 'DELETE') {
           if (response.status !== 204) fail('unconfirmed-todo-delete');
           return null;
@@ -412,6 +501,7 @@ async function executeTodoOperation(input, { accessToken, defaultListId = '', fe
           }
         }
       } catch (error) { fail('todo-write-sent-refresh-required', error); }
+      await onVerifiedWrite({ externalRef: writtenId });
       return { ...base, listId, taskId: input.taskId || writtenId, ...(checklist ? { checklistId: writtenId } : {}),
         accepted: true, deleted: remove };
 }

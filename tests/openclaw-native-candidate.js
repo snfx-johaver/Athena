@@ -107,6 +107,7 @@ const localGenerationPolicies = {
   llama: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
 };
 assert.deepEqual(candidate.tools.byProvider, { ...source.tools.byProvider, ...localGenerationPolicies });
+assert.deepEqual(candidate.tools.deny, ['voice_call']);
 assert.equal(candidate.tools.profile, source.tools.profile);
 assert.equal(candidate.tools.alsoAllow, undefined, 'Enabled plugins do not imply optional tool grants');
 assert.deepEqual(candidate.tools.exec, source.tools.exec);
@@ -124,7 +125,7 @@ delete unrestricted.agents.entries.frost.tools;
 delete unrestricted.agents.entries.grid.tools;
 const shared = buildNativeCandidate(unrestricted);
 assert.deepEqual(shared.tools, { profile: 'full', toolSearch: { enabled: true, mode: 'tools' },
-  byProvider: localGenerationPolicies });
+  deny: ['voice_call'], byProvider: localGenerationPolicies });
 assert.equal(shared.agents.entries.frost.tools, undefined, 'No persona-specific route or allowlist is required');
 assert.equal(shared.agents.entries.grid.tools, undefined);
 const restrictive = structuredClone(source);
@@ -134,7 +135,18 @@ restrictive.tools.toolsBySender = { fixture: { allow: ['read'] } };
 restrictive.agents.defaults.tools = { deny: ['write'] };
 assert.deepEqual(buildNativeCandidate(restrictive).tools,
   { ...restrictive.tools, byProvider: { ...restrictive.tools.byProvider, ...localGenerationPolicies },
-    toolSearch: { enabled: true, mode: 'tools' } });
+    deny: ['exec', 'snfx-unifi', 'voice_call'], toolSearch: { enabled: true, mode: 'tools' } });
+const alreadyDenied = structuredClone(restrictive);
+alreadyDenied.tools.deny.push('voice_call');
+alreadyDenied.agents.entries.frost.tools.allow = ['voice_call', 'frost_call'];
+alreadyDenied.tools.byProvider.llama = { allow: ['voice_call', 'frost_call'] };
+const deniedCandidate = buildNativeCandidate(alreadyDenied);
+assert.deepEqual(deniedCandidate.tools.deny, ['exec', 'snfx-unifi', 'voice_call']);
+assert.deepEqual(deniedCandidate.agents.entries.frost.tools.allow, ['voice_call', 'frost_call']);
+assert.deepEqual(deniedCandidate.tools.byProvider.llama.allow, ['voice_call', 'frost_call']);
+assert.deepEqual(buildNativeCandidate(deniedCandidate), deniedCandidate);
+assert.throws(() => buildNativeCandidate({ ...source, tools: { deny: 'voice_call' } }));
+assert.throws(() => buildNativeCandidate({ ...source, tools: { deny: [null] } }));
 assert.deepEqual(buildNativeCandidate(restrictive).agents.defaults.tools, restrictive.agents.defaults.tools);
 assert.deepEqual(preservedPolicyPaths(source), [
   'agents.entries.frost.tools.deny', 'agents.entries.frost.tools.profile',
@@ -308,7 +320,7 @@ assert.deepEqual(migrated.agents.entries.frost, {
   ...split.agents.entries['frost-mind'],
   model: { primary: 'llama/frost-live', fallbacks: [] },
   utilityModel: { primary: 'llama/frost-live', fallbacks: [] },
-  subagents: { ...split.agents.entries['frost-mind'].subagents, maxConcurrent: 1, maxSpawnDepth: 1 },
+  subagents: { ...split.agents.entries['frost-mind'].subagents, requireAgentId: true },
 });
 assert.deepEqual(migrated.agents.defaults.subagents, {
   ...split.agents.defaults.subagents, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true,
@@ -365,6 +377,8 @@ for (const mutate of [
   x => { x.agents.entries.unclassified = {}; },
   x => { delete x.agents.entries.nexus; },
   x => { x.agents.entries['frost-mind'].subagents.allowAgents = ['grid']; },
+  x => { x.agents.entries['frost-mind'].subagents.maxConcurrent = 3; },
+  x => { x.agents.entries['frost-mind'].subagents.maxSpawnDepth = 3; },
   x => { x.agents.entries['frost-mind'].model.fallbacks = ['github-copilot/auto']; },
   x => { x.agents.entries['frost-mind'].model.primary = 'github-copilot/qwen3.8-27b'; },
   x => { x.agents.entries['frost-voice'].tools.alsoAllow = ['exec']; },

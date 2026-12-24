@@ -217,7 +217,7 @@ function fixture(options = {}) {
   const calls = [];
   const tasks = new Map([['task-one', rawTask()], ['task-two', rawTask('task-two')]]);
   const controls = { ignoreWrite: false, failReadback: false, failWrite: false, badPage: '', omitChecklist: false,
-    pageTasks: false, listId: 'list-one',
+    pageTasks: false, listId: 'list-one', writeStatus: 0,
     nextDeviceOAuth: null, nextOAuth: null, saves: 0 };
   const clientOptions = {
     rootDir: path.join(__dirname, 'synthetic-private-store-never-created'),
@@ -230,6 +230,7 @@ function fixture(options = {}) {
     },
     async fetchImpl(url, init) {
       calls.push({ url, init });
+      options.onProviderCall?.({ url, method: init.method });
       assert.equal(init.redirect, 'error');
       if (url.includes('login.microsoftonline.com')) {
         const body = new URLSearchParams(init.body);
@@ -270,6 +271,7 @@ function fixture(options = {}) {
         if (parts[8] === 'checklistItems') return json({ value: tasks.get(taskId).checklistItems });
         return tasks.has(taskId) ? json(wireTask(tasks.get(taskId))) : json({ error: 'missing' }, 404);
       }
+      if (controls.writeStatus) return json({ error: 'fixture write rejected' }, controls.writeStatus);
       if (controls.failWrite) throw new Error('planted write failure');
       const changes = init.body ? JSON.parse(init.body) : {};
       if (parts[8] === 'checklistItems') {
@@ -291,6 +293,8 @@ function fixture(options = {}) {
       }
       return method === 'DELETE' ? new Response(null, { status: 204 }) : json({ id: taskId });
     },
+    ...(options.effects ? { effects: options.effects } : {}),
+    ...(options.requireEffects ? { requireEffects: true } : {}),
   };
   const client = createTodoClient(clientOptions);
   const guard = () => {};
@@ -449,6 +453,76 @@ test('ignored writes, failed readback and failed creates cannot claim success or
   await assert.rejects(denied.client.execute({ operation: 'lists' }, undefined, () => { throw new Error('revoked'); }), /revoked/);
   assert.equal(denied.calls.length, 0);
 });
+test('native mutations require write-ahead ledger claims and reconcile only verified provider outcomes', async () => {
+  const events = [], rows = new Map();
+  let client, f, failAfterWrite = false;
+  const effects = {
+    async begin(input) {
+      events.push('begin');
+      const row = { action_id: input.actionId, idempotency_key: input.idempotencyKey,
+        task_id: input.taskId, tool: input.tool, state: 'intended' };
+      rows.set(input.idempotencyKey, row);
+      return row;
+    },
+    async attempting(idempotencyKey) {
+      events.push('attempting');
+      const row = rows.get(idempotencyKey);
+      row.state = 'attempting';
+      return row;
+    },
+    async reconcile(idempotencyKey) {
+      events.push('reconcile');
+      const row = rows.get(idempotencyKey);
+      const evidence = client.effectEvidence({ actionId: idempotencyKey, idempotencyKey });
+      if (evidence) {
+        row.state = evidence.state;
+        row.external_ref = evidence.externalRef;
+      }
+      return row;
+    },
+  };
+  f = fixture({ effects, requireEffects: true,
+    onProviderCall: ({ method }) => {
+      events.push('provider:' + method);
+      if (failAfterWrite && method === 'PATCH') f.controls.failReadback = true;
+    } });
+  client = f.client;
+  const snapshot = await f.execute({ operation: 'snapshot', listId: 'list-one' });
+  const first = snapshot.tasks.find(task => task.id === 'task-one');
+  const firstId = '00000000-0000-4000-8000-000000000221';
+  await f.execute({ operation: 'update', listId: 'list-one', taskId: first.id,
+    expectedRevision: first.revision, changes: { important: true }, requestId: firstId });
+  const writeIndex = events.indexOf('provider:PATCH');
+  const readbackIndex = events.lastIndexOf('provider:GET');
+  const reconcileIndex = events.indexOf('reconcile');
+  assert.equal(events.indexOf('attempting') < writeIndex, true, 'Ledger attempt precedes Graph mutation');
+  assert.equal(writeIndex < readbackIndex && readbackIndex < reconcileIndex, true,
+    'Only readback-verified changes may be reconciled as succeeded');
+  assert.equal(rows.get(firstId).state, 'succeeded');
+  assert.equal(rows.get(firstId).external_ref, 'task-one');
+
+  const second = projectTask(f.tasks.get('task-two'));
+  const rejectedId = '00000000-0000-4000-8000-000000000222';
+  f.controls.writeStatus = 412;
+  await assert.rejects(f.execute({ operation: 'update', listId: 'list-one', taskId: second.id,
+    expectedRevision: second.revision, changes: { important: true }, requestId: rejectedId }), { code: 'todo-conflict' });
+  assert.equal(rows.get(rejectedId).state, 'failed', 'Definitive provider rejection settles failed');
+
+  f.controls.writeStatus = 0;
+  failAfterWrite = true;
+  const uncertainId = '00000000-0000-4000-8000-000000000223';
+  await assert.rejects(f.execute({ operation: 'update', listId: 'list-one', taskId: second.id,
+    expectedRevision: second.revision, changes: { important: true }, requestId: uncertainId }),
+  { code: 'todo-write-sent-refresh-required' });
+  assert.equal(rows.get(uncertainId).state, 'attempting', 'Uncertain provider outcomes remain locked');
+
+  const unconfigured = fixture({ requireEffects: true });
+  const unconfiguredTask = projectTask(unconfigured.tasks.get('task-one'));
+  await assert.rejects(unconfigured.execute({ operation: 'update', listId: 'list-one', taskId: unconfiguredTask.id,
+    expectedRevision: unconfiguredTask.revision, changes: { important: true } }), { code: 'effects-bridge-unconfigured' });
+  assert.equal(unconfigured.calls.some(call => call.init.method === 'PATCH'), false,
+    'Missing ledger configuration fails before provider I/O');
+});
 test('expired access refreshes once and persists rotated refresh tokens without leaking them', async () => {
   const f = fixture();
   f.advance(3600000);
@@ -464,11 +538,13 @@ test('native plugin binds AI and gateway operations to current authority; secret
     .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = value => value;')
     .replace("import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';",
       "const readSecretFileSync = () => { throw Error('secret tripwire'); }; const writePrivateSecretFileAtomic = () => { throw Error('write tripwire'); };")
-    .replace("'./client.cjs'", JSON.stringify(pathToFileURL(path.join(folder, 'client.cjs')).href));
+    .replace("'./client.cjs'", JSON.stringify(pathToFileURL(path.join(folder, 'client.cjs')).href))
+    .replace("'./effects.cjs'", JSON.stringify(pathToFileURL(path.join(folder, 'effects.cjs')).href));
   const plugin = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
   const tools = [], methods = new Map();
   plugin.register({ registerTool: descriptor => tools.push(descriptor),
     registerGatewayMethod: (name, callback) => methods.set(name, callback), logger: { warn() {} } });
+  assert.equal(methods.has('snfx.todo.effectEvidence'), true);
   assert.equal(tools.length, 1);
   const tool = tools[0].create({});
   assert.equal(tool.name, 'microsoft_todo');

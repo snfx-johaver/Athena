@@ -1,12 +1,17 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';
 import todo from './client.cjs';
+import effectsModule from './effects.cjs';
 
 export default definePluginEntry({
   id: 'snfx-todo', name: 'Microsoft To Do',
   description: 'Direct delegated Microsoft Graph tasks shared by Frost widgets and native AI tools.',
   register(api) {
-    const client = todo.createTodoClient({ readFile: readSecretFileSync, writeFile: writePrivateSecretFileAtomic });
+    const baseUrl = api.pluginConfig?.effectsBaseUrl || process.env.ATHENA_EFFECTS_BASE_URL;
+    const bearer = api.pluginConfig?.effectsBearer || process.env.ATHENA_TODO_EFFECTS_BEARER;
+    const effects = baseUrl || bearer ? effectsModule.createTodoEffectsClient({ baseUrl, bearer }) : null;
+    const client = todo.createTodoClient({ readFile: readSecretFileSync, writeFile: writePrivateSecretFileAtomic,
+      effects, requireEffects: true });
     api.registerTool({ contextVersion: 2, create: context => ({
       name: 'microsoft_todo',
       catalogMode: 'direct-only',
@@ -42,6 +47,23 @@ export default definePluginEntry({
         return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
       },
     }) }, { optional: true, names: ['microsoft_todo'] });
+    api.registerGatewayMethod('snfx.todo.effectEvidence', async options => {
+      const { params, client: caller, signal, hasCurrentClientAuthority, respond } = options;
+      try {
+        signal?.throwIfAborted();
+        if (caller?.connect?.role !== 'operator' || !caller.connect.scopes?.includes('operator.admin')
+            || typeof hasCurrentClientAuthority !== 'function' || hasCurrentClientAuthority() !== true
+            || !params || Object.keys(params).some(key => !['actionId', 'idempotencyKey'].includes(key))) {
+          throw new Error('Current native To Do administrator authority required');
+        }
+        const evidence = client.effectEvidence(params);
+        signal?.throwIfAborted();
+        if (!evidence) throw new Error('To Do effect evidence unavailable');
+        respond(true, evidence);
+      } catch {
+        respond(false, undefined, { code: 'UNAVAILABLE', message: 'todo-effect-evidence-unavailable' });
+      }
+    }, { scope: 'operator.admin' });
     for (const action of ['execute', 'get', 'update', 'connect', 'poll']) {
       const scope = action === 'execute' ? 'operator.write' : 'operator.admin';
       api.registerGatewayMethod('snfx.todo.' + action, async options => {
