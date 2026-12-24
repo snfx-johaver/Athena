@@ -5,13 +5,13 @@ const { createCodeWorkspace } = require('../lib/codeWorkspace');
 const { createExperienceStore } = require('../public/js/frost/codeWorkspace');
 
 const conversationId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-const sessionKey = 'agent:main:fixture-owned';
+const sessionKey = 'agent:forge:fixture-owned';
 const root = '/native/worktrees/owned';
 const metadata = {
   id: conversationId,
   mode: 'agent',
   provider: 'openclaw',
-  native_agent_id: 'main',
+  native_agent_id: 'forge',
   native_session_key: sessionKey,
   native_session_id: 'session-1',
 };
@@ -23,7 +23,7 @@ const gateway = {
     calls.push({ method, params });
     if (method === 'sessions.describe') return { session: {
       key: sessionKey,
-      agentId: 'main',
+      agentId: 'forge',
       sessionId: 'session-1',
       workspaceDir: root,
       worktree: { id: 'worktree-1', path: root, branch: 'quick-fixture' },

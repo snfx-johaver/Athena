@@ -14,7 +14,7 @@ const { METHODS } = require('../lib/openclawConversation');
 const taskId = '392d747b-b4b3-4622-97ee-a9e9b86820c1';
 const runId = '415f3dde-30b2-4e36-bbd6-edc9aec35c94';
 const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
-  sessionSeed: 'execution-fixture', sessionKey: sessionKeyFor('execution-fixture', 'main'), runId };
+  sessionSeed: 'execution-fixture', sessionKey: sessionKeyFor('execution-fixture', 'frost'), runId };
 const task = { id: taskId, runtime_id: 'openclaw', owner: 'alice', status: 'completed',
   repository_context: { nativeAgent: native } };
 const message = (value, run = runId) => ({ ...value, __openclaw: { runId: run } });
@@ -98,7 +98,7 @@ async function main() {
   assert.equal(calls.length, 0, 'Another owner cannot trigger a native history read');
   assert.deepEqual((await fabric.readExecutionTrace(taskId, 'alice')).trace, trace);
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].params, { sessionKey: native.sessionKey, agentId: 'main',
+  assert.deepEqual(calls[0].params, { sessionKey: native.sessionKey, agentId: 'frost',
     limit: 200, maxBytes: 262144, toolResultMaxChars: 6000 });
   const router = createAgentRouter({ service: fabric });
   const route = router.stack.find(layer => layer.route?.path === '/tasks/:taskId/execution').route.stack[0].handle;

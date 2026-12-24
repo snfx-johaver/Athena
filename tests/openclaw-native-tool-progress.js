@@ -59,13 +59,13 @@ function mutateConversation(before, after) {
           if (method === 'sessions.describe') return { session: { key: params.key, sessionId: physical } };
           if (method === 'sessions.patch') return { ok: true, key: params.key, entry: { sessionId: physical } };
           if (method === 'sessions.messages.subscribe') return { subscribed: true, key: params.key,
-            agentId: 'main', approvalReplay: { sessionKey: params.key, approvals: [], truncated: false } };
+            agentId: 'frost', approvalReplay: { sessionKey: params.key, approvals: [], truncated: false } };
           if (method === 'agent.wait') return { runId: params.runId, status: 'timeout' };
           assert.equal(method, 'chat.send');
           sent = params;
           data.forEach((item, index) => {
             const frame = { event: 'agent', payload: { runId: params.idempotencyKey,
-              sessionKey: params.sessionKey, sessionId: physical, agentId: 'main',
+              sessionKey: params.sessionKey, sessionId: physical, agentId: 'frost',
               seq: index + 1, stream: 'tool', data: item } };
             this.options.onEvent(JSON.parse(JSON.stringify(mutateFrame ? mutateFrame(frame) : frame)));
           });
