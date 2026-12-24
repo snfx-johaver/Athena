@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
+const { workshopFeatureEnabled, disableWorkshop } = require('./configure-frost-experiences.cjs');
 
 const SELECTORS = ['profile', 'allow', 'alsoAllow', 'deny', 'byProvider', 'toolsBySender'];
 const PERSONAS = ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
@@ -342,7 +343,7 @@ function migrateSplit(agents, candidate) {
   delete entries['frost-voice'];
 }
 
-function buildNativeCandidate(source) {
+function buildNativeCandidate(source, { workshopEnabled = workshopFeatureEnabled() } = {}) {
   object(source, 'config');
   assertResolved(source);
   const candidate = structuredClone(source);
@@ -363,7 +364,11 @@ function buildNativeCandidate(source) {
     agentId: 'frost' };
   candidate.talk = { ...object(candidate.talk || {}, 'talk'), agentId: 'frost' };
   applyFixedSlots(candidate);
-  migrateWorkshopOffToAuto(candidate);
+  if (workshopEnabled) {
+    migrateWorkshopOffToAuto(candidate);
+  } else {
+    disableWorkshop(candidate);
+  }
   if (split) rejectRetiredReferences(candidate);
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);

@@ -7,7 +7,7 @@ const { packageBoardPublisher } = require('../integrations/openclaw/package-boar
 const { PLUGIN_FILES: KEEPER_PLUGIN_FILES, keeperNativeSources } = require('../integrations/openclaw/package-keeper-native');
 const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
 const { agents: AGENT_CONTRACTS } = require('../integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json');
-const { configureFrostToolSearch, configureFrostWorkshopTools } =
+const { configureFrostToolSearch, configureFrostWorkshopTools, workshopFeatureEnabled } =
   require('../integrations/openclaw/configure-frost-experiences.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -136,7 +136,10 @@ function prepareFrost(root, { model, password }) {
       load: { paths: ['/app/athena-plugins/snfx-board-publisher'] },
       entries: {
         browser: { enabled: true },
-        'skill-workshop': { enabled: true, config: { autonomous: { mode: 'auto' } } },
+        'skill-workshop': {
+          enabled: workshopFeatureEnabled(),
+          config: { autonomous: { mode: workshopFeatureEnabled() ? 'auto' : 'off' } },
+        },
         'snfx-board-publisher': {
           enabled: true,
           config: { nativePrimary: true, endpoint: 'http://app:3000/api/frost/boards' },

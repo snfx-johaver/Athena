@@ -265,15 +265,13 @@ Only a fresh `native/state/workspace` receives the eight generic guidance files,
 byte-for-byte. The native bootstrap remains AGENTS/SOUL/IDENTITY/USER; FROST and
 the three method files remain on-demand. There is no additional policy
 authority: OpenClaw owns native execution and Athena owns transport/presentation.
-Native configuration uses the candidate helper's full tools profile,
-tools-mode discovery and Workshop `auto` mode for fresh installs. Existing
-candidate generation changes an explicit Workshop `off` mode in either the
-legacy `skills.workshop` path or plugin config to plugin `auto`, and records
-the stock `meta.migrations.skillWorkshopPlugin` marker. It preserves unrelated
-plugin settings and never changes plugin enablement or allow/deny lists; it
-fails closed if Workshop is disabled or blocked, or the relevant policy is
-malformed. Explicit `propose` remains unchanged. This applies only to the
-generated candidate, not live native configuration.
+Native configuration uses the candidate helper's full tools profile and
+tools-mode discovery. Workshop is disabled by default pending qualification.
+The installer and candidate generators require the explicit
+`ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED=true` opt-in to select its tools and
+automatic learning; existing native disabled or denied policies are not
+silently overridden on opt-in. This applies only to the generated candidate,
+not live native configuration.
 Existing native files are never
 replaced: any nonempty install target is rejected, including a retry.
 

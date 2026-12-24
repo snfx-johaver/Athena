@@ -9,7 +9,22 @@ const FROST_TOOL_SEARCH_EXCLUDES = [
 ];
 const WORKSHOP_AGENTS = ['frost', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
 
-function configureFrostWorkshopTools(source) {
+function workshopFeatureEnabled() {
+  return process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED === 'true';
+}
+
+function disableWorkshop(config) {
+  const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
+  if (config.plugins !== undefined && !record(config.plugins)) throw new Error('Require object-valued plugins.');
+  const plugins = config.plugins ||= {};
+  if (plugins.entries !== undefined && !record(plugins.entries)) throw new Error('Require object-valued plugins.entries.');
+  const entries = plugins.entries ||= {};
+  const entry = entries['skill-workshop'];
+  if (entry !== undefined && !record(entry)) throw new Error('Require an object-valued Workshop plugin entry.');
+  entries['skill-workshop'] = { ...entry, enabled: false };
+}
+
+function configureFrostWorkshopTools(source, { enabled = workshopFeatureEnabled() } = {}) {
   const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
   const resolved = value => !value || typeof value !== 'object'
     || !Object.hasOwn(value, '$include') && Object.values(value).every(resolved);
@@ -17,13 +32,14 @@ function configureFrostWorkshopTools(source) {
     throw new Error('Require resolved native agents.entries for Workshop tool admission.');
   }
   const config = structuredClone(source);
+  if (!enabled) disableWorkshop(config);
   for (const id of WORKSHOP_AGENTS) {
     if (!Object.hasOwn(config.agents.entries, id)) continue;
     const agent = config.agents.entries[id];
     if (!record(agent) || agent.tools !== undefined && !record(agent.tools)) {
       throw new Error(`Require object-valued tools for agent ${id}.`);
     }
-    const tools = agent.tools ||= {};
+    const tools = agent.tools || {};
     for (const key of ['allow', 'alsoAllow']) {
       if (tools[key] !== undefined && (!Array.isArray(tools[key])
           || tools[key].some(value => typeof value !== 'string'))) {
@@ -33,7 +49,9 @@ function configureFrostWorkshopTools(source) {
     if (tools.allow !== undefined && tools.alsoAllow !== undefined) {
       throw new Error(`Agent ${id} cannot set both tools.allow and tools.alsoAllow.`);
     }
+    if (!enabled) continue;
     if (tools.allow?.length === 0) continue;
+    agent.tools = tools;
     const key = tools.allow !== undefined ? 'allow' : 'alsoAllow';
     tools[key] = [...new Set([...(tools[key] || []), 'skill_workshop'])];
   }
@@ -82,7 +100,9 @@ function configureFrostToolSearch(source) {
   return config;
 }
 
-function configureFrostExperiences(source, { skillsPromptChars = 7000, transcriptBytes = 98304 } = {}) {
+function configureFrostExperiences(source, {
+  skillsPromptChars = 7000, transcriptBytes = 98304, workshopEnabled = workshopFeatureEnabled(),
+} = {}) {
   if (!source || Array.isArray(source) || typeof source !== 'object'
       || !source.agents?.defaults || !source.agents?.entries?.frost || !source.agents?.entries?.forge
       || !Number.isSafeInteger(skillsPromptChars) || skillsPromptChars < 7000
@@ -92,7 +112,7 @@ function configureFrostExperiences(source, { skillsPromptChars = 7000, transcrip
   const resolved = value => !value || typeof value !== 'object'
     || !Object.hasOwn(value, '$include') && Object.values(value).every(resolved);
   if (!resolved(source)) throw new Error('Resolve native configuration includes before applying experience defaults.');
-  const config = configureFrostWorkshopTools(configureFrostToolSearch(source));
+  const config = configureFrostWorkshopTools(configureFrostToolSearch(source), { enabled: workshopEnabled });
   const frost = config.agents.entries.frost;
   const forge = config.agents.entries.forge;
   const forgeModel = typeof forge.model === 'string' ? forge.model : forge.model?.primary;
@@ -138,5 +158,5 @@ if (require.main === module) {
 
 module.exports = {
   configureFrostExperiences, configureFrostToolSearch, configureFrostWorkshopTools,
-  FROST_TOOL_SEARCH_EXCLUDES,
+  FROST_TOOL_SEARCH_EXCLUDES, workshopFeatureEnabled, disableWorkshop,
 };
