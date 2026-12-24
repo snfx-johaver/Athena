@@ -519,6 +519,7 @@ async function testAgentWidgetCancellation() {
     hiddenAgentTaskSignatures: () => new Set(),
     nativeRequestView: null, nativeActivityEnabled: false,
     nativeApprovalPending, nativeTaskPresentation,
+    approvalReceiptView: { refresh() {} },
     agentTaskFlow: { element: node(), update() {}, unavailable() {} },
     document: { createElement: node, createElementNS: node }, statusDot: node,
     fetch: async () => ({ ok: true, json: async () => ({ tasks:
