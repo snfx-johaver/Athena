@@ -5,13 +5,13 @@ const { createCodeWorkspace } = require('../lib/codeWorkspace');
 const { createExperienceStore } = require('../public/js/frost/codeWorkspace');
 
 const conversationId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-const sessionKey = 'agent:main:fixture-owned';
+const sessionKey = 'agent:forge:fixture-owned';
 const root = '/native/worktrees/owned';
 const metadata = {
   id: conversationId,
   mode: 'agent',
   provider: 'openclaw',
-  native_agent_id: 'main',
+  native_agent_id: 'forge',
   native_session_key: sessionKey,
   native_session_id: 'session-1',
 };
@@ -23,7 +23,7 @@ const gateway = {
     calls.push({ method, params });
     if (method === 'sessions.describe') return { session: {
       key: sessionKey,
-      agentId: 'main',
+      agentId: 'forge',
       sessionId: 'session-1',
       workspaceDir: root,
       worktree: { id: 'worktree-1', path: root, branch: 'quick-fixture' },
@@ -75,6 +75,13 @@ async function main() {
   assert.deepEqual(changes.files.map(file => file.path), ['index.html']);
   assert(!JSON.stringify(changes).includes('private value'));
   assert(calls.every(call => ['sessions.describe', 'sessions.diff'].includes(call.method)));
+  const nonForgeWorkspace = createCodeWorkspace({
+    connect: async () => { throw new Error('Non-FORGE session must not connect'); },
+    readConversation: async () => ({ ...metadata, native_agent_id: 'main',
+      native_session_key: 'agent:main:fixture-owned' }),
+  });
+  await assert.rejects(nonForgeWorkspace.execute('owner', 'changes', { conversationId }),
+    error => error.code === 'code_forge_required');
   for (const operation of ['list', 'read', 'save', 'preview', 'output']) {
     await assert.rejects(workspace.execute('owner', operation, { conversationId }), /Only the Quick uncommitted diff/);
   }

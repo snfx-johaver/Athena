@@ -93,7 +93,7 @@ function fixture(settings = {}) {
     calls, runId,
     options: {
       env: { OPENCLAW_GATEWAY_URL: 'ws://inert-fixture', OPENCLAW_GATEWAY_PASSWORD: 'fixture' },
-      sessionId: 'scope-fixture', agentId: 'main', reservedRunId: runId,
+      sessionId: 'scope-fixture', agentId: 'frost', reservedRunId: runId,
       requireNativeAdmission: true, checkNativeAdmission: () => ({ ok: true }),
       capabilityScope: scope, clientPackages: { GatewayClient, PROTOCOL_VERSION: 4 },
       deviceStore: { loadOrCreateDeviceIdentity: () => ({}) },
@@ -123,10 +123,10 @@ async function check(name, run) {
       const f = fixture(settings);
       if (settings.rpcTerminal) {
         settings.wait = { runId: f.runId, status: 'error', stopReason: 'rpc', endedAt: 1 };
-        settings.session = { agentId: 'main', hasActiveRun: false, activeRunIds: [],
+        settings.session = { agentId: 'frost', hasActiveRun: false, activeRunIds: [],
           lastRunId: f.runId, ...settings.session };
       }
-      const key = sessionKeyFor(f.options.sessionId, 'main');
+      const key = sessionKeyFor(f.options.sessionId, 'frost');
       const native = { origin: ORIGIN, sessionSeed: f.options.sessionId, sessionKey: key,
         runId: f.runId, capabilityScope: scope };
       const nativeScopeEvidence = { version: 1,
@@ -180,7 +180,7 @@ async function check(name, run) {
     const missingScope = await inspect(null, { advertised: false });
     assert.equal(missingScope.result.ok, false);
     assert.ok(missingScope.calls.every(call => call.method === 'sessions.messages.unsubscribe'));
-    const weakIdle = await inspect(null, { session: { agentId: 'main', hasActiveRun: false,
+    const weakIdle = await inspect(null, { session: { agentId: 'frost', hasActiveRun: false,
       activeRunIds: [], abortedLastRun: true, lastRunId: 'foreign', status: 'killed', endedAt: 1 } });
     assert.notEqual(weakIdle.result.nativeProjection.cancellation.status, 'terminal');
     const filename = require.resolve('../lib/agentRuntimeAdapters');
@@ -233,7 +233,7 @@ async function check(name, run) {
   await check('missing advertisement/session/lifecycle/subscription and unsupported composition reject without dispatch', async () => {
     for (const settings of [{ advertised: false }, { session: null },
       { session: { lifecycleRevision: undefined } }, { session: { sessionId: '' } },
-      { subscription: { subscribed: true, key: 'another-session', agentId: 'main' } }]) {
+      { subscription: { subscribed: true, key: 'another-session', agentId: 'frost' } }]) {
       const f = fixture(settings);
       assert.equal((await runOpenclawAgentTurn(f.options)).ok, false);
       assert.equal(f.calls.some(call => call.method === 'agent'), false);
@@ -322,8 +322,8 @@ async function check(name, run) {
     const f = fixture();
     const adapter = createOpenClawRuntimeAdapter({ ...f.options, nativeAgentAdmission: () => ({ ok: true }) });
     const nativeAgent = { origin: ORIGIN, runId: f.runId, sessionSeed: 'scope-fixture',
-      sessionKey: sessionKeyFor('scope-fixture', 'main'), capabilityScope: scope };
-    const task = { agent_id: 'main', objective: 'Inspect inert fixture', repository_context: { nativeAgent } };
+      sessionKey: sessionKeyFor('scope-fixture', 'frost'), capabilityScope: scope };
+    const task = { agent_id: 'frost', objective: 'Inspect inert fixture', repository_context: { nativeAgent } };
     const result = await adapter.startNativeTurn(task);
     assert.equal(result.ok, false, JSON.stringify(result));
     assert.equal(result.reason, 'native_scope_unavailable');
@@ -529,9 +529,9 @@ async function check(name, run) {
 
       const withChild = await prepare();
       const native = withChild.task.repository_context.nativeAgent;
-      const childKey = 'agent:main:scope-child';
+      const childKey = 'agent:frost:scope-child';
       const childId = crypto.randomUUID();
-      const child = { key: childKey, sessionId: childId, agentId: 'main', lifecycleRevision: 'child-revision',
+      const child = { key: childKey, sessionId: childId, agentId: 'frost', lifecycleRevision: 'child-revision',
         parentSessionKey: native.sessionKey, parentSessionId: sessionId, spawnedBy: native.sessionKey,
         spawnParentRunId: native.runId, subagentRunId: crypto.randomUUID(),
         status: 'done', subagentExecutionStatus: 'terminal',

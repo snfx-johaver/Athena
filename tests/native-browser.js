@@ -442,7 +442,7 @@ function fixture(create = createNativeBrowser) {
         return board();
       }
       assert.equal(method, 'browser.dashboard.request');
-      assert.equal(params.agentId, state.conversation.native_agent_id || 'main');
+      assert.equal(params.agentId, state.conversation.native_agent_id || 'frost');
       assert.deepEqual(params.dashboard, { name: state.widget.name, instanceId: state.widget.instanceId });
       if (params.path === '/dashboard') {
         if (params.method === 'POST') { state.paused = false; state.running = !state.openWithoutTab; }

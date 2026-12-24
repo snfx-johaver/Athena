@@ -703,7 +703,9 @@ function runLinuxDockerControls(paths) {
     let ready = false;
     for (let attempt = 0; attempt < 120 && !ready; attempt++) {
       try {
-        execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres',
+        // The image's transient initialization server accepts only Unix sockets.
+        execFileSync('docker', ['exec', '-e', 'PGPASSWORD=postgres-control-password',
+          container, 'psql', '-X', '-w', '-h', '127.0.0.1', '-U', 'postgres',
           '-d', 'athena', '-At', '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT 1;'],
           { stdio: 'ignore', timeout: 10000 });
         ready = true;
@@ -711,7 +713,7 @@ function runLinuxDockerControls(paths) {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
       }
     }
-    assert(ready, 'disposable PostgreSQL database became queryable');
+    assert(ready, 'final disposable PostgreSQL TCP server became queryable');
     try {
       execFileSync('docker', ['exec', container, 'psql', '-X', '-U', 'postgres', '-d', 'athena',
         '-v', 'ON_ERROR_STOP=1', '-c',

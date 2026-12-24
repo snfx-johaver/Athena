@@ -69,7 +69,7 @@ async function requestBatch(source, route, language, filtered = false, failure =
     id: requestId,
     sessionID: options.sessionId || 'test-session',
     headers: { 'x-snfx-stt-request-id': 'INVALID\r\nINJECTED' },
-    body: { audio: audio.toString('base64'), language, source: 'frost-voice',
+    body: { audio: audio.toString('base64'), language, source: 'frost',
       ...(Object.hasOwn(options, 'turnId') ? { turnId: options.turnId } : {}) },
   });
   const res = Object.assign(new EventEmitter(), {
