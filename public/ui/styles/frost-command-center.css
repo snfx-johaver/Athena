@@ -1176,7 +1176,7 @@
   color: var(--muted);
 }
 
-.frost-receipt-brief {
+.frost-cc-receipt-brief {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;

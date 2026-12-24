@@ -47,7 +47,7 @@ export function createApprovalReceiptView(host, { accountScope, fetch: fetcher =
     const title = doc.createElement('strong');
     title.textContent = label;
     const text = doc.createElement('pre');
-    text.className = 'frost-receipt-brief';
+    text.className = 'frost-cc-receipt-brief';
     text.textContent = value;
     card.append(title, text);
   }
