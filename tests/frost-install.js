@@ -37,23 +37,28 @@ try {
   assert.doesNotMatch(JSON.stringify(compose), /docker\.sock|privileged|noSandbox|cap_add|host\.docker/);
   const configPath = path.join(root, 'native', 'state', 'openclaw.json');
   const config = json(configPath);
-  assert.equal(config.agents.defaults.model.primary, 'fixture/frost-live');
-  assert.equal(config.agents.defaults.utilityModel.primary, 'fixture/frost-live');
+  assert.equal(config.agents.defaults.model.primary, 'fixture/model');
+  assert.equal(config.agents.defaults.utilityModel, undefined);
   assert.deepEqual(config.agents.defaults.model.fallbacks, []);
-  assert.deepEqual(config.agents.defaults.subagents.model,
-    { primary: 'fixture/frost-bg', fallbacks: [] });
-  assert.deepEqual(config.agents.defaults.models['fixture/frost-live'].params.extraBody, { id_slot: 0 });
-  assert.deepEqual(config.agents.defaults.models['fixture/frost-bg'].params.extraBody, { id_slot: 1 });
+  assert.equal(config.agents.defaults.subagents.model, undefined);
+  assert.equal(config.agents.defaults.models, undefined);
   assert.equal(config.agents.defaults.systemAgent.agentId, 'frost');
   assert.equal(config.talk.agentId, 'frost');
   assert.deepEqual(Object.keys(config.agents.entries), ['frost', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
   assert.deepEqual(config.agents.entries.frost.subagents.allowAgents, ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
-  assert.deepEqual(config.agents.entries.frost.model, { primary: 'fixture/frost-live', fallbacks: [] });
+  assert.deepEqual(config.agents.entries.frost.model, { primary: 'fixture/model', fallbacks: [] });
   for (const id of ['grid', 'hearth', 'atlas', 'nexus', 'keeper']) {
-    assert.deepEqual(config.agents.entries[id].model, { primary: 'fixture/frost-bg', fallbacks: [] }, id);
-    assert.deepEqual(config.agents.entries[id].utilityModel, { primary: 'fixture/frost-bg', fallbacks: [] }, id);
+    assert.equal(config.agents.entries[id].model, undefined, id);
+    assert.equal(config.agents.entries[id].utilityModel, undefined, id);
   }
   assert.deepEqual(config.agents.entries.forge.model, { primary: 'github-copilot/gpt-6.2-sol', fallbacks: [] });
+  const localRoot = path.join(temp, 'fresh-local');
+  generateInstall({ root: localRoot, source: true, withFrost: true, frostModel: 'llama/qwen3.8-27b' });
+  const localConfig = json(path.join(localRoot, 'native', 'state', 'openclaw.json'));
+  assert.deepEqual(localConfig.agents.entries.frost.model, { primary: 'llama/qwen3.8-27b', fallbacks: [] },
+    'Local onboarding keeps the requested model until a real provider catalog is supplied');
+  assert.equal(localConfig.agents.defaults.models, undefined);
+  assert.equal(localConfig.models, undefined, 'Installer does not fabricate provider endpoints or catalogs');
   assert.deepEqual(config.agents.entries.frost.tools.fs, { workspaceOnly: true });
   assert(config.agents.entries.frost.tools.allow.includes('homeassistant__ha_get_state'));
   assert(config.agents.entries.frost.tools.allow.includes('presentation_present_widget'));
