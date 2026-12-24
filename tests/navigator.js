@@ -1908,7 +1908,7 @@ test('Navigator materializes only owned unbound missing native sessions without 
       calls.push(method);
       if (method === 'sessions.describe') return { session };
       if (method === 'sessions.create') {
-        assert.deepEqual(params, { key: binding.sessionKey, agentId: 'main' });
+        assert.deepEqual(params, { key: binding.sessionKey, agentId: 'frost' });
         created = { ok: true, key: params.key, sessionId: 'fixture-session', runStarted: malformed };
         session = { key: params.key, sessionId: mismatch ? 'other-session' : created.sessionId };
         if (retire) metadata = null;
@@ -1928,7 +1928,7 @@ test('Navigator materializes only owned unbound missing native sessions without 
   calls.length = 0;
   await bridge.execute('owner', id, snapshot);
   assert.deepEqual(calls, ['sessions.describe', 'snfx.navigator.execute']);
-  metadata = { ...metadata, native_agent_id: 'main', native_session_key: binding.sessionKey, native_session_id: 'fixture-session' };
+  metadata = { ...metadata, native_agent_id: 'frost', native_session_key: binding.sessionKey, native_session_id: 'fixture-session' };
   session = null; calls.length = 0;
   await assert.rejects(bridge.execute('owner', id, snapshot), /removed/);
   assert.deepEqual(calls, ['sessions.describe'], 'an explicit removed native binding must never be recreated');

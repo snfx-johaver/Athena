@@ -539,6 +539,14 @@ async function testHearthAssist() {
 async function main() {
   await testHearthClock();
   await testHearthAssist();
+  const { frostEffectPolicy } = await import(pathToFileURL(path.join(
+    __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'v4-policy.mjs')).href);
+  const effect = { toolName: 'messaging_send', params: { text: 'fixture' } };
+  const invocation = { sessionId: 'session', sessionKey: 'agent:frost:session',
+    runId: 'run', toolCallId: 'call' };
+  assert.equal(frostEffectPolicy(effect, { ...invocation, agentId: 'frost-mind' }).block, true);
+  assert.equal(frostEffectPolicy(effect, { ...invocation, agentId: 'frost' }).requireApproval.pluginId,
+    'snfx-board-publisher');
   const dependencyStageArg = process.argv.indexOf('--hearth-dependency-stage');
   if (dependencyStageArg !== -1) {
     const stage = path.resolve(process.argv[dependencyStageArg + 1] || '');
@@ -1876,7 +1884,7 @@ async function main() {
   assert.match(consumerSource, /await inspectChannels\(\["signal", "whatsapp"\]\)/);
   assert.match(consumerSource, /delivery_outcome_unknown/);
 
-  console.log('OpenClaw board publisher: 56 checks passed');
+  console.log('OpenClaw board publisher: 58 checks passed');
 }
 
 main().catch((error) => {
