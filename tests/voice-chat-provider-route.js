@@ -217,7 +217,7 @@ console.log('\n2. the server actually calls the resolver (structural)');
 // needs a structural assertion.
 
 // v5.122.0: the provider/surface branches were removed. Chat and voice both
-// bind to the native frost-voice/frost-mind agents, so the guarantee is that no
+// bind to the single native Frost agent, so the guarantee is that no
 // ATHENA-side provider or surface selection exists on the route.
 const NATIVE_CHAT_ROUTE = (() => {
   const start = SERVER_JS.indexOf("app.post('/api/ai/chat'");
@@ -234,8 +234,8 @@ ok(!/\.surface\b|'provider' in req\.body|getVoiceChatRoute|getCloudProvider|VOIC
   'the native route has no provider, surface or Talk branching',
   'a retained branch would reintroduce the legacy 37.56 s routed path');
 
-ok(/runOpenclawConversation\(\{[^]*?agentId: 'frost-mind'/.test(NATIVE_CHAT_ROUTE),
-  'non-template turns bind to the native frost-mind conversation');
+ok(/const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/.test(NATIVE_CHAT_ROUTE),
+  'non-template turns bind to the native Frost conversation');
 
 ok(!/runOpenclawTalkTurn|provider === 'openclaw-talk'/.test(SERVER_JS),
   'the legacy Talk dispatch branch no longer exists in server.js');

@@ -566,7 +566,7 @@ async function check(name, fn) {
     const route = server.slice(routeStart, routeEnd);
     assert.doesNotMatch(route, /relayOpenAiCompatibleStream|relayAnthropicStream|pumpAnthropic|function pumpHermes/,
       'v5.122.0 chat has no direct provider relays');
-    assert.match(route, /runOpenclawConversation\(\{[^]*?agentId: 'frost-mind'/);
+    assert.match(route, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/);
     assert.match(route, /bindClientAbandonment\(req, res, /);
     assert.match(route, /AbortSignal\.any\(\[[^\]]*AbortSignal\.timeout\(DIRECT_CHAT_TIMEOUT_MS\)/);
     assert.match(server, /const DIRECT_CHAT_TIMEOUT_MS = 140_000;/);
