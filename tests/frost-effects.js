@@ -164,17 +164,22 @@ async function checkApprovalReceipts() {
   await db.exec(migration);
   await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
     CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
-    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false),
+      ('00000000-0000-4000-8000-000000000102','other',3,false);`);
   const pool = { connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
   const session = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
-  let validOrigin = true;
-  const options = { getPool: () => pool, ownerPrincipal: () => session.userId, verifyOrigin: async () => validOrigin };
-  const store = createFrostApprovalReceipts(options);
-  const disabled = createFrostApprovalReceipts({ ...options, verifyOrigin: undefined });
   const generation = (agentId, runId) => ({ agentId, sessionKey: `agent:${agentId}:fixture`,
     sessionId: `${agentId}-session`, lifecycleRevision: `${agentId}-generation`, runId });
   const origin = { conversationId: 'conversation', root: generation('frost', 'root-run'),
     child: generation('nexus', 'child-run'), toolCallId: 'tool-call' };
+  let validOrigin = true;
+  const current = structuredClone(origin);
+  const options = { getPool: () => pool, ownerPrincipal: () => session.userId, verifyOrigin: async () => validOrigin,
+    verifySessionGeneration: async ({ role, generation: candidate }) =>
+      require('node:util').isDeepStrictEqual(candidate, current[role]) };
+  const store = createFrostApprovalReceipts(options);
+  const disabled = createFrostApprovalReceipts({ ...options, verifyOrigin: undefined });
+  const noGeneration = createFrostApprovalReceipts({ ...options, verifySessionGeneration: undefined });
   const action = { channel: 'signal', recipient: '+15555550123', message: 'synthetic message' };
   let actor = session;
   const app = express(); app.use(express.json());
@@ -195,14 +200,27 @@ async function checkApprovalReceipts() {
     assert.equal((await disabled.pending(session))[0].canApprove, false);
     await assert.rejects(disabled.decide(session, { id: staged.id, briefHash: staged.brief_hash, decision: 'approve' }),
       { code: 'approval-origin-unverified' });
+    assert.equal((await noGeneration.pending(session))[0].canApprove, false);
+    await assert.rejects(noGeneration.decide(session, { id: staged.id, briefHash: staged.brief_hash, decision: 'approve' }),
+      { code: 'approval-session-generation-unverified' });
     validOrigin = false;
     assert.equal((await (await fetch(url)).json()).intents[0].canApprove, false);
     assert.equal((await decision(staged.id, { briefHash: staged.brief_hash, decision: 'approve' })).status, 503);
     validOrigin = true;
     actor = { ...session, credentialVersion: 2 };
     assert.equal((await fetch(url)).status, 403);
+    actor = { userId: 'admin:00000000-0000-4000-8000-000000000102', username: 'other', credentialVersion: 3 };
+    assert.equal((await decision(staged.id, { briefHash: staged.brief_hash, decision: 'approve' })).status, 403,
+      'A different authenticated resolver cannot approve the owner intent');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_approval_receipts')).rows[0].n, 0);
     actor = session;
     const request = { briefHash: staged.brief_hash, decision: 'approve' };
+    current.root.sessionId = 'rebound-root';
+    assert.equal((await (await fetch(url)).json()).intents[0].canApprove, false);
+    assert.equal((await decision(staged.id, request)).status, 503,
+      'A rebound root session cannot receive approval');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_approval_receipts')).rows[0].n, 0);
+    current.root.sessionId = origin.root.sessionId;
     assert.equal((await decision(staged.id, { ...request, briefHash: '0'.repeat(64) })).status, 409);
     assert.equal((await decision(staged.id, { ...request, approved: true })).status, 400);
     await db.exec('DROP TABLE audit_log');
@@ -211,10 +229,25 @@ async function checkApprovalReceipts() {
     await db.exec('CREATE TABLE audit_log (username text, action text, details jsonb, ip text)');
     assert.equal((await decision(staged.id, request)).status, 200);
     assert.equal((await decision(staged.id, request)).status, 409);
+    assert.deepEqual((await db.query(`SELECT resolver_id,resolver_username,resolver_credential_version
+      FROM frost_approval_receipts WHERE intent_id=$1`, [staged.id])).rows[0], {
+      resolver_id: session.userId.slice(6), resolver_username: session.username, resolver_credential_version: 3,
+    });
     await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send',
       action: { ...action, message: 'changed' }, origin }), { code: 'approval-receipt-unavailable' });
     await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action,
       origin: { ...origin, root: { ...origin.root, runId: 'different' } } }), { code: 'approval-receipt-unavailable' });
+    current.child.lifecycleRevision = 'rebound-child';
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-session-generation-unverified' });
+    assert.equal((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1', [staged.id])).rows[0].consumed_at, null);
+    current.child.lifecycleRevision = origin.child.lifecycleRevision;
+    await assert.rejects(noGeneration.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-session-generation-unverified' });
+    await db.query("UPDATE frost_approval_receipts SET resolver_username='other' WHERE intent_id=$1", [staged.id]);
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-receipt-unavailable' });
+    await db.query("UPDATE frost_approval_receipts SET resolver_username='owner' WHERE intent_id=$1", [staged.id]);
     validOrigin = false;
     await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
       { code: 'approval-origin-unverified' });
@@ -225,6 +258,8 @@ async function checkApprovalReceipts() {
     assert.ok((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1', [staged.id])).rows[0].consumed_at);
     await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
       { code: 'approval-receipt-unavailable' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects WHERE action_id=$1', [staged.id])).rows[0].n, 1,
+      'Replaying a consumed receipt cannot create another effect');
     const conflicting = await store.stage({ session, tool: 'messaging.send', action, origin });
     assert.equal((await decision(conflicting.id, { briefHash: conflicting.brief_hash, decision: 'approve' })).status, 200);
     await assert.rejects(store.claim({ session, id: conflicting.id, tool: 'messaging.send', action, origin }),
@@ -244,6 +279,10 @@ async function checkApprovalReceipts() {
     await db.query("UPDATE frost_approval_intents SET expires_at=clock_timestamp() - interval '1 second' WHERE id=$1", [approvedExpired.id]);
     await assert.rejects(store.claim({ session, id: approvedExpired.id, tool: 'twilio.call', action, origin }),
       { code: 'approval-receipt-unavailable' });
+    assert.equal((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1',
+      [approvedExpired.id])).rows[0].consumed_at, null, 'An expired receipt stays unconsumed');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects WHERE action_id=$1',
+      [approvedExpired.id])).rows[0].n, 0, 'An expired receipt cannot create an effect');
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
 }
 
@@ -403,7 +442,7 @@ async function checkApprovalReceiptPostgresRace() {
       child: generation('nexus', 'child-run'), toolCallId: 'tool-call' };
     const action = { channel: 'signal', recipient: '+15555550123', message: 'synthetic message' };
     const store = createFrostApprovalReceipts({ getPool: () => scoped,
-      ownerPrincipal: () => session.userId, verifyOrigin: async () => true });
+      ownerPrincipal: () => session.userId, verifyOrigin: async () => true, verifySessionGeneration: async () => true });
     const intent = await store.stage({ session, tool: 'messaging.send', action, origin });
     await store.decide(session, { id: intent.id, briefHash: intent.brief_hash, decision: 'approve' });
     racing = true;

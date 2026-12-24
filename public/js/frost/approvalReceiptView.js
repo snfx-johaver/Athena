@@ -68,7 +68,7 @@ export function createApprovalReceiptView(host, { accountScope, fetch: fetcher =
       field(card, 'Expires', intent.expiresAt);
       const note = doc.createElement('p');
       note.textContent = intent.canApprove ? 'Review the complete action before deciding.'
-        : 'Approval unavailable: the action origin is not verified.';
+        : 'Approval unavailable: the action origin or session generation is not verified.';
       const actions = doc.createElement('div');
       actions.className = 'frost-cc-task-actions';
       const approve = doc.createElement('button');
