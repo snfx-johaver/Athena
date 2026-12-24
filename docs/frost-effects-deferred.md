@@ -26,6 +26,25 @@ source-retention and non-atomic Google-delete warnings.
 
 ## Deferred and unqualified paths
 
+- Mail: `saveDraft`, `mark`, `move`, `flag`, `folderCreate`, `folderRename`,
+  `folderMove`, `folderDelete`, `rsvp`, and `send` are guarded in
+  `lib/communicationMail.js`. Non-RSVP mutations settle `succeeded` after the
+  provider operation returns; they do not gain provider-history readback, and
+  provider acceptance is not recipient delivery. RSVP is checked against the
+  provider response and send remains a one-use owner-reviewed draft with
+  source acceptance not delivery.
+- Contacts: create, update, and delete are guarded in
+  `lib/communicationContacts.js` and require provider revision/readback checks
+  for the mutation outcome. Transfer is guarded across destination creation,
+  destination verification, and source deletion, including the existing
+  non-atomic Google-source warnings. Unknown/uncertain records remain locked
+  and are not automatically retried.
+- Payments: only generic purchase approval classification exists in
+  `lib/approvalContracts.js`. There is no Stripe/payment provider client,
+  payment dispatch boundary, ledger identity, readback reconciler, or receipt
+  settlement implementation. Payment effects are unimplemented and not
+  represented by `frost_effects`.
+
 - Unknown shared To Do, Contacts and mail effects have no service-specific
   provider history reconciler. Do not retry them. The owner can record a
   verified manual decision in the locked-effect Admin view; the decision never
