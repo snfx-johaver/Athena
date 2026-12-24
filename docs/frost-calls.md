@@ -40,7 +40,9 @@ this does not redial the resolved call.
 
 The `frost_call` model tool can prepare or inspect calls but cannot start them.
 The widget's direct start uses the prepared call UUID as its action identity;
-it is not a native model-tool invocation.
+it is not a native model-tool invocation or an approval from a native question.
+An authenticated administrator explicitly starts the reviewed revision; the
+Gateway and effects ledger still enforce ownership and no automatic redial.
 
 ## Opt-in setup
 

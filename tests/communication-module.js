@@ -403,7 +403,7 @@ async function main() {
       const db = new PGlite();
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/016_frost_todo_effect_guard.sql'), 'utf8'));
-      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/016_frost_effect_approval_receipts.sql'), 'utf8'));
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/017_frost_effect_approval_receipts.sql'), 'utf8'));
       const pool = { query: (...args) => db.query(...args),
         connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
       const store = createFrostEffectsStore(() => pool);

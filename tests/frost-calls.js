@@ -391,25 +391,6 @@ test('the actual Calls route explains a stock compliance refusal without exposin
   assert.match(result.message, /never automatically redial/);
   assert.doesNotMatch(JSON.stringify({ result, logged }), /provider-private-detail/);
 });
-test('Calls route refuses start until approval-receipt integration exists, before connecting to the Gateway', async () => {
-  let connects = 0;
-  const router = createFrostCallsRouter({
-    enabled: () => true,
-    connect: async () => { connects++; throw new Error('must not connect'); },
-    onError() {},
-  });
-  const result = await new Promise((resolve, reject) => {
-    const res = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; },
-      json(body) { resolve({ status: this.statusCode, ...body }); } };
-    router.handle({ method: 'POST', url: '/', body: { operation: 'start',
-      conversationId: randomUUID(), id: randomUUID(), revision: 'a'.repeat(64) } }, res,
-    error => reject(error || new Error('The Calls route did not respond')));
-  });
-  assert.equal(result.status, 503);
-  assert.equal(result.code, 'call-approval-receipt-unavailable');
-  assert.match(result.message, /app approval and durable effects-ledger receipts/);
-  assert.equal(connects, 0, 'a blocked call must not reach the provider gateway');
-});
 test('Calls route exposes safe actionable readiness and owning-agent errors', async () => {
   for (const [operation, remote, status, expected] of [
     ['readiness', 'calls-readiness-unavailable', 503, /plugin configuration/],
@@ -443,6 +424,7 @@ test('Calls route exposes safe actionable readiness and owning-agent errors', as
 });
 test('Calls widget binds NEXUS conversation operations to the configured native agent', async () => {
   const conversationId = randomUUID(), sessionId = randomUUID(), sessionKey = 'agent:nexus:calls-widget-fixture';
+  const callId = randomUUID(), revision = 'a'.repeat(64);
   const requests = [];
   const router = createFrostCallsRouter({
     enabled: () => true,
@@ -458,8 +440,8 @@ test('Calls widget binds NEXUS conversation operations to the configured native 
         if (method === 'sessions.describe') return { session: { key: params.key, sessionId } };
         requests.push({ method, params });
         if (params.operation === 'snapshot') return { source: 'frost-calls', operation: 'snapshot', calls: [] };
-        return { source: 'frost-calls', operation: 'prepare', id: randomUUID(),
-          revision: 'a'.repeat(64), request, state: 'prepared', terminal: false };
+        return { source: 'frost-calls', operation: params.operation, id: callId,
+          revision, request, state: params.operation === 'start' ? 'initiated' : 'prepared', terminal: false };
       },
       async stop() {},
     }),
@@ -468,6 +450,7 @@ test('Calls widget binds NEXUS conversation operations to the configured native 
   for (const body of [
     { operation: 'snapshot', conversationId },
     { operation: 'prepare', conversationId, request },
+    { operation: 'start', conversationId, id: callId, revision },
   ]) {
     const result = await new Promise((resolve, reject) => {
       const res = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; },
@@ -477,10 +460,13 @@ test('Calls widget binds NEXUS conversation operations to the configured native 
     });
     assert.equal(result.status, 200);
   }
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.ok(requests.every(({ method }) => method === 'snfx.calls.execute'));
   assert.ok(requests.every(({ params }) => params.identity.agentId === 'nexus'
     && params.identity.sessionKey === sessionKey && params.identity.sessionId === sessionId));
+  assert.deepEqual(requests[2].params, {
+    identity: { agentId: 'nexus', sessionKey, sessionId }, operation: 'start', id: callId, revision,
+  });
 });
 test('external Calls tool prepares through caller-bound SDK admission and cannot start a call', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
@@ -633,18 +619,20 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       runtime: { config: { current: () => config }, state: { openKeyedStoreV2: () => f.store } } });
     const tool = factory({ ...identity, assertInvocationCurrent() {} });
     const brief = (await tool.execute('prepare', { operation: 'prepare', request })).structuredContent;
-    const start = async current => {
+    const start = async (current, overrides = {}) => {
       let result;
-      await execute({ params: { operation: 'start', identity, id: current.id, revision: current.revision },
-        client: { connect: { role: 'operator', scopes: ['operator.write'] } },
+      await execute({ params: { operation: 'start', identity, id: current.id, revision: current.revision, ...overrides.params },
+        client: overrides.client || { connect: { role: 'operator', scopes: ['operator.write'] } },
         hasCurrentClientAuthority: () => true, respond(ok, payload, error) { result = { ok, payload, error }; } });
       return result;
     };
-    const deniedStart = await start(brief);
-    assert.equal(deniedStart.ok, false);
-    assert.equal(deniedStart.error.message, 'call-approval-receipt-required');
-    assert.equal(dispatches, 0, 'Operator write authority alone cannot dial');
-    const started = await nativeEngine.start(brief.id, brief.revision, identity);
+    assert.equal((await start(brief, { client: { connect: { role: 'operator', scopes: ['operator.read'] } } })).ok, false);
+    assert.equal((await start(brief, { params: { revision: 'a'.repeat(64) } })).ok, false);
+    assert.equal((await start(brief, { params: { identity: { ...identity, sessionId: randomUUID() } } })).ok, false);
+    assert.equal(dispatches, 0, 'Unscoped, stale and wrong-session starts cannot dial');
+    const startedResult = await start(brief);
+    assert.equal(startedResult.ok, true);
+    const started = startedResult.payload;
     assert.deepEqual(started.ledger, { actionId: brief.id,
       idempotencyKey: (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key,
       state: 'attempting', externalRef: null, manualResolution: null });
@@ -870,9 +858,9 @@ test('Calls widget renders review/live/results and authorizes no dial during mou
   assert.match(widget.element.textContent, /Fixture garage/);
   assert.equal(operations.includes('start'), false);
   const start = dom.button(widget.element, 'Start call');
-  assert.ok(start); assert.equal(start.disabled, true);
-  assert.match(widget.element.textContent, /durable effects-ledger receipts are connected/);
-  assert.equal(operations.filter(operation => operation === 'start').length, 0);
+  assert.ok(start); assert.equal(start.disabled, false);
+  start.fire('click'); await settle();
+  assert.equal(operations.filter(operation => operation === 'start').length, 1);
   widget.stop();
   assert.equal(calendarFile({ ...prepared, report: { outcome: 'completed', summary: 'Booked' } }), null);
   const calendar = calendarFile({ ...prepared, report: { outcome: 'completed', summary: 'Confirmed',

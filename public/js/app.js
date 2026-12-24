@@ -296,7 +296,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=44');
+      communicationView = await import('/js/communication/index.js?v=45');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -13173,13 +13173,13 @@
             form.appendChild(submit);
             var notice = document.createElement('p');
             notice.textContent = 'Only the choices shown are supported. This answer does not itself authorize or confirm an external action; '
-              + 'WhatsApp and Signal sends and call starts are unavailable.';
+              + 'WhatsApp and Signal sends and model-started calls are unavailable.';
             form.appendChild(notice);
             if (attemptedNativeQuestions.has(question.id)) {
               nativeQuestionAnswered = true;
               form.querySelectorAll('input, button').forEach(function(element) { element.disabled = true; });
               notice.textContent = 'An answer was already submitted or could not be confirmed; it will not be resent. '
-                + 'WhatsApp and Signal sends and call starts remain unavailable.';
+                + 'WhatsApp and Signal sends and model-started calls remain unavailable.';
             }
             form.addEventListener('submit', function(event) {
               event.preventDefault();
@@ -13207,11 +13207,11 @@
                 if (result.questionSubmitted !== true) throw new Error('The answer could not be confirmed.');
                 nativeQuestionAnswered = true;
                 notice.textContent = 'Answer submitted; it is not an external-action approval receipt. '
-                  + 'WhatsApp and Signal sends and call starts remain unavailable.';
+                  + 'WhatsApp and Signal sends and model-started calls remain unavailable.';
               }).catch(function() {
                 nativeQuestionAnswered = true;
                 notice.textContent = 'The answer could not be confirmed and will not be resent automatically. '
-                  + 'WhatsApp and Signal sends and call starts remain unavailable.';
+                  + 'WhatsApp and Signal sends and model-started calls remain unavailable.';
               }).finally(function() { nativeQuestionInFlight = false; });
             });
             taskMessage.append(heading, form);

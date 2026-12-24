@@ -26,7 +26,7 @@ async function checkLegacyUpgrade() {
     const todoGuard = fs.readFileSync(path.join(__dirname, '..', 'migrate', '016_frost_todo_effect_guard.sql'), 'utf8');
     await db.exec(todoGuard);
     await db.exec(todoGuard);
-    const approvals = fs.readFileSync(path.join(__dirname, '..', 'migrate', '016_frost_effect_approval_receipts.sql'), 'utf8');
+    const approvals = fs.readFileSync(path.join(__dirname, '..', 'migrate', '017_frost_effect_approval_receipts.sql'), 'utf8');
     await db.exec(approvals);
     await db.exec(approvals);
     const result = await db.query("SELECT state,guard_hash FROM frost_effects WHERE idempotency_key='legacy-upgrade'");
@@ -174,7 +174,7 @@ async function main() {
   await checkOwnerReview();
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));
-  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '016_frost_effect_approval_receipts.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '017_frost_effect_approval_receipts.sql'), 'utf8'));
   const query = (...args) => db.query(...args);
   const pool = { query, connect: async () => ({ query, release() {} }) };
   const store = createFrostEffectsStore(() => pool);

@@ -462,7 +462,7 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
   const { createMessagingEffects } = await load('send-policy.mjs');
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
-  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/016_frost_effect_approval_receipts.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/017_frost_effect_approval_receipts.sql'), 'utf8'));
   let unavailable = false, sends = 0;
   const query = (...args) => {
     if (unavailable) throw new Error('isolated store unavailable');
