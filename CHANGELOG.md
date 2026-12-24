@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.140.0](https://github.com/snfx-johaver/Athena/compare/v5.139.0...v5.140.0) (2026-12-24)
+
+
+### Added
+
+* **frost:** unify chat and Talk routing ([#946](https://github.com/snfx-johaver/Athena/issues/946)) ([b077883](https://github.com/snfx-johaver/Athena/commit/b0778833587679a8c2f8ad317ab82fec470ea048))
+
+
+### Fixed
+
+* align active Frost identity ([#957](https://github.com/snfx-johaver/Athena/issues/957)) ([66baf1d](https://github.com/snfx-johaver/Athena/commit/66baf1dbf68b7f8b68dc43746e2fedcdc0a45a4e))
+
 ## [5.139.0](https://github.com/snfx-johaver/Athena/compare/v5.138.1...v5.139.0) (2026-12-24)
 
 
