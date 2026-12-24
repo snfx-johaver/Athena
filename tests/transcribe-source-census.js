@@ -141,7 +141,7 @@ check('CONTROL: an inline deadline adapter cannot invent a missing source',
 
 // A body with no source must not borrow the next caller's.
 const twoCalls = "fetch('/api/ai/transcribe', { body: JSON.stringify({ audio: a }) });"
-  + " fetch('/api/ai/transcribe', { body: JSON.stringify({ source: 'frost-voice' }) })";
+  + " fetch('/api/ai/transcribe', { body: JSON.stringify({ source: 'frost' }) })";
 check('CONTROL: a missing source is not satisfied by the next call site',
   sourceForCallAt(twoCalls, twoCalls.indexOf('fetch(')) === null,
   'the window must stop at the next call');
@@ -192,7 +192,7 @@ check('the two failure words are different values',
   'a cached old client and a probe are different events');
 
 check('a known source passes through unchanged',
-  sanitiseTurnSource('frost-voice') === 'frost-voice'
+  sanitiseTurnSource('frost') === 'frost'
   && sanitiseTurnSource('chat-mic') === 'chat-mic');
 
 // The point of the closed set: nothing a browser sends can reach the log.
