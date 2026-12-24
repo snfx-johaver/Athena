@@ -21,7 +21,7 @@ const image = { mimeType: 'image/jpeg', image: '/9j/2Q==', width: 800, height: 6
 test('native Browser tab operations share the session dashboard through native runtime admission, not scope hints or prompt parsing', async () => {
   const { registerBrowserDashboardBinding } = await import('../integrations/openclaw/snfx-board-publisher/browser-dashboard.mjs');
   const calls = [], errors = [];
-  const context = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'physical', runId: 'turn',
+  const context = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'physical', runId: 'turn',
     abortSignal: new AbortController().signal };
   let handler, widget, mutate, paused = false;
   const gateway = {
@@ -442,7 +442,7 @@ function fixture(create = createNativeBrowser) {
         return board();
       }
       assert.equal(method, 'browser.dashboard.request');
-      assert.equal(params.agentId, state.conversation.native_agent_id || 'main');
+      assert.equal(params.agentId, state.conversation.native_agent_id || 'frost');
       assert.deepEqual(params.dashboard, { name: state.widget.name, instanceId: state.widget.instanceId });
       if (params.path === '/dashboard') {
         if (params.method === 'POST') { state.paused = false; state.running = !state.openWithoutTab; }
@@ -594,7 +594,7 @@ test('native instance, physical-session and conversation retirement fence contro
   h.state.duringFrame = () => { h.state.conversation = null; };
   await assert.rejects(h.execute('frame', { instanceId: 'browser-instance-1' }), /no longer available/);
   const crossed = fixture();
-  crossed.state.boardKey = 'agent:main:another-session';
+  crossed.state.boardKey = 'agent:frost:another-session';
   await assert.rejects(crossed.execute('open'), /board session did not match/);
   assert.equal(crossed.state.frames, 0);
   const replacedSession = fixture();

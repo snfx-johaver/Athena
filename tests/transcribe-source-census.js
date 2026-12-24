@@ -192,8 +192,11 @@ check('the two failure words are different values',
   'a cached old client and a probe are different events');
 
 check('a known source passes through unchanged',
-  sanitiseTurnSource('frost-voice') === 'frost-voice'
+  sanitiseTurnSource('frost') === 'frost'
   && sanitiseTurnSource('chat-mic') === 'chat-mic');
+
+check('the retired voice identity is not a turn source',
+  sanitiseTurnSource('frost-voice') === 'unrecognised');
 
 // The point of the closed set: nothing a browser sends can reach the log.
 for (const hostile of ['a\nb', 'x'.repeat(500), '[object Object]', '../../etc']) {

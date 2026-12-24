@@ -51,7 +51,7 @@ const WRITE_TOOLS = {
   },
   keeper_turn_propose: {
     method: 'POST', path: '/memory-review/turn-proposals',
-    description: 'Submit one frost-mind turn proposal only. It is not a Keeper fact and cannot be recalled. '
+    description: 'Submit one Frost turn proposal only. It is not a Keeper fact and cannot be recalled. '
       + 'Send only the proposed fact text and confidence, never credentials or conversation excerpts.',
     properties: { claim: string(500), confidence: { type: 'number', minimum: 0, maximum: 1 } },
     required: ['claim', 'confidence'],
