@@ -1668,6 +1668,8 @@ and bounds subagent concurrency and depth to one. A missing agent, conflicting
 identity, unexpected Talk/system binding, nontrivial voice authority, changed
 model, ambiguous policy or other unresolved retired-agent reference is rejected
 instead of guessed. The source and external workspace files are never modified.
+The stock bounds live under `agents.defaults.subagents`; per-agent configuration
+retains the six-persona allowlist and explicit agent-ID requirement.
 
 This is a **candidate, not a complete installation migration**. Preserving the
 old tool policies can leave Frost's direct HA access or NEXUS's communication

@@ -94,6 +94,9 @@ function migrateSplit(agents, candidate) {
     throw new Error('Split migration requires Forge frontier without fallback');
   }
   const delegation = object(mind.subagents, 'frost-mind.subagents');
+  if (Object.hasOwn(delegation, 'maxConcurrent') || Object.hasOwn(delegation, 'maxSpawnDepth')) {
+    throw new Error('Per-agent subagent bounds are unsupported; review the native defaults');
+  }
   if (!Array.isArray(delegation.allowAgents) || delegation.allowAgents.length !== PERSONAS.length
       || new Set(delegation.allowAgents).size !== PERSONAS.length
       || PERSONAS.some(id => !delegation.allowAgents.includes(id))) {
@@ -145,7 +148,7 @@ function migrateSplit(agents, candidate) {
   const subagents = object(defaults.subagents ?? {}, 'agents.defaults.subagents');
   defaults.subagents = { ...subagents, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true };
   entries.frost = { ...mind, model: { ...model(mind.model ?? defaults.model), primary, fallbacks: [] },
-    subagents: { ...delegation, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true } };
+    subagents: { ...delegation, requireAgentId: true } };
   delete entries['frost-mind'];
   delete entries['frost-voice'];
 }

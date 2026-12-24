@@ -216,7 +216,7 @@ assert.deepEqual(split, splitBefore, 'split source is not mutated');
 assert.deepEqual(Object.keys(migrated.agents.entries).sort(), ['frost', ...personas].sort());
 assert.deepEqual(migrated.agents.entries.frost, {
   ...split.agents.entries['frost-mind'],
-  subagents: { ...split.agents.entries['frost-mind'].subagents, maxConcurrent: 1, maxSpawnDepth: 1 },
+  subagents: { ...split.agents.entries['frost-mind'].subagents, requireAgentId: true },
 });
 assert.deepEqual(migrated.agents.defaults.subagents,
   { ...split.agents.defaults.subagents, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true });
@@ -254,6 +254,8 @@ for (const mutate of [
   x => { x.agents.entries.unclassified = {}; },
   x => { delete x.agents.entries.nexus; },
   x => { x.agents.entries['frost-mind'].subagents.allowAgents = ['grid']; },
+  x => { x.agents.entries['frost-mind'].subagents.maxConcurrent = 3; },
+  x => { x.agents.entries['frost-mind'].subagents.maxSpawnDepth = 3; },
   x => { x.agents.entries['frost-mind'].model.fallbacks = ['github-copilot/auto']; },
   x => { x.agents.entries['frost-mind'].model.primary = 'github-copilot/qwen3.8-27b'; },
   x => { x.agents.entries['frost-voice'].tools.alsoAllow = ['exec']; },

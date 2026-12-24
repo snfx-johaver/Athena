@@ -68,7 +68,7 @@ function nativeAgentEntries(model) {
       tools: { allow: [...contract.tools.openclaw], fs: { workspaceOnly: true } },
       ...(id === 'frost' ? {
         workspace: '/home/node/.openclaw/workspace',
-        subagents: { allowAgents: PERSONA_IDS, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true },
+        subagents: { allowAgents: PERSONA_IDS, requireAgentId: true },
       } : {
         workspace: `/home/node/.openclaw/workspaces/${id}`,
         agentDir: `/home/node/.openclaw/agents/${id}/agent`,

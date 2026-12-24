@@ -42,7 +42,12 @@ try {
   assert.equal(config.agents.defaults.systemAgent.agentId, 'frost');
   assert.equal(config.talk.agentId, 'frost');
   assert.deepEqual(Object.keys(config.agents.entries), ['frost', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
-  assert.deepEqual(config.agents.entries.frost.subagents.allowAgents, ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper']);
+  assert.deepEqual(config.agents.entries.frost.subagents, {
+    allowAgents: ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'], requireAgentId: true,
+  });
+  assert.deepEqual(config.agents.defaults.subagents, {
+    maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true,
+  });
   assert.deepEqual(config.agents.entries.forge.model, { primary: 'github-copilot/gpt-6.2-sol', fallbacks: [] });
   assert.deepEqual(config.agents.entries.frost.tools.fs, { workspaceOnly: true });
   assert(config.agents.entries.frost.tools.allow.includes('homeassistant__ha_get_state'));
