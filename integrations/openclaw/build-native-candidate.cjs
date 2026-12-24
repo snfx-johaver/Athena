@@ -319,8 +319,8 @@ function migrateSplit(agents, candidate) {
     throw new Error('Voice Call owner is missing: review it before migration');
   }
   if (voiceCall?.config && Object.hasOwn(voiceCall.config, 'agentId')) {
-    if (voiceCall.config.agentId === 'frost-mind') voiceCall.config.agentId = 'nexus';
-    else if (voiceCall.config.agentId !== 'nexus') {
+    if (voiceCall.config.agentId === 'frost-mind') voiceCall.config.agentId = 'frost';
+    else if (voiceCall.config.agentId !== 'frost') {
       throw new Error('Ambiguous Voice Call owner: review it before migration');
     }
   }
@@ -328,8 +328,8 @@ function migrateSplit(agents, candidate) {
     const numbers = object(voiceCall.config.numbers, 'voice-call.config.numbers');
     for (const route of Object.values(numbers)) {
       object(route, 'voice-call number route');
-      if (route.agentId === 'frost-mind') route.agentId = 'nexus';
-      else if (route.agentId !== undefined && route.agentId !== 'nexus') {
+      if (route.agentId === 'frost-mind') route.agentId = 'frost';
+      else if (route.agentId !== undefined && route.agentId !== 'frost') {
         throw new Error('Ambiguous inbound Voice Call owner: review it before migration');
       }
     }

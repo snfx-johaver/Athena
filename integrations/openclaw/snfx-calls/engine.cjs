@@ -397,6 +397,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     return { kind: HISTORY_SCOPE, agentId: historyAgentId, currentState: 'cached-only', providerWide: false };
   }
   const retainedAgent = id => id === historyAgentId
+    || historyAgentId === 'frost' && id === 'frost-mind'
     || historyAgentId === 'nexus' && (id === 'frost' || id === 'frost-mind');
   const origin = row => ({ agentId: row.agentId, sessionKey: row.sessionKey, sessionId: row.sessionId });
   function retainedView(row) {

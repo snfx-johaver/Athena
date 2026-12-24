@@ -184,6 +184,7 @@ export default definePluginEntry({
     async function checkIdentity(identity, call = rpc, history = false) {
       const owner = voiceConfig().agentId;
       const accepted = identity.agentId === owner
+        || history && owner === 'frost' && identity.agentId === 'frost-mind'
         || owner === 'nexus' && (identity.agentId === 'frost' || history && identity.agentId === 'frost-mind');
       if (!accepted || typeof identity.sessionKey !== 'string'
           || !identity.sessionKey.startsWith(`agent:${identity.agentId}:`) || !identity.sessionId) {
