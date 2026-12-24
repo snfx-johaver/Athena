@@ -58,8 +58,8 @@ function projectReport(raw) {
   }
   return result;
 }
-function createCallEngine({ store, rpc, readiness, config, summarize, effects = null, reconcileCall = null, consulting = () => false, now = Date.now,
-  historyAgentId, authorizeHistory, assertHistoryCurrent = () => {} }) {
+function createCallEngine({ store, rpc, readiness, config, summarize, effects = null, reconcileCall = null, readProviderEvidence = null, consulting = () => false, now = Date.now,
+  historyAgentId, authorizeHistory, assertCallCurrent = async () => {}, assertHistoryCurrent = () => {} }) {
   const ttlMs = config.retentionDays * 86400000;
   async function change(id, observation, value) {
     const result = await store.compareAndApply(id, observation.comparison,
@@ -155,6 +155,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     return result;
   }
   async function start(id, revision, identity) {
+    await assertCallCurrent(identity);
     let observation = await owned(id, identity);
     let row = observation.value;
     if (row.revision !== revision) fail('call-review-conflict', 'The reviewed brief changed. Refresh before starting.', 409);
@@ -191,7 +192,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     const dispatched = { ...row, phase: 'dispatching', dispatchedAt: now(),
       ...(effectKeyValue ? { effectIdempotencyKey: effectKeyValue } : {}),
-      callSessionKey: `agent:${identity.agentId}:voice:athena:${id}` };
+      callSessionKey: `agent:${historyAgentId || identity.agentId}:voice:athena:${id}` };
     try {
       const entries = (await store.entries()).map(entry => entry.value);
       if (entries.some(entry => entry.id !== id && entry.phase === 'dispatching')) {
@@ -214,6 +215,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     let result;
     try {
+      await assertCallCurrent(identity);
       result = await rpc('voicecall.initiate', {
         to: row.request.telephoneNumber, mode: 'conversation', message: row.request.openingMessage,
         brief: toBrief(row.request), sessionKey: dispatched.callSessionKey, requesterSessionKey: identity.sessionKey,
@@ -241,7 +243,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     for (let page = 0; page < 10; page++) {
       assertAllowed();
       const result = await rpc('chat.history', { sessionKey: row.sessionKey, agentId: row.agentId,
-        sessionId: row.sessionId, limit: 100, maxBytes: 524288, toolResultMaxChars: 2000, offset });
+        limit: 100, maxBytes: 524288, toolResultMaxChars: 2000, offset });
       assertAllowed();
       if (result?.sessionKey !== row.sessionKey || result.sessionId !== row.sessionId) {
         fail('call-session-retired', 'The call report belongs to a different native session generation.', 409);
@@ -394,6 +396,9 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     if (!/^[a-z0-9_-]{1,80}$/i.test(historyAgentId || '')) fail('call-owner-unavailable', 'Configure the owning Frost agent before reading deployment call history.', 409);
     return { kind: HISTORY_SCOPE, agentId: historyAgentId, currentState: 'cached-only', providerWide: false };
   }
+  const retainedAgent = id => id === historyAgentId
+    || historyAgentId === 'frost' && id === 'frost-mind'
+    || historyAgentId === 'nexus' && (id === 'frost' || id === 'frost-mind');
   const origin = row => ({ agentId: row.agentId, sessionKey: row.sessionKey, sessionId: row.sessionId });
   function retainedView(row) {
     return { ...view(row, row.terminalCall), origin: origin(row),
@@ -402,11 +407,12 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       transcript: [], transcriptComplete: false,
       transcriptNotice: 'Retained local metadata only. Open this record for an exact-bound native transcript; missing delivery is not silence.' };
   }
-  async function retainedRow(id) {
+  async function retainedRow(id, readOnly = true) {
     retainedScope();
     if (!UUID.test(id || '')) fail('invalid-call-id', 'Choose a retained local call.');
     const observation = await store.observe(id);
-    if (!observation.value || observation.value.agentId !== historyAgentId || observation.value.phase === 'removed') {
+    if (!observation.value || !(readOnly ? retainedAgent(observation.value.agentId)
+      : observation.value.agentId === historyAgentId) || observation.value.phase === 'removed') {
       fail('call-not-found', 'Retained call not found in the configured owning agent scope.', 404);
     }
     return observation;
@@ -441,7 +447,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     const rows = [];
     for (const entry of entries) {
       const row = entry.value;
-      if (row?.agentId !== historyAgentId || row.phase === 'removed') continue;
+      if (!row || !retainedAgent(row.agentId) || row.phase === 'removed') continue;
       const call = retainedView(row);
       if ((!filters.search
         || [call.request.destinationName, call.request.telephoneNumber, call.request.objective, call.report?.summary]
@@ -504,6 +510,30 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     assertHistoryCurrent();
     return { source: 'frost-calls-history', operation: 'detail', scope, provider: PROVIDER_HISTORY, call };
   }
+  async function retainedProviderEvidence(id) {
+    const unavailable = () => fail('call-provider-evidence-unavailable', 'Exact provider evidence could not be verified.', 502);
+    assertHistoryCurrent();
+    const row = (await retainedRow(id)).value;
+    if (row.id !== id || !['dispatching', 'started'].includes(row.phase) || !UUID.test(row.callId || '')
+        || typeof readProviderEvidence !== 'function') unavailable();
+    const ledger = (await withLedger(row, view(row))).ledger;
+    assertHistoryCurrent();
+    if (!ledger || !ledger.externalRef) unavailable();
+    const response = await rpc('voicecall.status', { callId: row.callId });
+    assertHistoryCurrent();
+    const call = response?.call;
+    if (response?.found !== true || call?.callId !== row.callId || call.provider !== 'twilio'
+        || call.direction !== 'outbound' || call.providerCallId !== ledger.externalRef) unavailable();
+    const evidence = await readProviderEvidence(ledger.externalRef);
+    assertHistoryCurrent();
+    const current = (await retainedRow(id)).value;
+    if (current.phase !== row.phase || current.callId !== row.callId || current.effectIdempotencyKey !== row.effectIdempotencyKey
+        || current.revision !== row.revision || evidence?.sid !== ledger.externalRef) unavailable();
+    const currentLedger = (await withLedger(current, view(current))).ledger;
+    assertHistoryCurrent();
+    if (currentLedger?.externalRef !== ledger.externalRef) unavailable();
+    return { source: 'frost-calls-provider-evidence', id, ...evidence };
+  }
   async function redactRecords(records, resolve, terminalOnly = false) {
     if (!Array.isArray(records) || !records.length || records.length > 20
         || new Set(records.map(row => row?.id)).size !== records.length) {
@@ -546,9 +576,9 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
   async function removeHistory(records) {
     const scope = retainedScope();
     return { source: 'frost-calls-history', operation: 'remove-local', scope,
-      ...await redactRecords(records, retainedRow, true) };
+      ...await redactRecords(records, id => retainedRow(id, false), true) };
   }
-  return { prepare, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, removeHistory, detail: async (id, identity) =>
+  return { prepare, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, retainedProviderEvidence, removeHistory, detail: async (id, identity) =>
     snapshotOne((await owned(id, identity)).value, identity, true) };
 }
 module.exports = { createCallEngine, deliveredMessages, projectReport, TERMINAL, HISTORY_SCOPE };

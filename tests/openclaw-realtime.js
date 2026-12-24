@@ -234,19 +234,20 @@ async function main() {
     weatherCache.close();
     submitted = undefined;
     await options.runAgentTurn({ messages: [{ role: 'user', content: 'Add an event to my calendar tomorrow' }] });
-    assert.equal(submitted.agentId, 'frost-mind', 'calendar writes remain model-routed');
+    assert.equal(submitted.agentId, 'frost', 'calendar writes remain model-routed');
     activeSnapshot = { valid: true, config: { talk: {
-      agentId: expectedAgent === 'frost-mind' ? 'frost-voice' : 'frost-mind',
+      agentId: expectedAgent === 'frost' ? 'forge' : 'frost',
     } } };
     submitted = undefined;
     await assert.rejects(options.runAgentTurn({ messages: [{ role: 'user', content: 'Another request' }] }),
-      /Native Talk agent changed/);
+      /Native Talk agent must be frost/);
     assert.equal(submitted, undefined, 'a stale socket never dispatches after configuration changes');
     clientWs.close();
     assert.equal(counts.get('fixture'), 0);
   }
+  await routeCase({ valid: true, config: { talk: { agentId: 'frost' } } }, 'frost');
   await routeCase({ valid: true, config: { talk: { agentId: 'frost-mind' } } }, null);
-  await routeCase({ valid: true, config: { talk: { agentId: 'frost-voice' } } }, 'frost-voice');
+  await routeCase({ valid: true, config: { talk: { agentId: 'frost-voice' } } }, null);
   await routeCase({ valid: true, config: { talk: { agentId: 'forge' } } }, null);
   await routeCase({ valid: false, config: { talk: { agentId: 'frost-voice' } } }, null);
   await routeCase({ valid: true, config: {} }, null);

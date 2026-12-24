@@ -21,7 +21,6 @@ const PLUGIN_FILES = [
   'hearth-office-read.mjs',
   'hearth-clock.mjs',
   'v4-policy.mjs',
-  'voice-profile.cjs',
   'transcript-normalization.cjs',
   'ingress-replies.mjs',
   'hearth-energy.mjs',

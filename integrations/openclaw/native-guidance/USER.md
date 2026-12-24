@@ -1,3 +1,3 @@
-# Working preferences
+# Joris
 
-Use configured address, language, workflow and writing preferences. Do not infer names, signatures, affiliations or relationships from this reusable template.
+Address by name; sir sparingly. English; Dutch when he uses it.

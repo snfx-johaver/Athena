@@ -79,7 +79,7 @@ check('direct-first guidance keeps autonomy and methods optional without hiding 
   assert.match(FROST_GUIDANCE, /Workers receive only needed context/);
   assert.match(FROST_GUIDANCE, /No automatic fallback or per-task model-choice gate/);
   assert.match(FROST_GUIDANCE, /> Superseded .* by ATHENA per-turn routing/);
-  assert.match(NATIVE_ROUTING_GUIDANCE, /ATHENA routes each Chat\/voice turn per-turn/);
+  assert.match(NATIVE_ROUTING_GUIDANCE, /One Frost, all channels, voice included/);
   assert.match(FROST_GUIDANCE, /Reuse existing tool-boundary credentials; never copy them between agents/);
   assert.match(FROST_GUIDANCE, /Native sessions, the PostgreSQL task ledger, approvals, cancellation and source identity remain authoritative/);
   assert.match(FROST_GUIDANCE, /speaks the actual completed-task answer at the next same-Chat pause/);
@@ -153,15 +153,15 @@ check('native candidate preserves Workshop policy without changing other skill s
 
 check('personas compose context without tool authority or worker claims', () => {
   const result = personaContext(['hearth', 'grid']);
-  assert.equal(result.reasoningOwner, 'frost-mind');
+  assert.equal(result.reasoningOwner, 'frost');
   assert.equal(result.grantsAuthority, false);
   assert.deepEqual(result.personas.map(persona => persona.name), ['HEARTH', 'GRID']);
   assert.equal(PERSONAS.length, 6);
   assert.deepEqual(MERGED_OWNERS, { sentinel: 'grid', echo: 'grid', curator: 'hearth', aureus: 'hearth',
     pulse: 'hearth', envoy: 'atlas' });
-  assert.ok(PERSONAS.find(persona => persona.id === 'hearth').method.includes(
-    "Home Assistant is reached by HEARTH and by ATHENA's deterministic household fast path; no other agent."));
-  assert.match(PERSONAS.find(persona => persona.id === 'atlas').method, /mail, calendar and communication sources within existing authority/);
+  assert.match(PERSONAS.find(persona => persona.id === 'hearth').method, /Frost handles simple authorized Home Assistant reads/);
+  assert.match(PERSONAS.find(persona => persona.id === 'atlas').method, /Messaging and calls belong to NEXUS/);
+  assert.match(PERSONAS.find(persona => persona.id === 'nexus').method, /effects-ledger receipt/);
   assert(Object.isFrozen(result.personas[0]));
   assert.throws(() => personaContext(['grid', 'grid']), /distinct/);
   assert.throws(() => personaContext(['invented']), /Unknown/);
@@ -170,12 +170,10 @@ check('personas compose context without tool authority or worker claims', () => 
 check('Frost policy is goal-led and preserves the native authority boundary', () => {
   assert.match(ROUTING_CONTRACT, /Option B is the binding target architecture/);
   assert.match(ROUTING_CONTRACT, /Current runtime \(until PR 1 merges\):.*still use the frost-voice \/ frost-mind split/);
-  assert.match(NATIVE_ROUTING_GUIDANCE, /all others go to `frost-voice`/);
+  assert.match(NATIVE_ROUTING_GUIDANCE, /One Frost, all channels, voice included/);
   assert.match(FROST_GUIDANCE, /ATHENA owns authentication, transport, presentation, voice and approvals/);
-  assert.match(NATIVE_ROUTING_GUIDANCE, /Tool, household action, calendar reasoning, mail, Keeper write\/synthesis, web and multi-step turns go to `frost-mind`/);
-  assert.match(NATIVE_ROUTING_GUIDANCE, /frost-voice is tool-free and has NO sessions_spawn/);
-  assert.match(NATIVE_ROUTING_GUIDANCE, /On error or no first token within 6 seconds, ATHENA retries the turn through frost-mind once and logs the fallback/);
-  assert.match(NATIVE_ROUTING_GUIDANCE, /Talk binds to frost-voice/);
+  assert.match(NATIVE_ROUTING_GUIDANCE, /- forge: code \(frontier\)/);
+  assert.doesNotMatch(NATIVE_ROUTING_GUIDANCE, /frost-voice|frost-mind/);
   assert.match(FROST_GUIDANCE, /Reuse existing tool-boundary credentials/);
   assert.match(FROST_GUIDANCE, /relevant Keeper context first, plan, answer directly when possible or spawn only GRID, HEARTH, ATLAS, NEXUS, FORGE and KEEPER/);
   assert.match(FROST_GUIDANCE, /Lasting or security actions require ask_user approval in the ATHENA app through native controls before dispatch/);

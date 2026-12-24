@@ -818,10 +818,15 @@ function memoryRepository() {
           attachments: [{ type, origin: 'file', fileName: 'capture.png', mimeType: 'image/png', content: 'YQ==' }] };
         const service = createAgentFabric({
           env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
-          readConversation: async () => ({ mode: 'agent' }),
+          readConversation: async () => ({
+            mode: 'agent', provider: 'openclaw',
+            native_agent_id: experience === 'code' ? 'forge' : 'main',
+            native_session_key: experience === 'code' ? 'agent:forge:fixture' : 'agent:main:fixture',
+            native_session_id: 'native-session',
+          }),
           validateModel: async (model, agentId, signal, requirements) => {
             order.push('model');
-            assert.equal(agentId, 'main');
+            assert.equal(agentId, experience === 'code' ? 'forge' : 'main');
             assert.equal(signal, undefined);
             assert.deepEqual(requirements, { requiresImages: true, experience });
             return validateModelCatalogue(catalogue, model, requirements);
@@ -832,7 +837,7 @@ function memoryRepository() {
         });
         service.setDispatcher({ enqueue: async () => { order.push('queue'); } });
         const denied = await service.createTask(input, 'alice');
-        assert.equal(denied.reason, 'model_not_image_capable');
+        assert.equal(denied.reason, 'model_not_image_capable', JSON.stringify(denied));
         assert.equal(repository.tasks.size, 0);
         assert.deepEqual(order, ['model']);
         assert.equal((await service.createTask({ ...input, model: '' }, 'alice')).reason, 'model_required');
@@ -1080,6 +1085,63 @@ function memoryRepository() {
       'approved', 'alice', { actionId: envelope.approvalId })).status, 409);
   });
 
+  await check('native questions require the owning current Frost task and an explicitly confirmed answer', async () => {
+    let active = true, answer = { ok: true, questionSubmitted: true }, calls = 0;
+    const task = { id: 'fixture-task', owner: 'alice', runtime_id: 'openclaw', status: 'running',
+      repository_context: { nativeAgent: { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
+        agentId: 'frost', sessionKey: 'agent:frost:fixture', runId: 'run-fixture' } } };
+    const repository = { async getTask(_id, owner) { return owner === 'alice' ? task : null; },
+      async isLatestNativeConversationTask() { return active; } };
+    const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {
+      async reconcileNativeTurn(_task, _context, action) {
+        calls++;
+        assert.equal(action.kind, 'question-answer');
+        return answer;
+      },
+    }]]) });
+    const question = { id: 'ask-fixture', fingerprint: 'fingerprint', answers: { choice: 'Deny' } };
+    assert.equal((await service.answerNativeQuestion(task.id, 'bob', question)).status, 404);
+    active = false;
+    assert.equal((await service.answerNativeQuestion(task.id, 'alice', question)).status, 409);
+    active = true;
+    task.status = 'completed';
+    assert.equal((await service.answerNativeQuestion(task.id, 'alice', question)).status, 409);
+    task.status = 'running';
+    task.repository_context.nativeAgent.agentId = 'nexus';
+    assert.equal((await service.answerNativeQuestion(task.id, 'alice', question)).status, 409);
+    task.repository_context.nativeAgent.agentId = 'frost';
+    assert.equal(calls, 0);
+    answer = { ok: false };
+    assert.equal((await service.answerNativeQuestion(task.id, 'alice', question)).code, 'native_question_unconfirmed');
+    answer = { ok: true, questionSubmitted: true };
+    assert.deepEqual(await service.answerNativeQuestion(task.id, 'alice', question),
+      { ok: true, questionSubmitted: true });
+    assert.equal(calls, 2);
+  });
+  await check('question answer route keeps the authenticated actor and never claims an unconfirmed submission', async () => {
+    const { createAgentRouter } = require('../lib/agentRouter');
+    const calls = [];
+    let reply = { ok: false, status: 409, code: 'native_question_unconfirmed', error: 'unconfirmed' };
+    const router = createAgentRouter({ service: { async answerNativeQuestion(...args) {
+      calls.push(args);
+      return reply;
+    } }, repository: {}, audit() {} });
+    const call = body => new Promise((resolve, reject) => {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+        json(payload) { resolve({ status: this.statusCode, ...payload }); } };
+      router.handle({ method: 'POST', url: '/tasks/00000000-0000-4000-8000-000000000001/questions/ask-fixture/answer',
+        session: { username: 'alice' }, body }, res, error => reject(error || new Error('no response')));
+    });
+    assert.equal((await call({ fingerprint: 'x', answers: {}, owner: 'bob' })).status, 400);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(await call({ fingerprint: 'x', answers: { choice: 'Deny' } }),
+      { status: 409, error: 'unconfirmed', code: 'native_question_unconfirmed' });
+    assert.equal(calls[0][1], 'alice');
+    assert.deepEqual(calls[0][2], { id: 'ask-fixture', fingerprint: 'x', answers: { choice: 'Deny' } });
+    reply = { ok: true, questionSubmitted: true };
+    assert.deepEqual(await call({ fingerprint: 'x', answers: { choice: 'Allow' } }),
+      { status: 200, questionSubmitted: true });
+  });
   await check('approval route answers a submitted native decision and an unconfirmed one without throwing or claiming success', async () => {
     const { createAgentRouter } = require('../lib/agentRouter');
     const crypto = require('crypto');
@@ -1811,7 +1873,7 @@ function memoryRepository() {
     }, 'owner');
     assert.strictEqual(created.ok, true);
     assert.strictEqual(created.task.repository_context.chatModel, 'github-copilot/gpt-5-mini');
-    assert.deepStrictEqual(validations, [{ model: 'github-copilot/gpt-5-mini', agent: 'main' }]);
+    assert.deepStrictEqual(validations, [{ model: 'github-copilot/gpt-5-mini', agent: 'frost' }]);
     const before = repository.tasks.size;
     const rejected = await service.createTask({
       objective: 'Explain a musical scale', model: 'unknown/model',
@@ -1953,11 +2015,11 @@ function memoryRepository() {
       };
       const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
         readConversation: async (owner, id) => owner === 'alice' && id === conversationId
-          ? { mode: 'agent', provider: 'openclaw', native_agent_id: chatOrigin ? 'frost-mind' : 'atlas',
-            native_session_key: chatOrigin ? 'agent:frost-mind:selected-session' : 'agent:atlas:selected-session',
+          ? { mode: 'agent', provider: 'openclaw', native_agent_id: chatOrigin ? 'frost' : 'atlas',
+            native_session_key: chatOrigin ? 'agent:frost:selected-session' : 'agent:atlas:selected-session',
             native_session_id: 'native-session' } : null,
         resolveQuickModel: async (_owner, _id, targetAgentId) => {
-          assert.equal(targetAgentId, chatOrigin ? 'frost-mind' : undefined);
+          assert.equal(targetAgentId, chatOrigin ? 'frost' : undefined);
           return localModel;
         },
         validateModel: async model => model === localModel && !localAvailable
@@ -1986,15 +2048,15 @@ function memoryRepository() {
           mode: chatOrigin ? 'native-task' : 'native-agent', runtimeId: 'openclaw', conversationId,
           turnId: crypto.randomUUID(), experience: 'agent', objective: 'Answer using the local model.',
           model: chatOrigin ? '' : localModel,
-          ...(chatOrigin ? { agentId: 'frost-mind', [CHAT_HANDOFF]: {
-            sourceAgentId: 'frost-mind', sourceExperience: 'chat', conversationId,
-            sourceTaskId: crypto.randomUUID(), sourceRunId: crypto.randomUUID(), targetAgentId: 'frost-mind',
+          ...(chatOrigin ? { agentId: 'frost', [CHAT_HANDOFF]: {
+            sourceAgentId: 'frost', sourceExperience: 'chat', conversationId,
+            sourceTaskId: crypto.randomUUID(), sourceRunId: crypto.randomUUID(), targetAgentId: 'frost',
             objectiveHash: crypto.createHash('sha256').update('Read-only task').digest('hex'), contextTurns: 2,
           } } : {}),
         }, 'alice');
         assert.equal(result.ok, true, result.error);
         assert.equal(result.task.id, taskId);
-        assert.equal(result.task.agent_id, chatOrigin ? 'frost-mind' : 'atlas');
+        assert.equal(result.task.agent_id, chatOrigin ? 'frost' : 'atlas');
         assert.equal(result.task.current_activity,
           chatOrigin && available ? 'Task queued for dispatch' : 'Waiting for local model slot');
         assert.equal(result.task.repository_context.chatModel, localModel);
@@ -2062,7 +2124,7 @@ function memoryRepository() {
       logger: { error() {} },
     });
     service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
-    for (const agentId of ['main', 'frost-mind', 'fast']) {
+    for (const agentId of ['main', 'frost', 'fast']) {
       const created = await service.createTask({ agentId, objective: 'Inspect readiness' }, 'owner');
       assert.strictEqual(created.ok, true);
       const stored = repository.tasks.get(created.task.id);

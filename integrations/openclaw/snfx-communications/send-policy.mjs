@@ -1,4 +1,5 @@
-import { assertCaller, digest, fail, object, sameBinding, within } from './access.mjs';
+import { randomUUID } from 'node:crypto';
+import { assertCaller, digest, effectHash, fail, object, sameBinding, within } from './access.mjs';
 import boundary from './boundary.cjs';
 
 export const communicationOperation = boundary.communicationOperation;
@@ -77,10 +78,29 @@ export function createMessagingEffects({ baseUrl, bearer, fetchImpl = globalThis
     return body.effect;
   }
   return {
-    begin: input => request('begin', input),
-    attempting: idempotencyKey => request('attempting', { idempotencyKey }),
-    settle: (idempotencyKey, state, options = {}) => request('settle', { idempotencyKey, state,
-      externalRef: options.externalRef || null, lastError: options.lastError || null }),
+    async begin(input) {
+      const row = await request('begin', input);
+      if (!row || row.action_id !== input.actionId || row.idempotency_key !== input.idempotencyKey
+          || row.tool !== 'messaging.send' || row.state !== 'intended'
+          || row.args_hash !== input.argsHash || row.task_id !== input.taskId || row.tool_call_id !== input.toolCallId
+          || !row.approval_receipt || effectHash(row.approval_receipt) !== effectHash(input.approvalReceipt)) {
+        fail('effects-bridge-invalid-receipt');
+      }
+      return row;
+    },
+    async attempting(idempotencyKey) {
+      const row = await request('attempting', { idempotencyKey });
+      if (!row || row.idempotency_key !== idempotencyKey || row.tool !== 'messaging.send'
+          || row.state !== 'attempting') fail('effects-bridge-invalid-receipt');
+      return row;
+    },
+    async settle(idempotencyKey, state, options = {}) {
+      const row = await request('settle', { idempotencyKey, state,
+        externalRef: options.externalRef || null, lastError: options.lastError || null });
+      if (!row || row.idempotency_key !== idempotencyKey || row.tool !== 'messaging.send'
+          || row.state !== state) fail('effects-bridge-invalid-receipt');
+      return row;
+    },
     get: idempotencyKey => request('get', { idempotencyKey }),
   };
 }
@@ -189,7 +209,11 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
           allowedDecisions: ['allow-once', 'deny'],
           onResolution(resolution) {
             if (approvals.get(key) !== token) return;
-            if (resolution === 'allow-once' && now() < token.expiresAt) token.approved = true;
+            if (resolution === 'allow-once' && now() < token.expiresAt) {
+              token.approved = true;
+              token.approvedAt = new Date(now()).toISOString();
+              token.receiptId = randomUUID();
+            }
             else approvals.delete(key);
           },
         } };
@@ -202,6 +226,9 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
       if (!token?.approved || token.id !== exactId(input) || token.expiresAt <= now()) fail('exact-human-message-approval-required');
       const { id, draft, source } = readDraft(context, input, signal);
       if (draft.fingerprint !== token.fingerprint) fail('approved-message-draft-changed');
+      if (!effects || ['begin', 'attempting', 'settle'].some(method => typeof effects[method] !== 'function')) {
+        fail('message-effects-ledger-required');
+      }
       const deadline = new AbortController();
       const activeSignal = AbortSignal.any([deadline.signal, AbortSignal.timeout(25000), signal,
         context.abortSignal].filter(Boolean));
@@ -222,38 +249,50 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
         check();
         await within(store.consumeDraft(id, draft.fingerprint, check, now()), consumeTimeoutMs, 'message-consumption-timeout');
         check();
-        if (effects) {
-          await effects.begin({
-            actionId,
-            idempotencyKey: effectKeyValue,
-            taskId: context.runId,
+        const approvalReceipt = {
+          version: 1,
+          receiptId: token.receiptId,
+          source: 'openclaw.plugin-approval',
+          decision: 'allow-once',
+          approvedAt: token.approvedAt,
+          actionHash: effectHash(effectArgs),
+          binding: {
+            agentId: context.agentId,
+            sessionKey: context.sessionKey,
+            sessionId: context.sessionId,
+            runId: context.runId,
             toolCallId: callId,
-            tool: 'messaging.send',
-            argsHash: digest(effectArgs),
-            args: effectArgs,
-          });
-          await effects.attempting(effectKeyValue);
-          attempted = true;
-        }
+          },
+        };
+        await effects.begin({
+          actionId,
+          idempotencyKey: effectKeyValue,
+          taskId: context.runId,
+          toolCallId: callId,
+          tool: 'messaging.send',
+          argsHash: effectHash(effectArgs),
+          args: effectArgs,
+          approvalReceipt,
+        });
+        await effects.attempting(effectKeyValue);
+        attempted = true;
         // This is the tool's own awaited execution boundary, not a best-effort hook.
         const dispatchReceipt = await prepared.dispatch(check);
-        if (effects) {
-          attempted = false;
-          try {
-            await effects.settle(effectKeyValue, 'unknown', {
-              externalRef: dispatchReceipt?.messageId || null,
-              lastError: 'The source accepted the message but delivery was not confirmed',
-            });
-          } catch (error) {
-            throw Object.assign(new Error('Message delivery and ledger settlement are unconfirmed; do not retry', { cause: error }), {
-              code: 'message-outcome-unknown-approval-consumed-do-not-retry',
-            });
-          }
+        attempted = false;
+        try {
+          await effects.settle(effectKeyValue, 'unknown', {
+            externalRef: dispatchReceipt?.messageId || null,
+            lastError: 'The source accepted the message but delivery was not confirmed',
+          });
+        } catch (error) {
+          throw Object.assign(new Error('Message delivery and ledger settlement are unconfirmed; do not retry', { cause: error }), {
+            code: 'message-outcome-unknown-approval-consumed-do-not-retry',
+          });
         }
         return { status: 'unknown', channel: draft.channel, attemptId: id, receipt: 'source-accepted',
           notice: 'Delivery could not be confirmed. Do not resend automatically.', retryAllowed: false };
       } catch (error) {
-        if (effects && attempted) {
+        if (attempted) {
           try {
             await effects.settle(effectKeyValue, 'unknown', {
               lastError: 'Messaging dispatch outcome was not confirmed',

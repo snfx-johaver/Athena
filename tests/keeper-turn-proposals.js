@@ -25,16 +25,16 @@ async function main() {
     await db.query('INSERT INTO admin_users VALUES($1,$2,1,false)', [user, actor.username]);
     let principal = actor.userId;
     const proposals = createKeeperTurnProposals({ pool, ownerPrincipal: () => principal });
-    const identity = { agentId: 'frost-mind', sessionKey: 'agent:frost-mind:fixture', runId: randomUUID() };
+    const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', runId: randomUUID() };
     const payload = { claim: 'The fixture project prefers blue.', confidence: 0.8 };
     const task = randomUUID();
-    const context = { nativeAgent: { origin: 'openclaw-native-v1', agentId: 'frost-mind',
+    const context = { nativeAgent: { origin: 'openclaw-native-v1', agentId: 'frost',
       sessionKey: identity.sessionKey, runId: identity.runId } };
     await assert.rejects(proposals.propose('private', identity, payload), { status: 403 });
-    await db.query(`INSERT INTO frost_agent_tasks VALUES($1,$2,'openclaw','running','frost-mind','private',$3::jsonb)`,
+    await db.query(`INSERT INTO frost_agent_tasks VALUES($1,$2,'openclaw','running','frost','private',$3::jsonb)`,
       [task, actor.username, JSON.stringify(context)]);
     await assert.rejects(proposals.propose('private', { ...identity, runId: randomUUID() }, payload), { status: 403 });
-    await assert.rejects(proposals.propose('private', { ...identity, sessionKey: 'agent:frost-mind:other' }, payload), { status: 403 });
+    await assert.rejects(proposals.propose('private', { ...identity, sessionKey: 'agent:frost:other' }, payload), { status: 403 });
     const receipt = await proposals.propose('private', identity, payload);
     assert.equal(receipt.created, true);
     assert.deepEqual(await proposals.propose('private', identity, payload), { id: receipt.id, created: false });

@@ -154,7 +154,7 @@ check('shared turn resolution admits conversation, handoff and blocked outcomes 
 
 check('every canonical Council agent has a bounded execution contract', () => {
   const canonical = [
-    'frost-voice', 'frost-mind', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper',
+    'frost', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper',
   ];
   assert.deepStrictEqual(canonical.filter((id) => !contracts.agents[id]), []);
   for (const id of canonical) {
@@ -168,7 +168,9 @@ check('every canonical Council agent has a bounded execution contract', () => {
 
 check('runtime aliases resolve without creating duplicate identities', () => {
   assert.strictEqual(contractFor('keeper-life', 'openclaw').id, 'keeper');
-  assert.strictEqual(contractFor('main', 'openclaw').id, 'frost-mind');
+  assert.strictEqual(contractFor('main', 'openclaw').id, 'frost');
+  assert.strictEqual(contractFor('frost-mind', 'openclaw').id, 'frost');
+  assert.strictEqual(contractFor('frost-voice', 'openclaw'), null);
   assert.strictEqual(contractFor('grid', 'copilot'), null);
   assert.strictEqual(contractFor('hub', 'openclaw'), null);
   assert.strictEqual(contractFor('hub', 'copilot'), null);
@@ -191,7 +193,7 @@ check('structured execution rejects foreign operations without trusting client a
   assert.match(normaliseExecutionRequest('hearth', 'openclaw', {
     operation: 'message.send', approvalMode: 'execute', approved: true,
   }).error, /not allowed/);
-  const message = normaliseExecutionRequest('atlas', 'openclaw', {
+  const message = normaliseExecutionRequest('nexus', 'openclaw', {
     operation: 'message.send', approvalMode: 'execute', approved: true,
     approval: { target: 'signal:recipient', content: 'Do not trust this flag' },
   });
@@ -246,7 +248,7 @@ check('public cited research recognizes tool identifiers and ordinary discovery 
   assert.strictEqual(explicit.execution.operation, 'relationship.research', 'explicit contracts remain explicit');
 });
 check('structured execution freezes bounded context but leaves approval to the tool boundary', () => {
-  const result = normaliseExecutionRequest('atlas', 'openclaw', {
+  const result = normaliseExecutionRequest('nexus', 'openclaw', {
     operation: 'message.send',
     approvalMode: 'execute',
     contextRefs: ['contact:friend'],
@@ -827,7 +829,7 @@ check('board actions are constrained by agent ownership and authorization', () =
     boardActionPermission('atlas', 'scout', 'linkedin.scheduler.draft', 'prepare').error,
     /runtime is not allowed/,
   );
-  assert.ok(contracts.agents['frost-mind'].handoffs.some(handoff => handoff.to === 'atlas'));
+  assert.ok(contracts.agents.frost.handoffs.some(handoff => handoff.to === 'atlas'));
   assert.ok(contracts.agents.atlas.skills.openclaw.includes('envoy-linkedin'));
   assert.strictEqual(
     boardActionPermission('atlas', 'openclaw', 'linkedin.scheduler.draft', 'prepare').ok,
@@ -849,6 +851,10 @@ check('board actions are constrained by agent ownership and authorization', () =
   );
   assert.match(
     boardActionPermission('atlas', 'openclaw', 'message.send', 'prepare').error,
+    /not owned/,
+  );
+  assert.match(
+    boardActionPermission('nexus', 'openclaw', 'message.send', 'prepare').error,
     /requires execute/,
   );
   assert.match(
@@ -877,10 +883,17 @@ check('personal mail/calendar declaration belongs to NEXUS without moving other 
     assert.strictEqual(contracts.agents.nexus.tools.openclaw.includes(tool), false);
   }
   assert.ok(contracts.agents.nexus.tools.openclaw.includes('communication_read'));
-  assert.match(contracts.agents.nexus.decisionBoundary, /lasting actions need app approval/);
-  const routes = new Map(contracts.agents['frost-mind'].handoffs.map(handoff => [handoff.to, handoff.when]));
-  assert.match(routes.get('nexus'), /executive tasks and brief/);
-  assert.match(routes.get('atlas'), /research, communication or social/);
+  assert.ok(contracts.agents.nexus.tools.openclaw.includes('messaging_send'));
+  assert.ok(contracts.agents.nexus.tools.openclaw.includes('frost_call'));
+  assert.strictEqual(contracts.agents.atlas.tools.openclaw.includes('messaging_send'), false);
+  assert.strictEqual(contracts.agents.atlas.operations['message.send'], undefined);
+  assert.ok(operationFor('nexus', 'openclaw', 'call.prepare'));
+  assert.ok(operationFor('nexus', 'openclaw', 'call.inspect'));
+  assert.strictEqual(operationFor('nexus', 'openclaw', 'call.start'), null);
+  assert.match(contracts.agents.nexus.decisionBoundary, /effects-ledger receipt/);
+  const routes = new Map(contracts.agents.frost.handoffs.map(handoff => [handoff.to, handoff.when]));
+  assert.match(routes.get('nexus'), /messaging, calls, executive tasks and brief/);
+  assert.match(routes.get('atlas'), /research, influence, learning or social drafts/);
   for (const retired of ['echo', 'sentinel', 'curator', 'aureus', 'pulse', 'envoy']) {
     assert.strictEqual(routes.has(retired), false, `${retired} is retired and never a route target`);
   }
@@ -889,7 +902,7 @@ check('personal mail/calendar declaration belongs to NEXUS without moving other 
 check('public contracts omit tool internals while exposing decisions and handoffs', () => {
   const value = publicContract('keeper', ['scout', 'openclaw']);
   assert.strictEqual(value.mandate.includes('knowledge, memory and provenance'), true);
-  assert.strictEqual(value.operations.some((item) => item.id === 'memory.write_approved'), true);
+  assert.strictEqual(value.operations.some((item) => item.id === 'memory.write_approved'), false);
   assert.strictEqual(Object.prototype.hasOwnProperty.call(value, 'tools'), false);
 });
 

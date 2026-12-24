@@ -13,12 +13,7 @@ const assistReads = new Set(["homeassistant__GetLiveContext", "llm__GetDateTime"
 export function frostSpawnPolicy(event, context) {
   if (event.toolName !== "sessions_spawn") return;
   const target = event.params?.agentId;
-  const voice = context?.agentId === "frost-voice";
-  const allowed = voice ? ["frost-mind"] : context?.agentId === "frost-mind" ? personas : [];
-  if (voice && (!context.sessionKey?.startsWith("agent:frost-voice:")
-      || !context.sessionId || !context.runId || !context.toolCallId || context.abortSignal?.aborted)) {
-    return { block: true, blockReason: "Voice delegation requires its current native requester-bound invocation." };
-  }
+  const allowed = ["frost", "frost-mind"].includes(context?.agentId) ? personas : [];
   if (!allowed.includes(target) || event.params?.context !== "isolated"
       || ["model", "provider", "thinking", "fastMode", "runtime", "agentDir", "workspace",
         "sessionKey", "sessionId", "requesterSessionKey", "requesterSessionId",
@@ -32,7 +27,8 @@ export function frostEffectPolicy(event, context) {
   const effect = effects.has(event.toolName)
     || event.toolName === "hearth_assist" && !assistReads.has(event.params?.operation);
   if (!effect) return;
-  if (!personas.includes(context?.agentId) || !context.sessionId || !context.sessionKey
+  if (!personas.includes(context?.agentId) && !["frost", "frost-mind"].includes(context?.agentId)
+      || !context.sessionId || !context.sessionKey
       || !context.runId || !context.toolCallId || context.abortSignal?.aborted) {
     return { block: true, blockReason: "Lasting/security actions require a current native invocation and approval in ATHENA." };
   }

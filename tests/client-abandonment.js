@@ -97,7 +97,7 @@ async function main() {
   assert.doesNotMatch(chatRoute, /req\.on\('close'/,
     'normal request-body completion must never cancel the native Chat turn');
   assert.match(chatRoute, /runOpenclawConversation\(\{[^]*?signal:\s*(?:signal|turnSignal)/,
-    'the native frost-mind turn must share the abandonment-aware deadline');
+    'the native Frost turn must share the abandonment-aware deadline');
   assert.match(chatRoute, /finally \{\s*clearInterval\(keepalive\);\s*unbind\(\);/);
   assert.match(relaySource, /while \(!isCancelled\(\)/);
   assert.match(relaySource, /signal\.addEventListener\('abort', cancelReader/);

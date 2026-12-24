@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const SELECTORS = ['profile', 'allow', 'alsoAllow', 'deny', 'byProvider', 'toolsBySender'];
+const PERSONAS = ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
+const RETIRED_AGENTS = new Set(['frost-mind', 'frost-voice']);
 function object(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`${label} must be an object`);
@@ -38,6 +40,139 @@ function preservedPolicyPaths(source) {
   return paths.sort();
 }
 
+function rejectRetiredReferences(value, key = '') {
+  if (typeof value === 'string') {
+    if (key !== 'workspace' && key !== 'agentDir'
+        && (RETIRED_AGENTS.has(value) || /^agent:frost-(?:mind|voice):/.test(value))) {
+      throw new Error('Unresolved retired agent reference: review configuration before migration');
+    }
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  for (const [childKey, child] of Object.entries(value)) {
+    if (RETIRED_AGENTS.has(childKey)) {
+      throw new Error('Unresolved retired agent policy: review configuration before migration');
+    }
+    rejectRetiredReferences(child, childKey);
+  }
+}
+
+function migrateSplit(agents, candidate) {
+  const entries = agents.entries;
+  if (!Object.hasOwn(entries, 'frost-mind') || !Object.hasOwn(entries, 'frost-voice')
+      || Object.hasOwn(entries, 'frost') || Object.hasOwn(entries, 'main')
+      || PERSONAS.some(id => !Object.hasOwn(entries, id))
+      || Object.keys(entries).some(id => !RETIRED_AGENTS.has(id) && !PERSONAS.includes(id))) {
+    throw new Error('Split migration requires one mind, one voice and all six personas without main or frost');
+  }
+  const mind = object(entries['frost-mind'], 'frost-mind');
+  const voice = object(entries['frost-voice'], 'frost-voice');
+  const defaults = object(agents.defaults, 'agents.defaults');
+  for (const id of [defaults.systemAgent?.agentId, candidate.talk?.agentId]) {
+    if (id !== undefined && !RETIRED_AGENTS.has(id)) {
+      throw new Error('Ambiguous existing system or Talk agent: review it before migration');
+    }
+  }
+  const model = value => typeof value === 'string' ? { primary: value } : object(value, 'model');
+  const localModel = value => {
+    const selected = model(value);
+    if (typeof selected.primary !== 'string'
+        || !/^llama\/qwen3\.8[:-]27b(?:[-_:].*)?$/i.test(selected.primary)
+        || selected.fallbacks !== undefined && (!Array.isArray(selected.fallbacks) || selected.fallbacks.length)) {
+      throw new Error('Split migration requires an explicit local 27B model without fallback');
+    }
+    return selected.primary;
+  };
+  const primary = localModel(mind.model ?? defaults.model);
+  localModel(defaults.model);
+  if (mind.utilityModel !== undefined) localModel(mind.utilityModel);
+  if (defaults.utilityModel !== undefined) localModel(defaults.utilityModel);
+  object(candidate.models?.providers?.llama, 'models.providers.llama');
+  const forgeModel = model(object(entries.forge, 'forge').model);
+  if (forgeModel.primary !== 'github-copilot/gpt-6.2-sol'
+      || forgeModel.fallbacks !== undefined && (!Array.isArray(forgeModel.fallbacks) || forgeModel.fallbacks.length)) {
+    throw new Error('Split migration requires Forge frontier without fallback');
+  }
+  const delegation = object(mind.subagents, 'frost-mind.subagents');
+  if (Object.hasOwn(delegation, 'maxConcurrent') || Object.hasOwn(delegation, 'maxSpawnDepth')) {
+    throw new Error('Per-agent subagent bounds are unsupported; review the native defaults');
+  }
+  if (!Array.isArray(delegation.allowAgents) || delegation.allowAgents.length !== PERSONAS.length
+      || new Set(delegation.allowAgents).size !== PERSONAS.length
+      || PERSONAS.some(id => !delegation.allowAgents.includes(id))) {
+    throw new Error('Split migration requires the exact six-persona allowlist');
+  }
+  const voiceTools = object(voice.tools, 'frost-voice.tools');
+  if (!Array.isArray(voiceTools.allow) || voiceTools.allow.length
+      || !Array.isArray(voiceTools.deny) || !voiceTools.deny.includes('*')
+      || Object.keys(voiceTools).some(key => !['allow', 'deny', 'codeMode'].includes(key))
+      || voiceTools.codeMode?.enabled === true
+      || !Array.isArray(voice.skills) || voice.skills.length
+      || voice.memory?.search?.enabled !== false
+      || voice.subagents?.allowAgents !== undefined
+        && (!Array.isArray(voice.subagents.allowAgents) || voice.subagents.allowAgents.length)) {
+    throw new Error('Voice agent has nontrivial authority or memory: review it before migration');
+  }
+  for (const entry of Object.values(entries)) object(entry, 'Agent');
+  for (const [id, entry] of Object.entries(entries)) {
+    if (id === 'frost-voice') continue;
+    for (const field of ['model', 'utilityModel']) {
+      const selected = entry[field];
+      if (selected && typeof selected === 'object' && selected.fallbacks !== undefined
+          && !Array.isArray(selected.fallbacks)) {
+        throw new Error('Agent model fallbacks must be an array');
+      }
+      const refs = typeof selected === 'string' ? [selected]
+        : selected && typeof selected === 'object' ? [selected.primary, ...(selected.fallbacks || [])] : [];
+      if (refs.some(ref => typeof ref === 'string' && /^llama-voice\//i.test(ref))) {
+        throw new Error('A retained agent still selects the retired voice provider');
+      }
+    }
+  }
+  if (candidate.bindings !== undefined) {
+    if (!Array.isArray(candidate.bindings)) throw new Error('bindings must be an array');
+    for (const binding of candidate.bindings) {
+      object(binding, 'binding');
+      if (binding.agentId === 'main') throw new Error('Ambiguous main channel binding: review it before migration');
+      if (RETIRED_AGENTS.has(binding.agentId)) binding.agentId = 'frost';
+    }
+  }
+  const activeMemory = candidate.plugins?.entries?.['active-memory']?.config;
+  if (activeMemory && Object.hasOwn(activeMemory, 'agents')) {
+    if (!Array.isArray(activeMemory.agents) || activeMemory.agents.includes('frost-voice')
+        || activeMemory.agents.includes('frost') && activeMemory.agents.includes('frost-mind')) {
+      throw new Error('Ambiguous active-memory agent policy: review it before migration');
+    }
+    activeMemory.agents = activeMemory.agents.map(id => id === 'frost-mind' ? 'frost' : id);
+  }
+  const voiceCall = candidate.plugins?.entries?.['voice-call'];
+  if (voiceCall?.enabled === true && !Object.hasOwn(voiceCall.config || {}, 'agentId')) {
+    throw new Error('Voice Call owner is missing: review it before migration');
+  }
+  if (voiceCall?.config && Object.hasOwn(voiceCall.config, 'agentId')) {
+    if (voiceCall.config.agentId === 'frost-mind') voiceCall.config.agentId = 'frost';
+    else if (voiceCall.config.agentId !== 'frost') {
+      throw new Error('Ambiguous Voice Call owner: review it before migration');
+    }
+  }
+  if (voiceCall?.config?.numbers !== undefined) {
+    const numbers = object(voiceCall.config.numbers, 'voice-call.config.numbers');
+    for (const route of Object.values(numbers)) {
+      object(route, 'voice-call number route');
+      if (route.agentId === 'frost-mind') route.agentId = 'frost';
+      else if (route.agentId !== undefined && route.agentId !== 'frost') {
+        throw new Error('Ambiguous inbound Voice Call owner: review it before migration');
+      }
+    }
+  }
+  const subagents = object(defaults.subagents ?? {}, 'agents.defaults.subagents');
+  defaults.subagents = { ...subagents, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true };
+  entries.frost = { ...mind, model: { ...model(mind.model ?? defaults.model), primary, fallbacks: [] },
+    subagents: { ...delegation, requireAgentId: true } };
+  delete entries['frost-mind'];
+  delete entries['frost-voice'];
+}
+
 function buildNativeCandidate(source) {
   object(source, 'config');
   assertResolved(source);
@@ -45,15 +180,31 @@ function buildNativeCandidate(source) {
   const agents = object(candidate.agents, 'agents');
   if (Object.hasOwn(agents, 'list')) throw new Error('Use native agents.entries, not legacy agents.list');
   const entries = object(agents.entries, 'agents.entries');
-  object(entries.main, 'agents.entries.main');
+  const split = Object.hasOwn(entries, 'frost-mind') || Object.hasOwn(entries, 'frost-voice');
+  if (split) migrateSplit(agents, candidate);
+  if (Object.hasOwn(entries, 'main')) {
+    if (Object.hasOwn(entries, 'frost')) throw new Error('Use one canonical agents.entries.frost identity');
+    entries.frost = entries.main;
+    delete entries.main;
+  }
+  object(entries.frost, 'agents.entries.frost');
   agents.ownership = 'explicit';
   agents.defaults = object(agents.defaults || {}, 'agents.defaults');
+  agents.defaults.systemAgent = { ...object(agents.defaults.systemAgent || {}, 'agents.defaults.systemAgent'),
+    agentId: 'frost' };
+  candidate.talk = { ...object(candidate.talk || {}, 'talk'), agentId: 'frost' };
+  if (split) rejectRetiredReferences(candidate);
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);
-    delete entry.default; // explicit ownership rejects legacy default markers; main is the native default id
+    delete entry.default; // explicit ownership rejects legacy default markers
     if (entry.tools !== undefined) object(entry.tools, `agents.entries.${id}.tools`);
   }
   candidate.tools = object(candidate.tools || {}, 'tools');
+  if (candidate.tools.deny !== undefined && (!Array.isArray(candidate.tools.deny)
+      || candidate.tools.deny.some(name => typeof name !== 'string'))) {
+    throw new Error('tools.deny must be a tool-name array');
+  }
+  candidate.tools.deny = [...new Set([...(candidate.tools.deny || []), 'voice_call'])];
   candidate.tools.profile ??= 'full';
   candidate.tools.toolSearch = { enabled: true, mode: 'tools', ...candidate.tools.toolSearch };
   const byProvider = object(candidate.tools.byProvider ?? {}, 'tools.byProvider');
@@ -91,6 +242,9 @@ function main(argv) {
   fs.writeFileSync(output, `${JSON.stringify(candidate, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   const paths = preservedPolicyPaths(source);
   if (paths.length) console.warn(`Preserved native policy; review provenance before retiring legacy boundaries: ${paths.join(', ')}`);
+  if (source.agents?.entries?.['frost-mind']) {
+    console.warn('Split candidate preserves existing grants and workspace paths; qualify persona grants, guidance, credentials and native references before any apply.');
+  }
   console.log('Native candidate created; no runtime configuration was applied. Treat output as credential-bearing.');
 }
 
