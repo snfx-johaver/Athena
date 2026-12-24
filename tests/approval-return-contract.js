@@ -61,6 +61,15 @@ check('reversible policy never downgrades a send, payment or deletion', () => {
   }
 });
 
+check('payment aliases remain approval-required and are not reversible', () => {
+  for (const effectClass of ['payment', 'checkout', 'invoice', 'refund', 'subscription']) {
+    const result = approvalPolicyFor({ tool: 'provider.operation', effectClass });
+    assert.strictEqual(result.required, true, effectClass);
+    assert.strictEqual(result.classification, 'approval_required', effectClass);
+    assert.strictEqual(result.effectClass, 'purchase', effectClass);
+  }
+});
+
 check('message requests expose the complete safe preview and redact credentials', () => {
   const result = approvalRequestMetadata({
     serverName: 'outlook',
