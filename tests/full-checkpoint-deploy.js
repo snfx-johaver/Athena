@@ -812,11 +812,14 @@ function runLinuxDockerControls(paths) {
       { timeout: 30000, capture: true }).trim(),
     '1', 'original HBA authentication succeeds after byte-verified restoration');
 
+    // Keep the query active until the driver stops it, beyond the workflow's 20-minute ceiling.
     trafficClientCreateAttempted = true;
     execFileSync('docker', ['run', '-d', '--name', trafficClient,
       '--network', `container:${container}`, '-e', 'PGPASSWORD=athena-control-password',
-      '--entrypoint', 'psql', image, '-X', '-h', '127.0.0.1',
-      '-U', 'athena', '-d', 'athena', '-c', 'SELECT pg_sleep(8);'], { encoding: 'utf8' });
+      '--entrypoint', 'bash', image, '-c',
+      'trap \'kill -INT "$client"; wait "$client"; exit 0\' TERM; '
+      + 'psql -X -h 127.0.0.1 -U athena -d athena -c \'SELECT pg_sleep(3600);\' & '
+      + 'client=$!; wait "$client"'], { encoding: 'utf8' });
     const activeQuerySql = "SELECT count(*) FROM pg_stat_activity WHERE datname = 'athena' " +
       "AND query LIKE 'SELECT pg_sleep%' AND state = 'active';";
     let activeQuery = '';
