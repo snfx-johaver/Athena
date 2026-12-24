@@ -42,8 +42,13 @@ source-retention and non-atomic Google-delete warnings.
 - Payments: only generic purchase approval classification exists in
   `lib/approvalContracts.js`. There is no Stripe/payment provider client,
   payment dispatch boundary, ledger identity, readback reconciler, or receipt
-  settlement implementation. Payment effects are unimplemented and not
-  represented by `frost_effects`.
+  settlement implementation. Generic MCP catalogue filtering admits tools only
+  for declared namespaces with configured capability profiles; no payment
+  namespace/profile is declared. An unmatched tool name is refused in
+  `lib/mcpToolLoop.js` before `callTool` executes. Payment effects are therefore
+  unimplemented and fail closed rather than represented by `frost_effects`;
+  a future ledger boundary requires a dedicated provider adapter, exact effect
+  identity, provider readback, and reconciler.
 
 - Unknown shared To Do, Contacts and mail effects have no service-specific
   provider history reconciler. Do not retry them. The owner can record a
