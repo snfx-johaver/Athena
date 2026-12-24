@@ -296,7 +296,7 @@ export function createCallsWidget(options = {}) {
     adminFilters.hidden = !admin; pagination.hidden = !admin;
     for (const option of outcome.children) option.hidden = admin && ['active', 'unknown', 'prepared'].includes(option.value);
     scopeNote.textContent = admin
-      ? 'Administrator scope: local retained records across the configured owning agent’s deployment conversations, including retained older generations. List states/outcomes are cached, not a live-call inventory. Charts cover this returned page only. Bulk removal is limited to 20 confirmed-terminal local records per confirmation. Provider-wide Twilio logs are unavailable; carrier records and native transcripts are never deleted.'
+      ? 'Administrator scope: local retained records across the configured call owner’s conversations; for NEXUS, Frost and legacy Frost-mind origins are included read-only. List states/outcomes are cached, not a live-call inventory. Charts cover this returned page only. Bulk removal is limited to 20 confirmed-terminal owner records per confirmation. Provider-wide Twilio logs are unavailable; carrier records and native transcripts are never deleted.'
       : 'Latest 20 retained calls in the selected native conversation only. Charts cover loaded records, not account-wide carrier history. Local removal never deletes carrier records or native transcripts. Active and uncertain calls are retained. Apple/iCloud and personal Teams have no supported call-history lane here.';
   }
   updateScope();

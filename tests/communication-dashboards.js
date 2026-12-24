@@ -139,6 +139,31 @@ test('configured NEXUS agent retains Calls history in the administrator Calls wi
   assert.equal(projected.body.calls[0].origin.sessionKey, nexus.sessionKey);
   assert.deepEqual(f.effects, [], 'Showing NEXUS call history does not start or poll a provider call');
 });
+test('NEXUS administrator can read Frost and legacy origins without acquiring their action or removal authority', async () => {
+  const nexus = { agentId: 'nexus', sessionKey: 'agent:nexus:dashboard-fixture', sessionId: randomUUID() };
+  const frost = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: randomUUID() };
+  const legacy = { agentId: 'frost-mind', sessionKey: 'agent:frost-mind:fixture', sessionId: randomUUID() };
+  const other = { agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: randomUUID() };
+  const f = engineFixture({ identity: nexus });
+  const own = await f.engine.prepare(request, nexus);
+  const current = await f.engine.prepare(request, frost);
+  const previous = await f.engine.prepare(request, legacy);
+  const excluded = await f.engine.prepare(request, other);
+  const before = JSON.stringify([...f.rows]);
+  const list = await f.engine.retainedHistory();
+  assert.deepEqual(new Set(list.calls.map(row => row.id)), new Set([own.id, current.id, previous.id]));
+  assert.equal(projectCallHistoryReceipt('list', list), list);
+  assert.equal((await f.engine.retainedDetail(previous.id)).call.origin.sessionId, legacy.sessionId);
+  await assert.rejects(f.engine.retainedDetail(excluded.id), /not found/);
+  await assert.rejects(f.engine.start(previous.id, previous.revision, nexus), /not found/);
+  await assert.rejects(f.engine.removeHistory([{ id: previous.id, revision: previous.revision }]), /not found/);
+  await assert.rejects(f.engine.removeHistory([{ id: current.id, revision: current.revision }]), /not found/);
+  const forged = structuredClone(list);
+  forged.calls[0].origin.sessionKey = 'agent:grid:fixture';
+  assert.throws(() => projectCallHistoryReceipt('list', forged), /could not be verified/);
+  assert.equal(JSON.stringify([...f.rows]), before);
+  assert.deepEqual(f.effects, []);
+});
 test('administrator detail is read-only and refuses transcript substitution for retired source generations', async () => {
   const f = engineFixture(), brief = await f.engine.prepare(request, identity);
   await f.engine.start(brief.id, brief.revision, identity); f.setState('completed');

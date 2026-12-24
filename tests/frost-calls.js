@@ -17,6 +17,7 @@ const request = { objective: 'Ask about appointment availability', destinationNa
   openingMessage: 'Hello, I am Frost, an AI assistant. May I ask about appointments?' };
 function fixture(options = {}) {
   const rows = new Map(); let version = 0; let initiations = 0; let summaries = 0; let states = [];
+  const callIdentity = options.identity || identity;
   let activeCalls = []; let callState = 'active'; let statusOverrides = {};
   const callId = randomUUID();
   const store = {
@@ -45,8 +46,8 @@ function fixture(options = {}) {
         ...(callState === 'completed' ? { endedAt: Date.now() } : {}), ...statusOverrides } } : { found: true, calls: activeCalls };
     if (method === 'voicecall.initiate') {
       initiations++;
-      assert.equal(params.mode, 'conversation'); assert.equal(params.requesterSessionKey, identity.sessionKey);
-      assert.match(params.sessionKey, /^agent:main:voice:athena:/);
+      assert.equal(params.mode, 'conversation'); assert.equal(params.requesterSessionKey, callIdentity.sessionKey);
+      assert.equal(params.sessionKey, `agent:${options.callOwner || callIdentity.agentId}:voice:athena:${params.sessionKey.split(':').at(-1)}`);
       assert.equal(params.brief.task, request.objective);
       if (options.lostReceipt) throw new Error('connection lost after dial admission');
       return { initiated: true, callId };
@@ -56,8 +57,8 @@ function fixture(options = {}) {
       callState = 'completed'; return { success: true };
     }
     if (method === 'voicecall.steer') return { success: true };
-    if (method === 'chat.history') return { sessionKey: identity.sessionKey,
-      sessionId: options.wrongHistoryIdentity ? 'retired-session' : identity.sessionId, hasMore: false,
+    if (method === 'chat.history') return { sessionKey: callIdentity.sessionKey,
+      sessionId: options.wrongHistoryIdentity ? 'retired-session' : callIdentity.sessionId, hasMore: false,
       messages: options.noReport ? [] : [
         { role: 'user', content: report },
         { role: 'assistant', provider: 'different-provider', model: 'voice-call', content: report },
@@ -70,6 +71,7 @@ function fixture(options = {}) {
     ? { confirmed: true, externalRef: row.callId, state: 'succeeded' }
     : options.reconcileEvidence || null;
   const build = () => createCallEngine({ store, effects: null, reconcileCall, config, rpc, readiness: async () => ({ ready: !options.notReady }),
+    historyAgentId: options.callOwner, assertCallCurrent: options.assertCallCurrent,
     summarize: async () => { summaries++; return { outcome: 'unavailable', summary: 'No appointments were offered.' }; },
     consulting: () => !!options.consulting });
   return { engine: build(), build, store, rows, callId, config, engineRpc: rpc, initiations: () => initiations, summaries: () => summaries,
@@ -469,10 +471,11 @@ test('Calls widget binds NEXUS conversation operations to the configured native 
   });
 });
 test('external Calls tool prepares through caller-bound SDK admission and cannot start a call', async () => {
+  const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'frost-session' };
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
-  const f = fixture(); let factory;
+  const f = fixture({ identity, callOwner: 'nexus' }); let factory;
   const originalFetch = globalThis.fetch;
   const effectRows = new Map();
   globalThis.fetch = async (_target, options) => {
@@ -506,7 +509,7 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
       return f.engineRpc(method, params);
     }, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
-  Object.assign(config.plugins.entries['voice-call'].config, { agentId: identity.agentId, fromNumber: request.telephoneNumber });
+  Object.assign(config.plugins.entries['voice-call'].config, { agentId: 'nexus', fromNumber: request.telephoneNumber });
   plugin.register({
     pluginConfig: { ...f.config, effectsBaseUrl: 'https://athena.fixture', effectsBearer: 'b'.repeat(43) },
     on() {}, registerGatewayMethod() {},
@@ -520,6 +523,9 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   const result = await tool.execute('fixture', { operation: 'prepare', request });
   assert.equal(result.structuredContent.request.telephoneNumber, request.telephoneNumber);
   assert.equal(f.initiations(), 0);
+  const unrelated = factory({ agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: 'other',
+    assertInvocationCurrent() {} });
+  await assert.rejects(unrelated.execute('unrelated', { operation: 'prepare', request }), /authorized call conversation/);
   assert.equal((await tool.execute('fixture-snapshot', { operation: 'snapshot' })).structuredContent.calls.length, 1);
   assert.deepEqual(tool.parameters.properties.operation.enum, ['prepare', 'snapshot']);
   await assert.rejects(tool.execute('fixture-start', { operation: 'start',
@@ -540,6 +546,7 @@ test('external Calls tool prepares through caller-bound SDK admission and cannot
   globalThis.fetch = originalFetch;
 });
 test('packaged call runtime uses the authenticated effects route and blocks incomplete Twilio reconciliation', async () => {
+  const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'frost-session' };
   const express = require('express');
   const { PGlite } = require('@electric-sql/pglite');
   const { createHash } = require('node:crypto');
@@ -578,7 +585,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   const url = `http://127.0.0.1:${server.address().port}`;
   const originalFetch = globalThis.fetch, sid = 'CA' + 'b'.repeat(32);
   let twilioStatus = 'in-progress', twilioReads = 0, dispatches = 0, factory, execute, nativeEngine;
-  const f = fixture();
+  const f = fixture({ identity, callOwner: 'nexus' });
   const voice = { fromNumber: '+15550005678', twilio: { accountSid: 'AC' + 'a'.repeat(32), authToken: 'fixture' } };
   globalThis.fetch = async (target, options) => {
     if (String(target).startsWith('https://api.twilio.com/')) {
@@ -609,7 +616,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       call, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'),
       require('../integrations/openclaw/snfx-calls/effect-key.cjs'));
     const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
-    Object.assign(config.plugins.entries['voice-call'].config, voice, { agentId: identity.agentId });
+    Object.assign(config.plugins.entries['voice-call'].config, voice, { agentId: 'nexus' });
     plugin.register({ pluginConfig: { ...f.config, effectsBaseUrl: url, effectsBearer: bearer },
       logger: { warn() {} }, on() {}, registerTool(value) { factory = value.create; },
       registerGatewayMethod(name, handler) {
@@ -623,12 +630,14 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       let result;
       await execute({ params: { operation: 'start', identity, id: current.id, revision: current.revision, ...overrides.params },
         client: overrides.client || { connect: { role: 'operator', scopes: ['operator.write'] } },
-        hasCurrentClientAuthority: () => true, respond(ok, payload, error) { result = { ok, payload, error }; } });
+        hasCurrentClientAuthority: () => overrides.current !== false, respond(ok, payload, error) { result = { ok, payload, error }; } });
       return result;
     };
     assert.equal((await start(brief, { client: { connect: { role: 'operator', scopes: ['operator.read'] } } })).ok, false);
     assert.equal((await start(brief, { params: { revision: 'a'.repeat(64) } })).ok, false);
     assert.equal((await start(brief, { params: { identity: { ...identity, sessionId: randomUUID() } } })).ok, false);
+    assert.equal((await start(brief, { params: { identity: { agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: 'other' } } })).ok, false);
+    assert.equal((await start(brief, { current: false })).ok, false);
     assert.equal(dispatches, 0, 'Unscoped, stale and wrong-session starts cannot dial');
     const startedResult = await start(brief);
     assert.equal(startedResult.ok, true);
@@ -733,6 +742,21 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     await new Promise(resolve => server.close(resolve));
     await db.close();
   }
+});
+test('a retired origin before dispatch cannot dial or automatically replay the reserved call', async () => {
+  const frost = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'generation' };
+  let checks = 0;
+  const f = fixture({ identity: frost, callOwner: 'nexus', assertCallCurrent: async () => {
+    if (++checks === 2) throw new Error('call-session-retired');
+  } });
+  const brief = await f.engine.prepare(request, frost);
+  await assert.rejects(f.engine.start(brief.id, brief.revision, frost), /call-session-retired/);
+  assert.equal(f.initiations(), 0);
+  assert.equal(await f.store.lookup('dial-lock'), brief.id);
+  assert.equal(f.rows.get(brief.id).value.phase, 'dispatching');
+  const replay = await f.engine.start(brief.id, brief.revision, frost);
+  assert.equal(replay.state, 'unknown');
+  assert.equal(f.initiations(), 0);
 });
 test('Calls contact picker loads all provider pages, chooses an exact number and only drafts or prefills', async () => {
   const dom = fixtureDom();

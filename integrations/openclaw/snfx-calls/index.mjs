@@ -48,7 +48,7 @@ export default definePluginEntry({
       check('provider', voice.provider === 'twilio', 'Configure Twilio for Voice Call.');
       check('mode', voice.realtime?.enabled === true && voice.streaming?.enabled !== true,
         'Enable realtime voice only; do not enable streaming.');
-      check('agent', /^[a-z0-9_-]{1,80}$/i.test(voice.agentId || ''), 'Select the existing owning Frost agent.');
+      check('agent', /^[a-z0-9_-]{1,80}$/i.test(voice.agentId || ''), 'Select the existing owning call agent.');
       check('session', voice.sessionScope === 'per-call', 'Use isolated per-call sessions.');
       check('consult', voice.realtime?.toolPolicy === 'owner' && voice.realtime?.consultPolicy === 'substantive',
         'Enable substantive consults with the owning agent tool policy.');
@@ -141,22 +141,32 @@ export default definePluginEntry({
           || !/^CA[0-9a-f]{32}$/i.test(call.providerCallId || '')) return null;
       return twilioReconciliation.reconcileTwilioCall({ sid: call.providerCallId, voiceConfig });
     };
-    const createEngine = (call, assertCurrent) => engines.createCallEngine({
-      store: api.runtime.state.openKeyedStoreV2(storeOptions, { assertCurrent }),
-      config, rpc: call, readiness: () => readiness(call),
-      effects,
-      reconcileCall: reconcileTwilioCall,
-      historyAgentId: voiceConfig().agentId,
-      assertHistoryCurrent: assertCurrent,
-      authorizeHistory: async identity => { assertCurrent(); await checkIdentity(identity, call); assertCurrent(); },
-      consulting: key => consults.has(key) && Date.now() - consults.get(key).at < 120000,
-      summarize: async (report, agentId) => {
-        const result = await api.runtime.subagent.complete({ agentId, message: report,
-          extraSystemPrompt: RESULT_PROMPT, timeoutMs: 60000 });
-        if (typeof result.text !== 'string') throw new Error('call-result-unavailable');
-        return JSON.parse(result.text.replace(/^```(?:json)?\s*|\s*```$/g, '').trim());
-      },
-    });
+    const createEngine = (call, assertCurrent) => {
+      const owner = voiceConfig().agentId;
+      return engines.createCallEngine({
+        store: api.runtime.state.openKeyedStoreV2(storeOptions, { assertCurrent }),
+        config, rpc: call, readiness: () => readiness(call),
+        effects,
+        reconcileCall: reconcileTwilioCall,
+        historyAgentId: owner,
+        assertHistoryCurrent: assertCurrent,
+        assertCallCurrent: async identity => {
+          assertCurrent();
+          if (voiceConfig().agentId !== owner) requests.fail('call-owner-unavailable', 'The call owner changed. Review the call again.', 409);
+          await checkIdentity(identity, call);
+          assertCurrent();
+          if (voiceConfig().agentId !== owner) requests.fail('call-owner-unavailable', 'The call owner changed. Review the call again.', 409);
+        },
+        authorizeHistory: async identity => { assertCurrent(); await checkIdentity(identity, call, true); assertCurrent(); },
+        consulting: key => consults.has(key) && Date.now() - consults.get(key).at < 120000,
+        summarize: async (report, agentId) => {
+          const result = await api.runtime.subagent.complete({ agentId, message: report,
+            extraSystemPrompt: RESULT_PROMPT, timeoutMs: 60000 });
+          if (typeof result.text !== 'string') throw new Error('call-result-unavailable');
+          return JSON.parse(result.text.replace(/^```(?:json)?\s*|\s*```$/g, '').trim());
+        },
+      });
+    };
     // These hooks observe actual native consult turns, never their prompts or reasoning.
     api.on('before_prompt_build', (_event, context) => {
       if (context?.sessionKey?.startsWith(`agent:${voiceConfig().agentId}:voice:athena:`)) {
@@ -168,10 +178,13 @@ export default definePluginEntry({
       const consult = consults.get(context.sessionKey);
       if (consult && consult.runId === context.runId) consults.delete(context.sessionKey);
     });
-    async function checkIdentity(identity, call = rpc) {
-      if (identity.agentId !== voiceConfig().agentId || typeof identity.sessionKey !== 'string'
+    async function checkIdentity(identity, call = rpc, history = false) {
+      const owner = voiceConfig().agentId;
+      const accepted = identity.agentId === owner
+        || owner === 'nexus' && (identity.agentId === 'frost' || history && identity.agentId === 'frost-mind');
+      if (!accepted || typeof identity.sessionKey !== 'string'
           || !identity.sessionKey.startsWith(`agent:${identity.agentId}:`) || !identity.sessionId) {
-        requests.fail('call-owner-unavailable', 'Use the configured owning Frost agent conversation.', 409);
+        requests.fail('call-owner-unavailable', 'Use an authorized call conversation.', 409);
       }
       const session = (await call('sessions.describe', { key: identity.sessionKey, agentId: identity.agentId }))?.session;
       if (session?.key !== identity.sessionKey || session.sessionId !== identity.sessionId || session.archived) {

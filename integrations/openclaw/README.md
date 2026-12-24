@@ -1667,7 +1667,9 @@ For the retired split, the offline candidate accepts exactly `frost-mind`,
 model without fallback, and a tool-denied, memory-disabled voice agent. It
 retains the mind's workspace, agent directory, model and tool policy as Frost,
 maps explicit split channel bindings and the known active-memory agent list,
-and bounds subagent concurrency and depth to one. A missing agent, conflicting
+maps the known Voice Call owner and per-number `frost-mind` owners to NEXUS
+without changing inbound admission, and bounds subagent concurrency and depth
+to one. Other explicit call owners require review. A missing agent, conflicting
 identity, unexpected Talk/system binding, nontrivial voice authority, changed
 model, ambiguous policy or other unresolved retired-agent reference is rejected
 instead of guessed. The source and external workspace files are never modified.
@@ -1683,6 +1685,9 @@ workspace guidance without overwriting private data, and reconcile existing
 sessions, credentials, schedules and agent-specific state. The old voice
 workspace, provider and assets are not deleted by this tool. No live cutover or
 receipt-backed calls are implied by a successful candidate.
+Qualify exact NEXUS call-session ownership and Frost requester-report delivery
+on the installed stock runtime before a live switch; the offline candidate and
+widget fixtures do not establish this behavior.
 
 ### Skills and capability composition
 

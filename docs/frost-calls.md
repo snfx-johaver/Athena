@@ -43,6 +43,15 @@ The widget's direct start uses the prepared call UUID as its action identity;
 it is not a native model-tool invocation or an approval from a native question.
 An authenticated administrator explicitly starts the reviewed revision; the
 Gateway and effects ledger still enforce ownership and no automatic redial.
+NEXUS owns new native calls; the Frost widget remains bound to its authenticated
+Frost conversation and the exact native session generation. Call sessions are
+requested under NEXUS, with reports requested for the originating conversation;
+qualify both routes on the installed stock runtime before enabling this migration.
+Administrator retained history includes Frost and legacy `frost-mind` records
+without changing their ownership; those records are read-only in that view.
+An unavailable original session does not authorize reading a replacement.
+If the origin or call owner changes before dispatch, the reserved action remains
+uncertain and must be reconciled, never automatically retried.
 
 ## Opt-in setup
 
@@ -84,12 +93,12 @@ OpenClaw. Do not force-install an incompatible plugin or fork core.
    rules. Realtime's bound `openclaw_end_call` remains independent of that
    general tool.
 4. **Merge**, never replace, `config/frost-calls.patch.json` into the private
-   OpenClaw configuration. Replace its agent ID with the **existing Frost**
-   agent. Keep that agent's strongest configured frontier model, fallbacks
-   and normal tool policy. Set the plugin's `responseModel` to that existing
+   OpenClaw configuration. Set its agent ID to **NEXUS** and review each
+   per-number inbound route without widening the existing inbound policy or
+   allowlist. Keep NEXUS's normal tool policy. Set the plugin's `responseModel` to an existing
    frontier model when the agent's general default is a local model. In the
    qualified stock plugin this setting also selects realtime agent-consult
-   reasoning; it does not change Frost's normal chat model. The selected OpenAI realtime provider uses its dedicated stock
+   reasoning; it does not change the normal chat model. The selected OpenAI realtime provider uses its dedicated stock
    realtime model default; it does not send every spoken turn through Frost.
    Existing supported OpenAI provider credentials are preferred; if those
    cannot authorize realtime, supply a private `OPENAI_API_KEY` or supported
