@@ -551,20 +551,18 @@ The generated configuration deliberately uses these native contracts:
 | `agents.defaults.model.primary` | Your explicit `FROST_MODEL`; credentials are configured separately through native onboarding |
 | `tools.profile` | `full`; native restrictions and approvals remain authoritative |
 | `tools.toolSearch` | Stock `tools` mode; 5 default / 10 maximum results; keep MCP `homeassistant__*`, `outlook_calendar_read`, `keeper_semantic_search`, `presentation_present_widget` and `sessions_*` direct. This changes visibility, not grants. |
-| `plugins.entries.skill-workshop.config.autonomous.mode` | `auto` on fresh installs; existing candidates change an explicit `off` to `auto` using the stock migration marker |
+| `plugins.entries.skill-workshop` | Disabled with autonomous mode `off` by default, pending Workshop safety qualification |
 | Presentation transport | Bundled `browser` and `snfx-board-publisher` selected; publisher in native-primary mode at private `http://app:3000/api/frost/boards`; no automatic specialist publishing |
 | Optional tools | `browser` and source-generated `pulse_boards_refresh` selected; current-invocation permission checks remain required |
-| Other plugins | Workshop is enabled with autonomous learning on; other plugins are not enabled by bundling |
+| Other plugins | Workshop is disabled by default; other plugins are not enabled by bundling |
 
-For this pinned stock image, Workshop uses the plugin configuration and starts
-in **auto** mode. Auto-learning applies reusable procedures; facts belong in
-Keeper. Existing-install candidates change an explicit `off` in either the
-plugin or legacy Workshop policy to plugin `auto`, preserving unrelated plugin
-settings and recording `meta.migrations.skillWorkshopPlugin`. `propose` is
-preserved. Candidate generation fails closed when Workshop is disabled or
-blocked by `plugins.deny` or a nonempty `plugins.allow`; it does not add plugin
-grants or apply the candidate to live configuration. Validate the effective
-configuration with the installed runtime.
+Workshop remains disabled until slot-1 review isolation and undo safety are
+qualified. `ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED=true` is an explicit opt-in
+for the installer and candidate generators, not evidence that these holds have
+been resolved. Existing configurations disabled by the default gate also need
+an explicit native plugin enablement; the opt-in does not override an existing
+disabled or denied policy. Candidate generation never applies its result.
+Learned procedures belong in Workshop and facts in Keeper.
 If you independently select a different stock release, use that release's
 supported schema; an app update does not migrate native learning policy.
 

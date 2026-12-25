@@ -133,6 +133,13 @@ reviewed deployment files with path, mode, owner/group IDs and per-file hashes.
 The OpenClaw archive uses GNU tar `--hard-dereference` so hardlinked files are
 stored as regular file contents. Symbolic links remain links; the strict restore
 type, path and symbolic-link guards are unchanged.
+When the reviewed `openclawConfigDir` contains the actual per-agent
+`agents/*/agent/workshop-skills` directories, this archive includes their skills
+and `.archive` versions. Verify the effective agent directories and mounts:
+custom skill roots outside that directory or supplied by another mount are not
+necessarily included.
+The managed app-only checkpoint is separate and does not back up native state;
+retain an independently managed native backup for those installations.
 Before the first HBA mutation, the original HBA bytes and a recovery record
 containing its container path, mode, owner/group IDs and SHA-256 are written
 privately into the checkpoint and flushed to disk. These recovery artifacts

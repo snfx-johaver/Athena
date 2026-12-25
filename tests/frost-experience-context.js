@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { selectNavigatorContext } = require('../public/js/frost/experienceEnvelope');
 const { experienceEnvelope, nativeWorkContext } = require('../lib/frostExperience');
-const { configureFrostExperiences, FROST_TOOL_SEARCH_EXCLUDES } =
+const { configureFrostExperiences, configureFrostWorkshopTools, FROST_TOOL_SEARCH_EXCLUDES } =
   require('../integrations/openclaw/configure-frost-experiences.cjs');
 const id = '01234567-89ab-4cde-8fab-0123456789ab';
 
@@ -77,7 +77,9 @@ plugins: { slots: { memory: 'knowledge' }, entries: { 'active-memory': { enabled
 const before = structuredClone(source);
 const configured = configureFrostExperiences(source);
 assert.deepEqual(source, before);
-assert.deepEqual(configured.plugins, source.plugins);
+assert.deepEqual(configured.plugins, { ...source.plugins, entries: {
+  ...source.plugins.entries, 'skill-workshop': { enabled: false },
+} });
 assert.deepEqual(configured.agents.defaults.model, source.agents.defaults.model);
 assert.deepEqual(configured.agents.defaults.compaction.memoryFlush, source.agents.defaults.compaction.memoryFlush);
 assert.deepEqual(configured.agents.entries.frost.tools.deny, source.agents.entries.frost.tools.deny);
@@ -120,4 +122,55 @@ assert.throws(() => configureFrostExperiences(localForge), /explicit frontier mo
 const fallbackForge = structuredClone(source);
 fallbackForge.agents.entries.forge.model.fallbacks = ['local/model'];
 assert.throws(() => configureFrostExperiences(fallbackForge), /automatic fallbacks/);
+const workshopSource = { agents: { entries: {
+  frost: { tools: { allow: ['read'], deny: ['write'] } },
+  grid: { tools: { alsoAllow: ['network__read'], deny: ['skill_workshop'] } },
+  hearth: {}, atlas: {}, nexus: {}, forge: {}, keeper: {}, unrelated: { tools: { allow: ['read'] } },
+} }, tools: { allow: ['read'], deny: ['skill_workshop'] } };
+const workshopBefore = structuredClone(workshopSource);
+const workshopDisabled = configureFrostWorkshopTools(workshopSource);
+assert.deepEqual(workshopDisabled.agents, workshopSource.agents,
+  'Workshop grants are disabled unless explicitly enabled');
+assert.equal(workshopDisabled.plugins.entries['skill-workshop'].enabled, false);
+const originalWorkshopFlag = process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
+try {
+  process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED = 'TRUE';
+  assert.equal(configureFrostWorkshopTools(workshopSource).plugins.entries['skill-workshop'].enabled, false);
+  process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED = 'true';
+  assert(configureFrostWorkshopTools(workshopSource).agents.entries.frost.tools.allow.includes('skill_workshop'));
+} finally {
+  if (originalWorkshopFlag === undefined) delete process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
+  else process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED = originalWorkshopFlag;
+}
+const workshop = configureFrostWorkshopTools(workshopSource, { enabled: true });
+assert.deepEqual(workshopSource, workshopBefore);
+assert.deepEqual(workshop.tools, workshopSource.tools, 'global restrictions remain unchanged');
+assert.deepEqual(workshop.agents.entries.frost.tools, {
+  allow: ['read', 'skill_workshop'], deny: ['write'],
+});
+assert.deepEqual(workshop.agents.entries.grid.tools, {
+  alsoAllow: ['network__read', 'skill_workshop'], deny: ['skill_workshop'],
+});
+for (const id of ['hearth', 'atlas', 'nexus', 'forge', 'keeper']) {
+  assert.deepEqual(workshop.agents.entries[id].tools, { alsoAllow: ['skill_workshop'] });
+}
+assert.deepEqual(workshop.agents.entries.unrelated, workshopSource.agents.entries.unrelated);
+assert.deepEqual(configureFrostWorkshopTools(workshop, { enabled: true }), workshop);
+const fullCandidate = structuredClone(source);
+fullCandidate.agents.entries.frost.tools = workshopSource.agents.entries.frost.tools;
+assert.deepEqual(configureFrostExperiences(fullCandidate, { workshopEnabled: true }).agents.entries.frost.tools.allow,
+  workshop.agents.entries.frost.tools.allow, 'experience configuration applies the agent policy');
+const noRoster = { agents: { entries: { main: {} } } };
+assert.deepEqual(configureFrostWorkshopTools(noRoster).agents, noRoster.agents, 'missing agents are not created');
+const emptyAllow = { agents: { entries: { frost: { tools: { allow: [] } } } } };
+assert.deepEqual(configureFrostWorkshopTools(emptyAllow).agents, emptyAllow.agents,
+  'an unrestricted empty allowlist must not become a one-tool restriction');
+for (const tools of [
+  { allow: ['read'], alsoAllow: ['other'] }, { allow: 'read' }, { alsoAllow: [null] },
+]) {
+  assert.throws(() => configureFrostWorkshopTools({ agents: { entries: { frost: { tools } } } }));
+}
+assert.throws(() => configureFrostWorkshopTools({
+  agents: { entries: { frost: { $include: 'private.json' } } },
+}));
 console.log('ok stock context budgets are idempotent and preserve models, memory, Dreaming, tools and grants');

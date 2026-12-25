@@ -1593,6 +1593,17 @@ try {
   const externalLinkTarget = path.join(temp, 'external-link-target.txt');
   fs.writeFileSync(externalLinkTarget, 'must remain untouched');
   if (process.platform === 'linux') {
+    const skillFiles = [
+      ['agents', 'frost', 'agent', 'workshop-skills', 'route', 'SKILL.md'],
+      ['agents', 'frost', 'agent', 'workshop-skills', '.archive', 'route',
+        '20261223T120000000Z-patch', 'SKILL.md'],
+      ['agents', 'grid', 'agent', 'workshop-skills', 'lookup', 'SKILL.md'],
+    ];
+    for (const [index, parts] of skillFiles.entries()) {
+      const file = path.join(safeRoot, ...parts);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `workshop fixture ${index}`);
+    }
     fs.symlinkSync(externalLinkTarget, path.join(safeRoot, 'absolute-link'));
     fs.linkSync(path.join(safeRoot, 'payload.txt'), path.join(safeRoot, 'hardlinked-payload.txt'));
     const linkedTar = path.join(temp, 'hardlinked-source.tar.gz');
@@ -1608,6 +1619,10 @@ try {
       const restored = path.join(linkedExtraction, name);
       assert.equal(fs.readFileSync(restored, 'utf8'), 'disposable archive content');
       assert(fs.lstatSync(restored).isFile());
+    }
+    for (const [index, parts] of skillFiles.entries()) {
+      assert.equal(fs.readFileSync(path.join(linkedExtraction, ...parts), 'utf8'),
+        `workshop fixture ${index}`, 'native checkpoint retains per-agent skills and saved versions');
     }
     assert.notEqual(fs.statSync(path.join(linkedExtraction, 'payload.txt')).ino,
       fs.statSync(path.join(linkedExtraction, 'hardlinked-payload.txt')).ino,

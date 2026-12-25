@@ -36,6 +36,8 @@ assert.deepEqual(candidate.plugins.allow, source.plugins.allow);
 assert.equal(candidate.agents.defaults.systemAgent.agentId, 'frost');
 assert.equal(candidate.talk.agentId, 'frost');
 assert.equal(candidate.skills, undefined, 'candidate does not invent the retired stock 11.10 Workshop key');
+assert.equal(candidate.plugins.entries['skill-workshop'].enabled, false,
+  'Workshop stays disabled by default');
 for (const mode of ['off', 'propose', 'auto']) {
   const selected = structuredClone(source);
   selected.skills = { load: { extraDirs: ['/private/methods'] } };
@@ -45,7 +47,7 @@ for (const mode of ['off', 'propose', 'auto']) {
   };
   selected.meta = { owner: 'fixture', migrations: { unrelated: true } };
   const selectedBefore = structuredClone(selected);
-  const result = buildNativeCandidate(selected);
+  const result = buildNativeCandidate(selected, { workshopEnabled: true });
   assert.deepEqual(selected, selectedBefore);
   assert.deepEqual(result.skills, selected.skills);
   const expectedWorkshop = structuredClone(selected.plugins.entries['skill-workshop']);
@@ -59,7 +61,7 @@ for (const mode of ['off', 'propose', 'auto']) {
   const legacy = structuredClone(source);
   legacy.plugins.allow.push('skill-workshop');
   legacy.skills = { workshop: { autonomous: { mode, channelNotices: false } } };
-  const legacyCandidate = buildNativeCandidate(legacy);
+  const legacyCandidate = buildNativeCandidate(legacy, { workshopEnabled: true });
   assert.deepEqual(legacyCandidate.skills, legacy.skills, 'other legacy skill settings remain unchanged');
   if (mode === 'off') {
     assert.equal(legacyCandidate.plugins.entries['skill-workshop'].config.autonomous.mode, 'auto');
@@ -86,17 +88,23 @@ for (const [label, configure, expectedError] of [
   const blocked = workshopOff();
   configure(blocked);
   const blockedBefore = structuredClone(blocked);
-  assert.throws(() => buildNativeCandidate(blocked), expectedError, label);
+  assert.throws(() => buildNativeCandidate(blocked, { workshopEnabled: true }), expectedError, label);
   assert.deepEqual(blocked, blockedBefore, `${label} source stays untouched`);
 }
 const invalidWorkshopMode = workshopOff();
 invalidWorkshopMode.plugins.entries['skill-workshop'] = {
   config: { autonomous: { mode: 'experimental' } },
 };
-assert.throws(() => buildNativeCandidate(invalidWorkshopMode), /"off", "propose", or "auto"/);
+assert.throws(() => buildNativeCandidate(invalidWorkshopMode, { workshopEnabled: true }), /"off", "propose", or "auto"/);
 const invalidWorkshopPolicy = workshopOff();
 invalidWorkshopPolicy.plugins.deny = 'skill-workshop';
-assert.throws(() => buildNativeCandidate(invalidWorkshopPolicy), /plugins\.deny must be a plugin-name array/);
+assert.throws(() => buildNativeCandidate(invalidWorkshopPolicy, { workshopEnabled: true }), /plugins\.deny must be a plugin-name array/);
+const alreadyEnabledWorkshop = structuredClone(source);
+alreadyEnabledWorkshop.plugins.entries['skill-workshop'] = {
+  enabled: true, config: { autonomous: { mode: 'auto' } },
+};
+assert.equal(buildNativeCandidate(alreadyEnabledWorkshop).plugins.entries['skill-workshop'].enabled, false,
+  'the default gate disables an existing automatic Workshop configuration');
 assert.deepEqual(candidate.agents.defaults.models, source.agents.defaults.models);
 assert.equal(Object.hasOwn(candidate.agents.entries.frost, 'default'), false);
 assert.equal(Object.hasOwn(candidate.agents.entries.grid, 'default'), false);
