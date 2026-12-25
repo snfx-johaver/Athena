@@ -250,6 +250,46 @@ for (const key of ['auth', 'models', 'channels', 'mcp']) assert.deepEqual(migrat
 assert.deepEqual(migrated.agents.entries.frost.tools, split.agents.entries['frost-mind'].tools,
   'migration never broadens the existing tool grant');
 assert.deepEqual(buildNativeCandidate(migrated), migrated, 'split candidate is idempotent');
+const splitGraph = structuredClone(split);
+splitGraph.plugins.entries['microsoft-graph'] = { config: { policy: { services: {
+  mail: { agents: { 'frost-mind': { resources: ['me'], operations: ['read', 'draft', 'update', 'send'] },
+    nexus: { resources: ['other'], operations: ['read'] } } },
+  calendar: { agents: { 'frost-mind': { resources: ['calendar'], operations: ['read', 'create', 'update', 'respond'] },
+    hearth: { resources: ['me'], operations: ['read'] } } },
+  todo: { agents: { 'frost-mind': { resources: ['tasks'], operations: ['read', 'create', 'update'] } } },
+  onedrive: { allowed_roots: [{ label: 'fixture', agents: {
+    'frost-mind': { permissions: { read: true, write: true, delete: false } },
+    hearth: { permissions: { read: true, write: false } },
+  } }] },
+} } } };
+const splitGraphBefore = structuredClone(splitGraph);
+const expectedGraph = structuredClone(splitGraph.plugins.entries['microsoft-graph']);
+const services = expectedGraph.config.policy.services;
+for (const agents of [services.mail.agents, services.calendar.agents, services.todo.agents,
+  services.onedrive.allowed_roots[0].agents]) {
+  agents.frost = agents['frost-mind'];
+  delete agents['frost-mind'];
+}
+const graphMigration = buildNativeCandidate(splitGraph);
+assert.deepEqual(graphMigration.plugins.entries['microsoft-graph'], expectedGraph,
+  'only the four mind keys move, retaining all grant data and other agents exactly');
+assert.deepEqual(splitGraph, splitGraphBefore, 'Graph migration leaves the source untouched');
+assert.deepEqual(buildNativeCandidate(graphMigration), graphMigration, 'Graph migration is idempotent');
+for (const locate of [
+  x => x.mail.agents,
+  x => x.calendar.agents,
+  x => x.todo.agents,
+  x => x.onedrive.allowed_roots[0].agents,
+]) {
+  const collision = structuredClone(splitGraph);
+  locate(collision.plugins.entries['microsoft-graph'].config.policy.services).frost = {};
+  const snapshot = structuredClone(collision);
+  assert.throws(() => buildNativeCandidate(collision), /Graph service agent policy has both frost-mind and frost/);
+  assert.deepEqual(collision, snapshot, 'a Graph collision leaves the source untouched');
+}
+const unknownGraphReference = structuredClone(splitGraph);
+unknownGraphReference.plugins.entries['microsoft-graph'].config.policy.other = { agents: { 'frost-mind': {} } };
+assert.throws(() => buildNativeCandidate(unknownGraphReference), /Unresolved retired agent policy/);
 const v4Source = structuredClone(source);
 v4Source.agents.entries = { main: { workspace: '/private/workspace', tools: { deny: ['existing'] } } };
 for (const id of personas) v4Source.agents.entries[id] = {};

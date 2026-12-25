@@ -1655,9 +1655,11 @@ The global native tool policy denies the stock `voice_call` tool while the
 reviewed Calls widget continues through its authenticated Gateway operation.
 Other execution surfaces and existing live sessions still require qualification.
 
-Microsoft Graph policies remain unchanged: catalogue enablement must not union
-one persona's grants into other identities. Candidate generation preserves
-each service's exact per-agent Graph policy; no cross-identity grant-union
+Microsoft Graph catalogue enablement must not union one persona's grants into
+other identities. During split migration only, the candidate re-keys the
+existing `frost-mind` service and OneDrive-root agent grants to `frost` without
+changing their contents; an existing `frost` grant in the same agent map is
+rejected. All other grants stay unchanged, and no cross-identity grant-union
 helper is provided. GitHub, M365, messaging and device integrations are not
 read-only products merely because an acceptance check exercises only reads.
 
