@@ -398,6 +398,36 @@ test('native RPC failures retain only a stock Twilio error code, not private pro
     assert.doesNotMatch(JSON.stringify({ reply, warnings }), /15550001234|provider-private-detail/);
   }
 });
+test('native read failures report only a bounded stage and error category', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
+  for (const [method, failure, expected] of [
+    ['voicecall.status', { code: 'UNAVAILABLE', message: 'private-value' }, 'voice-status UNAVAILABLE'],
+    ['chat.history', { code: 'private-value', message: 'private-value' }, 'session-history OTHER'],
+  ]) {
+    let execute;
+    const warnings = [];
+    const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'requests', 'engines', source)(
+      value => value,
+      async name => name === 'sessions.describe'
+        ? { ok: true, payload: { session: { key: identity.sessionKey, sessionId: identity.sessionId } } }
+        : { ok: false, error: failure },
+      require('../integrations/openclaw/snfx-calls/request.cjs'),
+      { createCallEngine: ({ rpc }) => ({ snapshot: async () => rpc(method, {}) }) });
+    plugin.register({
+      pluginConfig: {}, logger: { warn: value => warnings.push(value) }, on() {}, registerTool() {},
+      registerGatewayMethod(name, handler) { if (name === 'snfx.calls.execute') execute = handler; },
+      runtime: { config: { current: () => ({ plugins: { entries: { 'voice-call': {
+        config: { agentId: identity.agentId },
+      } } } }) }, state: { openKeyedStoreV2: () => ({}) } },
+    });
+    await execute({ params: { operation: 'snapshot', identity },
+      client: { connect: { role: 'operator', scopes: ['operator.write'] } },
+      hasCurrentClientAuthority: () => true, respond() {} });
+    assert.ok(warnings.includes(`Frost Calls native read failed: ${expected}`));
+    assert.doesNotMatch(JSON.stringify(warnings), /private-value/);
+  }
+});
 test('the actual Calls route explains a stock compliance refusal without exposing upstream details', async () => {
   const logged = [];
   const router = createFrostCallsRouter({
