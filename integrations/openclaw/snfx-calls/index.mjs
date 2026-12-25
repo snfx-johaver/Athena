@@ -27,8 +27,21 @@ export default definePluginEntry({
     const cfg = () => api.runtime.config.current();
     const voiceConfig = () => cfg().plugins?.entries?.['voice-call']?.config || {};
     const rpc = async (method, params) => {
-      const response = await dispatchGatewayMethod(method, params, { timeoutMs: 60000 });
+      const stage = method === 'voicecall.status' ? 'voice-status'
+        : method === 'chat.history' ? 'session-history' : null;
+      let response;
+      try {
+        response = await dispatchGatewayMethod(method, params, { timeoutMs: 60000 });
+      } catch (error) {
+        if (stage) api.logger.warn(`Frost Calls native read failed: ${stage} dispatch-threw`);
+        throw error;
+      }
       if (response?.ok !== true) {
+        if (stage) {
+          const code = ['INVALID_REQUEST', 'UNAVAILABLE', 'UNAUTHORIZED', 'NOT_FOUND'].includes(response?.error?.code)
+            ? response.error.code : 'OTHER';
+          api.logger.warn(`Frost Calls native read failed: ${stage} ${code}`);
+        }
         const message = typeof response?.error?.message === 'string' ? response.error.message : '';
         const twilio = /\bTwilio API error: [45]\d{2}\b[\s\S]*\(Twilio error (\d{4,6})(?=[:)])/.exec(message);
         const compliance = twilio?.[1] === '20003' && message.includes('Primary compliance profile is not approved');
