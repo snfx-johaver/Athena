@@ -5,11 +5,135 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { PGlite } = require('@electric-sql/pglite');
+const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
 const { createKeeperTurnProposals } = require('../lib/keeperTurnProposals');
 const { createKeeperExtensions } = require('../lib/keeperExtensions');
 const { createKeeperChatContext } = require('../lib/keeperChatContext');
+const { fingerprint } = require('../lib/keeperKnowledge');
+const { applyKeeperMigration } = require('../migrate/keeperMigration');
+const { migrate: migratePlatform } = require('../migrate/platform');
+
+async function migrationControls() {
+  const db = new PGlite({ extensions: { uuid_ossp } });
+  const migration = fs.readFileSync(path.join(__dirname, '..', 'migrate', '019_keeper_frost_identity.sql'), 'utf8');
+  const initial = fs.readFileSync(path.join(__dirname, '..', 'migrate', '014_keeper_turn_proposals.sql'), 'utf8');
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '003_keeper.sql'), 'utf8'));
+    await db.exec(initial.replace("source_agent = 'frost'", "source_agent = 'frost-mind'"));
+    await db.exec("INSERT INTO keeper.owners(owner) VALUES ('private'),('other')");
+    const first = randomUUID();
+    const second = randomUUID();
+    const turn = randomUUID();
+    await db.query(`INSERT INTO keeper.turn_proposals
+      (owner,id,source_agent,source_session,source_turn,claim,confidence,proposal_key,status,reviewed_by,approved_claim)
+      VALUES ('private',$1,'frost-mind','agent:frost:old',$3,'fact',0.8,'old-key','approved','owner','edited'),
+             ('other',$2,'frost-mind','agent:frost-mind:old',$3,'fact',0.8,'other-key','rejected','owner',NULL)`,
+    [first, second, turn]);
+    const before = (await db.query('SELECT * FROM keeper.turn_proposals ORDER BY owner')).rows;
+    const pool = { connect: async () => ({ query: sql => db.exec(sql), release() {} }) };
+    const platformClient = { connect: async () => {}, query: sql => db.exec(sql), end: async () => {} };
+    await applyKeeperMigration(pool);
+    await migratePlatform(platformClient);
+    assert.deepEqual((await db.query('SELECT * FROM keeper.turn_proposals ORDER BY owner')).rows, before);
+    await assert.rejects(db.query(`INSERT INTO keeper.turn_proposals
+      (owner,id,source_agent,source_session,source_turn,claim,confidence,proposal_key)
+      VALUES ('private',$1,'frost','agent:frost:new',$2,'fact',0.8,'new-key')`,
+    [randomUUID(), turn]), { code: '23514' });
+    await db.exec(migration);
+    await applyKeeperMigration(pool);
+    await migratePlatform(platformClient);
+    const after = (await db.query('SELECT * FROM keeper.turn_proposals ORDER BY owner')).rows;
+    assert.deepEqual(after, before.map(row => ({ ...row, source_agent: 'frost' })));
+    await db.exec(migration);
+    assert.deepEqual((await db.query('SELECT * FROM keeper.turn_proposals ORDER BY owner')).rows, after);
+    await assert.rejects(db.query(`INSERT INTO keeper.turn_proposals
+      (owner,id,source_agent,source_session,source_turn,claim,confidence,proposal_key)
+      VALUES ('private',$1,'frost-mind','agent:frost-mind:new',$2,'fact',0.8,'new-key')`,
+    [randomUUID(), turn]), { code: '23514' });
+
+    await db.exec(`ALTER TABLE keeper.turn_proposals DROP CONSTRAINT turn_proposals_source_agent_check;
+      ALTER TABLE keeper.turn_proposals ADD CONSTRAINT turn_proposals_source_agent_check
+        CHECK (source_agent IN ('frost','frost-mind'));`);
+    await db.query(`INSERT INTO keeper.turn_proposals
+      (owner,id,source_agent,source_session,source_turn,claim,confidence,proposal_key)
+      VALUES ('private',$1,'frost-mind','agent:frost:old',$2,'fact',0.8,'collision-key')`,
+    [randomUUID(), turn]);
+    const collision = (await db.query('SELECT * FROM keeper.turn_proposals ORDER BY owner,id')).rows;
+    await assert.rejects(db.exec(migration), /identity collision/);
+    await db.exec('ROLLBACK');
+    assert.deepEqual((await db.query('SELECT * FROM keeper.turn_proposals ORDER BY owner,id')).rows, collision);
+    await db.exec(`ALTER TABLE keeper.turn_proposals DROP CONSTRAINT turn_proposals_source_agent_check;
+      UPDATE keeper.turn_proposals SET source_agent='unexpected' WHERE proposal_key='collision-key'`);
+    const unexpected = (await db.query('SELECT * FROM keeper.turn_proposals ORDER BY owner,id')).rows;
+    await assert.rejects(db.exec(migration), /unexpected identity/);
+    await db.exec('ROLLBACK');
+    assert.deepEqual((await db.query('SELECT * FROM keeper.turn_proposals ORDER BY owner,id')).rows, unexpected);
+  } finally { await db.close(); }
+}
+
+async function compatibilityControls() {
+  const db = new PGlite();
+  const pool = { query: (...args) => db.query(...args),
+    connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '003_keeper.sql'), 'utf8'));
+    const schema = fs.readFileSync(path.join(__dirname, '..', 'migrate', '014_keeper_turn_proposals.sql'), 'utf8');
+    await db.exec(schema.replace("source_agent = 'frost'", "source_agent = 'frost-mind'"));
+    await db.exec(`CREATE TABLE admin_users(id uuid PRIMARY KEY,username text,credential_version integer,must_change_credentials boolean);
+      CREATE TABLE frost_agent_tasks(id uuid PRIMARY KEY,owner text,runtime_id text,status text,
+        agent_id text,sensitivity text,repository_context jsonb)`);
+    const user = randomUUID();
+    const task = randomUUID();
+    const identity = { agentId: 'frost', sessionKey: 'agent:frost:compatibility', runId: randomUUID() };
+    const payload = { claim: 'Compatibility fixture.', confidence: 0.8 };
+    const context = runId => ({ nativeAgent: { origin: 'openclaw-native-v1', agentId: identity.agentId,
+      sessionKey: identity.sessionKey, runId } });
+    await db.query("INSERT INTO admin_users VALUES($1,'owner-fixture',1,false)", [user]);
+    await db.query(`INSERT INTO frost_agent_tasks VALUES($1,'owner-fixture','openclaw','running','frost','private',$2::jsonb)`,
+      [task, JSON.stringify(context(identity.runId))]);
+    const proposals = createKeeperTurnProposals({ pool, ownerPrincipal: () => `admin:${user}` });
+    const old = await proposals.propose('private', identity, payload);
+    assert.deepEqual(await proposals.propose('private', identity, payload), { id: old.id, created: false });
+    assert.equal((await db.query('SELECT source_agent FROM keeper.turn_proposals WHERE id=$1', [old.id])).rows[0].source_agent,
+      'frost-mind');
+    const oldWriter = `INSERT INTO keeper.turn_proposals
+      (owner,id,source_agent,source_session,source_turn,claim,confidence,proposal_key)
+      VALUES ('private',$1,'frost-mind','agent:frost-mind:old-writer',$2,'old writer',0.8,$3)`;
+    await db.query(oldWriter, [randomUUID(), randomUUID(), 'old-writer-before']);
+
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '019_keeper_frost_identity.sql'), 'utf8'));
+    await assert.rejects(db.query(oldWriter, [randomUUID(), randomUUID(), 'old-writer-after']), { code: '23514' });
+    assert.deepEqual(await proposals.propose('private', identity, payload), { id: old.id, created: false });
+    const next = { ...identity, runId: randomUUID() };
+    await db.query('UPDATE frost_agent_tasks SET repository_context=$2::jsonb WHERE id=$1',
+      [task, JSON.stringify(context(next.runId))]);
+    const migrated = await proposals.propose('private', next, payload);
+    assert.equal((await db.query('SELECT source_agent FROM keeper.turn_proposals WHERE id=$1', [migrated.id])).rows[0].source_agent,
+      'frost');
+    assert.deepEqual(await proposals.propose('private', next, payload), { id: migrated.id, created: false });
+
+    await db.exec(`ALTER TABLE keeper.turn_proposals DROP CONSTRAINT turn_proposals_source_agent_check;
+      ALTER TABLE keeper.turn_proposals ADD CONSTRAINT turn_proposals_source_agent_check
+        CHECK (source_agent IN ('frost','frost-mind'))`);
+    const unsupported = { ...identity, runId: randomUUID() };
+    await db.query('UPDATE frost_agent_tasks SET repository_context=$2::jsonb WHERE id=$1',
+      [task, JSON.stringify(context(unsupported.runId))]);
+    await assert.rejects(proposals.propose('private', unsupported, payload), { status: 503,
+      message: 'Memory proposal identity schema is unsupported' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM keeper.turn_proposals')).rows[0].n, 3);
+
+    await db.exec(`ALTER TABLE keeper.turn_proposals DROP CONSTRAINT turn_proposals_source_agent_check;
+      ALTER TABLE keeper.turn_proposals ADD CONSTRAINT turn_proposals_source_agent_check CHECK (source_agent='frost');
+      ALTER TABLE keeper.turn_proposals ADD CONSTRAINT fixture_claim_check CHECK (claim <> 'blocked')`);
+    await assert.rejects(proposals.propose('private', unsupported, { ...payload, claim: 'blocked' }),
+      { code: '23514', constraint: 'fixture_claim_check' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM keeper.turn_proposals')).rows[0].n, 3);
+  } finally { await db.close(); }
+}
 
 async function main() {
+  await migrationControls();
+  await compatibilityControls();
   const db = new PGlite();
   const pool = { query: (...args) => db.query(...args),
     connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
@@ -40,7 +164,7 @@ async function main() {
     assert.deepEqual(await proposals.propose('private', identity, payload), { id: receipt.id, created: false });
     const stored = (await db.query('SELECT * FROM keeper.turn_proposals')).rows;
     assert.equal(stored.length, 1);
-    assert.equal(stored[0].source_agent, 'frost-mind');
+    assert.equal(stored[0].source_agent, 'frost');
     assert.equal(stored[0].source_session, identity.sessionKey);
     assert.equal(stored[0].source_turn, identity.runId);
     assert.equal(stored[0].claim, payload.claim);
@@ -98,6 +222,32 @@ async function main() {
     await assert.rejects(proposals.propose('private', secondIdentity, payload), { status: 403 });
     await db.query("UPDATE frost_agent_tasks SET status='running',owner='another-user' WHERE id=$1", [task]);
     await assert.rejects(proposals.propose('private', secondIdentity, payload), { status: 403 });
+    const legacy = { agentId: 'frost-mind', sessionKey: 'agent:frost-mind:fixture', runId: randomUUID() };
+    await db.query(`UPDATE frost_agent_tasks SET owner=$2,agent_id=$3,repository_context=$4::jsonb WHERE id=$1`,
+      [task, actor.username, legacy.agentId, JSON.stringify({ nativeAgent: {
+        origin: 'openclaw-native-v1', agentId: legacy.agentId, sessionKey: legacy.sessionKey, runId: legacy.runId,
+      } })]);
+    const legacyReceipt = await proposals.propose('private', legacy, payload);
+    assert.deepEqual(await proposals.propose('private', legacy, payload), { id: legacyReceipt.id, created: false });
+    const legacyStored = (await db.query('SELECT source_agent,source_session FROM keeper.turn_proposals WHERE id=$1',
+      [legacyReceipt.id])).rows[0];
+    assert.deepEqual(legacyStored, { source_agent: 'frost', source_session: legacy.sessionKey });
+    const oldIdentity = { agentId: 'frost', sessionKey: 'agent:frost:before-migration', runId: randomUUID() };
+    const oldId = randomUUID();
+    const oldKey = fingerprint([oldIdentity.agentId, oldIdentity.sessionKey, oldIdentity.runId,
+      payload.claim, payload.confidence]);
+    await db.exec(`ALTER TABLE keeper.turn_proposals DROP CONSTRAINT turn_proposals_source_agent_check;
+      ALTER TABLE keeper.turn_proposals ADD CONSTRAINT turn_proposals_source_agent_check
+        CHECK (source_agent IN ('frost','frost-mind'))`);
+    await db.query(`INSERT INTO keeper.turn_proposals
+      (owner,id,source_agent,source_session,source_turn,claim,confidence,proposal_key)
+      VALUES ('private',$1,'frost-mind',$2,$3,$4,$5,$6)`,
+    [oldId, oldIdentity.sessionKey, oldIdentity.runId, payload.claim, payload.confidence, oldKey]);
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '019_keeper_frost_identity.sql'), 'utf8'));
+    await db.query(`UPDATE frost_agent_tasks SET agent_id='frost',repository_context=$2::jsonb WHERE id=$1`,
+      [task, JSON.stringify({ nativeAgent: { origin: 'openclaw-native-v1', agentId: oldIdentity.agentId,
+        sessionKey: oldIdentity.sessionKey, runId: oldIdentity.runId } })]);
+    assert.deepEqual(await proposals.propose('private', oldIdentity, payload), { id: oldId, created: false });
     console.log('keeper turn proposal controls passed');
   } finally { await db.close(); }
 }
