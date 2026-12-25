@@ -539,8 +539,14 @@ async function testHearthAssist() {
 async function main() {
   await testHearthClock();
   await testHearthAssist();
-  const { frostEffectPolicy } = await import(pathToFileURL(path.join(
+  const { frostEffectPolicy, frostSpawnPolicy } = await import(pathToFileURL(path.join(
     __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'v4-policy.mjs')).href);
+  const spawn = { toolName: 'sessions_spawn', params: { agentId: 'hearth', context: 'isolated', task: 'fixture' } };
+  const frost = { agentId: 'frost' };
+  assert.equal(frostSpawnPolicy(spawn, frost), undefined);
+  assert.equal(frostSpawnPolicy({ ...spawn, params: { ...spawn.params, cleanup: 'keep' } }, frost), undefined);
+  assert.match(frostSpawnPolicy({ ...spawn, params: { ...spawn.params, cleanup: 'delete' } }, frost).blockReason,
+    /explicit user request/);
   const effect = { toolName: 'messaging_send', params: { text: 'fixture' } };
   const invocation = { sessionId: 'session', sessionKey: 'agent:frost:session',
     runId: 'run', toolCallId: 'call' };
