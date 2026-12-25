@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.141.2](https://github.com/snfx-johaver/Athena/compare/v5.141.1...v5.141.2) (2026-12-25)
+
+
+### Fixed
+
+* guard duplicate child spawn admissions ([#972](https://github.com/snfx-johaver/Athena/issues/972)) ([c164c10](https://github.com/snfx-johaver/Athena/commit/c164c1031a5dd719850eb4e77044140c8237265d))
+* identify failed calls read stage ([#971](https://github.com/snfx-johaver/Athena/issues/971)) ([2504167](https://github.com/snfx-johaver/Athena/commit/25041679623c1ffd44a60bde64d78ff9c79f9759))
+* identify updater preflight failure stages ([#968](https://github.com/snfx-johaver/Athena/issues/968)) ([a0dd22d](https://github.com/snfx-johaver/Athena/commit/a0dd22d2f97850c29990498be2787b920c8cd881))
+* recognize frost in board publisher ([#969](https://github.com/snfx-johaver/Athena/issues/969)) ([ce11775](https://github.com/snfx-johaver/Athena/commit/ce11775a17e255c08a2fe41e1113e632b7e9f92a))
+* report calendar coverage limits ([#973](https://github.com/snfx-johaver/Athena/issues/973)) ([0adc299](https://github.com/snfx-johaver/Athena/commit/0adc299fd2efbd74760b2aeda8bab9dea2cddbe2))
+* retain delegated child history ([#970](https://github.com/snfx-johaver/Athena/issues/970)) ([d0729a9](https://github.com/snfx-johaver/Athena/commit/d0729a9658e9a2252a39ecf1cefc47de62bb1386))
+
 ## [5.141.1](https://github.com/snfx-johaver/Athena/compare/v5.141.0...v5.141.1) (2026-12-25)
 
 
