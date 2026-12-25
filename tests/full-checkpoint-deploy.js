@@ -211,6 +211,24 @@ if (process.platform === 'linux'
   console.log('Publisher Linux metadata controls: skipped (required host tools unavailable)');
 }
 
+if (process.platform !== 'win32') {
+  const root = fs.mkdtempSync(path.join(temp, 'publisher-permissions-'));
+  const config = path.join(root, 'openclaw.json');
+  const packageDir = path.join(root, 'package');
+  fs.writeFileSync(config, '{}');
+  fs.mkdirSync(packageDir);
+  fs.mkdirSync(path.join(packageDir, 'nested'));
+  fs.chmodSync(packageDir, 0o777);
+  fs.chmodSync(path.join(packageDir, 'nested'), 0o777);
+  fs.writeFileSync(path.join(packageDir, 'nested', 'fixture'), 'fixture');
+  const prepared = { stage: packageDir, releaseManifest: boardPublisherFullManifest(packageDir) };
+  const location = { file: config, configDir: root, mountPath: '/fixture/.openclaw', otherMounts: [] };
+  const staged = stageBoardPublisherSource(prepared, location);
+  assert.equal(fs.statSync(staged.stage).mode & 0o002, 0);
+  assert.equal(fs.statSync(path.join(staged.stage, 'nested')).mode & 0o002, 0);
+  verifyBoardPublisherInstalledFiles(prepared.releaseManifest.files, boardPublisherFullManifest(staged.stage).files);
+}
+
 const boardPublisherManifestStage = fs.mkdtempSync(path.join(temp, 'board-publisher-stage-'));
 fs.writeFileSync(path.join(boardPublisherManifestStage, 'index.mjs'), 'source');
 const boardPublisherManifest = boardPublisherFullManifest(boardPublisherManifestStage);

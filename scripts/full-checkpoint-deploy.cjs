@@ -501,6 +501,7 @@ function stageBoardPublisherSource(prepared, location) {
         fs.lchownSync(target, owner.uid, owner.gid);
       } else if (stat.isDirectory()) {
         fs.chownSync(target, owner.uid, owner.gid);
+        fs.chmodSync(target, stat.mode & 0o7777 & ~0o002);
         for (const entry of fs.readdirSync(target)) secureAndSync(path.join(target, entry));
         fsyncDirectory(target);
       } else if (stat.isFile()) {

@@ -159,7 +159,7 @@ function packageBoardPublisher(destination) {
     path.join(__dirname, '..', '..', 'config', 'openclaw-mcp-catalogue.policy.json'),
   ));
 
-  fs.mkdirSync(output);
+  fs.mkdirSync(output, { mode: 0o755 });
   const manifest = [];
   for (const [name, content] of files) {
     fs.writeFileSync(path.join(output, name), content, { flag: 'wx', mode: 0o644 });
