@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.140.2](https://github.com/snfx-johaver/Athena/compare/v5.140.1...v5.140.2) (2026-12-25)
+
+
+### Fixed
+
+* grant frost its graph tools ([#963](https://github.com/snfx-johaver/Athena/issues/963)) ([5660084](https://github.com/snfx-johaver/Athena/commit/56600841df2f7792fb1ef8f3bc6d711f5f299562))
+
+
+### Documentation
+
+* add owner standing authorisation ([#962](https://github.com/snfx-johaver/Athena/issues/962)) ([ca16deb](https://github.com/snfx-johaver/Athena/commit/ca16deb193372301287c004d923049c864f47ed6))
+
 ## [5.140.1](https://github.com/snfx-johaver/Athena/compare/v5.140.0...v5.140.1) (2026-12-25)
 
 
