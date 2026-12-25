@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.141.4](https://github.com/snfx-johaver/Athena/compare/v5.141.3...v5.141.4) (2026-12-25)
+
+
+### Fixed
+
+* **keeper:** migrate Frost proposal identity safely ([#975](https://github.com/snfx-johaver/Athena/issues/975)) ([212bc2e](https://github.com/snfx-johaver/Athena/commit/212bc2e261bad5820216bf7e8e05693f16ad71c3))
+
 ## [5.141.3](https://github.com/snfx-johaver/Athena/compare/v5.141.2...v5.141.3) (2026-12-25)
 
 
