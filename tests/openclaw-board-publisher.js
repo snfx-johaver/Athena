@@ -1642,6 +1642,36 @@ async function main() {
 
   const spoolPath = path.join(os.tmpdir(), `snfx-openclaw-actions-${process.pid}.jsonl`);
   const statusSpoolPath = path.join(os.tmpdir(), `snfx-openclaw-status-${process.pid}.jsonl`);
+  for (const [agent, expected] of [['frost', 'completed'], ['frost-voice', 'blocked'], ['frost-mind', 'blocked']]) {
+    const identitySpool = path.join(os.tmpdir(), `snfx-openclaw-identity-${agent}-${process.pid}.jsonl`);
+    const results = [];
+    global.fetch = async (url, init) => {
+      if (String(url).endsWith('/claim')) {
+        return { status: 200, ok: true, text: async () => JSON.stringify({ action: {
+          id: '12345678-1234-4234-9234-123456789abc', agent_key: agent,
+          action_type: 'done', capability: 'task.update', authorization_mode: 'feedback',
+          item_id: 'fixture', action_payload: { feedback: {} },
+        } }) };
+      }
+      results.push(JSON.parse(init.body).status);
+      return { status: 200, ok: true, text: async () => '{}' };
+    };
+    const identityConsumer = createActionConsumer({
+      endpoint: 'https://example.test/api/frost/actions', token: 'x'.repeat(32),
+      workerId: 'openclaw:test:identity', pollMs: 300000, spoolPath: identitySpool,
+      agentIds: ['frost', 'frost-voice', 'frost-mind'], execute: async () => {
+        throw new Error('feedback must not execute an agent');
+      },
+    });
+    try {
+      await identityConsumer.start();
+      assert.deepEqual(results, [expected], `${agent} action admission`);
+    } finally {
+      identityConsumer.stop();
+      global.fetch = originalFetch;
+      fs.rmSync(identitySpool, { force: true });
+    }
+  }
   let statusExecuteCalls = 0;
   let statusInspectCalls = 0;
   global.fetch = async (url, init) => {

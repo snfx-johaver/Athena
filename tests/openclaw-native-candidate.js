@@ -29,6 +29,21 @@ const source = {
   } },
 };
 const before = structuredClone(source);
+const publisherSource = structuredClone(source);
+publisherSource.plugins.entries['snfx-board-publisher'] = {
+  enabled: true, config: { agentIds: ['grid', 'frost-mind', 'frost-voice'], marker: 'preserved' },
+};
+const publisherCandidate = buildNativeCandidate(publisherSource);
+assert.deepEqual(publisherCandidate.plugins.entries['snfx-board-publisher'].config,
+  { agentIds: ['grid', 'frost'], marker: 'preserved' });
+assert.deepEqual(publisherSource.plugins.entries['snfx-board-publisher'].config.agentIds,
+  ['grid', 'frost-mind', 'frost-voice']);
+const defaultPublisher = structuredClone(publisherSource);
+defaultPublisher.plugins.entries['snfx-board-publisher'].config.agentIds = [];
+assert.deepEqual(buildNativeCandidate(defaultPublisher).plugins.entries['snfx-board-publisher'].config.agentIds, []);
+const invalidPublisher = structuredClone(publisherSource);
+invalidPublisher.plugins.entries['snfx-board-publisher'].config.agentIds = ['grid', null];
+assert.throws(() => buildNativeCandidate(invalidPublisher), /agentIds must be an agent-name array/);
 const candidate = buildNativeCandidate(source);
 assert.deepEqual(source, before, 'source must be untouched');
 for (const key of ['auth', 'models', 'channels', 'mcp']) assert.deepEqual(candidate[key], source[key]);

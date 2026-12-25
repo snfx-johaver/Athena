@@ -447,6 +447,15 @@ function buildNativeCandidate(source, { workshopEnabled = workshopFeatureEnabled
   const entries = object(agents.entries, 'agents.entries');
   const split = Object.hasOwn(entries, 'frost-mind') || Object.hasOwn(entries, 'frost-voice');
   if (split) migrateSplit(agents, candidate);
+  const publisherConfig = candidate.plugins?.entries?.['snfx-board-publisher']?.config;
+  if (publisherConfig && Object.hasOwn(publisherConfig, 'agentIds')) {
+    if (!Array.isArray(publisherConfig.agentIds) || publisherConfig.agentIds.some(id => typeof id !== 'string')) {
+      throw new Error('snfx-board-publisher.config.agentIds must be an agent-name array');
+    }
+    if (publisherConfig.agentIds.length) {
+      publisherConfig.agentIds = [...new Set([...publisherConfig.agentIds.filter(id => !RETIRED_AGENTS.has(id)), 'frost'])];
+    }
+  }
   if (Object.hasOwn(entries, 'main')) {
     if (Object.hasOwn(entries, 'frost')) throw new Error('Use one canonical agents.entries.frost identity');
     entries.frost = entries.main;
