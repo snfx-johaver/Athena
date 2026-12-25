@@ -35,6 +35,30 @@ official plugin calls `GET /search?format=json`, so the SearXNG instance must
 include `json` under `search.formats` and permit GET requests with
 `server.method: "GET"`.
 
+### Container networking
+
+The configured endpoint must be reachable from the Gateway, and SearXNG must
+also have working outbound routes to its search engines. A healthy container
+and a successful local HTTP request do not prove either path. For a
+multi-network Compose deployment, `config/searxng-network.compose.example.yml`
+is an overlay for an existing `searxng` service. Set the two network names to
+existing networks, choose a Gateway-accessible network that also permits
+engine egress, and ensure its gateway priority exceeds that of every other
+attached network. The `gw_priority` option requires Docker Compose 2.33.1 or
+later. Review the merged Compose configuration before recreating a container.
+
+On Unraid, persist equivalent network attachments and gateway priority in the
+container's Docker template, not only with `docker network connect`: an
+ad-hoc attachment does not survive container recreation. Preserve existing
+network aliases and extra networks. If explicit `--network` options are used
+in Extra Parameters, Unraid suppresses its generated primary network option,
+so include the original primary network explicitly as well. Verify the generated
+configuration for the installed Unraid and Docker versions before applying it.
+
+After any recreation, verify both the Gateway-to-SearXNG JSON search and a
+real engine result; inspect engine errors and rate limits when searches fail.
+Avoid putting private hostnames, addresses, or credentials in the overlay.
+
 The script:
 
 1. refuses an unsupported OpenClaw version or malformed URL;
