@@ -26,6 +26,30 @@ source-retention and non-atomic Google-delete warnings.
 
 ## Deferred and unqualified paths
 
+- Mail: `saveDraft`, `mark`, `move`, `flag`, `folderCreate`, `folderRename`,
+  `folderMove`, `folderDelete`, `rsvp`, and `send` are guarded in
+  `lib/communicationMail.js`. Non-RSVP mutations settle `succeeded` after the
+  provider operation returns; they do not gain provider-history readback, and
+  provider acceptance is not recipient delivery. RSVP is checked against the
+  provider response and send remains a one-use owner-reviewed draft with
+  source acceptance not delivery.
+- Contacts: create, update, and delete are guarded in
+  `lib/communicationContacts.js` and require provider revision/readback checks
+  for the mutation outcome. Transfer is guarded across destination creation,
+  destination verification, and source deletion, including the existing
+  non-atomic Google-source warnings. Unknown/uncertain records remain locked
+  and are not automatically retried.
+- Payments: only generic purchase approval classification exists in
+  `lib/approvalContracts.js`. There is no Stripe/payment provider client,
+  payment dispatch boundary, ledger identity, readback reconciler, or receipt
+  settlement implementation. Generic MCP catalogue filtering admits tools only
+  for declared namespaces with configured capability profiles; no payment
+  namespace/profile is declared. An unmatched tool name is refused in
+  `lib/mcpToolLoop.js` before `callTool` executes. Payment effects are therefore
+  unimplemented and fail closed rather than represented by `frost_effects`;
+  a future ledger boundary requires a dedicated provider adapter, exact effect
+  identity, provider readback, and reconciler.
+
 - Unknown shared To Do, Contacts and mail effects have no service-specific
   provider history reconciler. Do not retry them. The owner can record a
   verified manual decision in the locked-effect Admin view; the decision never
@@ -34,10 +58,15 @@ source-retention and non-atomic Google-delete warnings.
   verified Twilio Call SID. The native call UUID is not a Twilio SID. Calls with
   an attempting or unknown ledger row cannot be restarted or removed; the Admin
   resolution records the owner's decision but never resends the call.
-- Signal and WhatsApp adapters expose a source-accepted response and, where
-  supplied, a message ID; they do not expose provider delivery confirmation.
-  Messaging sends therefore remain `unknown` and locked, even after source
-  acceptance. No automatic resend or delivery-success inference is added here.
+- Supported Signal dispatch uses `channel.outbound.loadAdapter('signal')` /
+  `sendFormattedText` and currently normalizes only `messageId`; the interface
+  does not expose delivered/read status in the result. Supported WhatsApp
+  dispatch uses the existing Streamable HTTP MCP `send_message` tool and parses
+  only a source acceptance line plus message ID. It does not expose a structured
+  delivery or read-receipt status and no separate delivery-history reconciler is
+  currently implemented. Messaging sends therefore remain `unknown` and locked,
+  even after source acceptance. No automatic resend or delivery-success
+  inference is added here.
 - The standalone legacy `/api/frost/todo` route and native `snfx.todo` provider
   connection create a separately scoped ledger row before each Graph mutation.
   The native client settles only after verified readback is corroborated by
