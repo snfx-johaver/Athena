@@ -467,6 +467,15 @@ async function main() {
         assert.equal((await effect(todo, todoIntent)).status, 200);
         assert.equal((await effect(messaging, { operation: 'attempting', idempotencyKey: 'message-row' })).status, 200);
         assert.equal((await effect(messaging, { operation: 'settle', idempotencyKey: 'message-row', state: 'succeeded' })).status, 403);
+        assert.equal((await effect(messaging, { operation: 'settle', idempotencyKey: 'message-row',
+          state: 'succeeded', deliveryConfirmed: true, externalRef: 'caller-supplied-id' })).status, 403,
+        'Caller-supplied delivery flags cannot settle a messaging effect');
+        assert.equal((await effect(messaging, { operation: 'settle', idempotencyKey: 'message-row',
+          state: 'unknown', externalRef: 'source-accepted-id',
+          lastError: 'Delivery not confirmed' })).status, 200,
+        'A source-accepted message remains unknown');
+        assert.equal((await effect(messaging, { operation: 'reconcile', idempotencyKey: 'message-row' })).status,
+          503, 'Messaging remains locked until provider evidence is implemented');
         assert.equal((await effect(todo, { operation: 'attempting', idempotencyKey: 'todo-row' })).status, 200);
         for (const operation of ['get', 'attempting', 'settle', 'reconcile']) {
           assert.equal((await effect(calls, { operation, idempotencyKey: 'message-row', state: 'unknown' })).status, 403);
@@ -475,7 +484,6 @@ async function main() {
           assert.equal((await effect(todo, { operation, idempotencyKey: 'message-row', state: 'unknown' })).status, 403);
         }
         await store.attempting('call-row'); await store.settle('call-row', 'unknown');
-        await store.settle('message-row', 'unknown');
         await store.settle('todo-row', 'unknown');
         assert.deepEqual((await (await effect(calls, { operation: 'list' })).json()).effects.map(row => row.tool), ['twilio.call']);
         assert.deepEqual((await (await effect(messaging, { operation: 'list' })).json()).effects.map(row => row.tool), ['messaging.send']);
