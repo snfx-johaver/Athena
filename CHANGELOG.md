@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.141.0](https://github.com/snfx-johaver/Athena/compare/v5.140.2...v5.141.0) (2026-12-25)
+
+
+### Added
+
+* add guarded local session archiving ([#945](https://github.com/snfx-johaver/Athena/issues/945)) ([27ddfa0](https://github.com/snfx-johaver/Athena/commit/27ddfa04cb9a2b5af15c45b635fb36530884f913))
+* extend remaining effects ledger boundaries ([#961](https://github.com/snfx-johaver/Athena/issues/961)) ([c3c50f2](https://github.com/snfx-johaver/Athena/commit/c3c50f213d889acc353c3f6285eeeaf27e5b1033))
+* **frost:** add fixed live and background model slots ([#943](https://github.com/snfx-johaver/Athena/issues/943)) ([98025ee](https://github.com/snfx-johaver/Athena/commit/98025eebca2dfa6a1539038f433ed1491b4bb140))
+* **openclaw:** scope Workshop access to Frost agents ([#944](https://github.com/snfx-johaver/Athena/issues/944)) ([c4f0acd](https://github.com/snfx-johaver/Athena/commit/c4f0acde10971c692fcca6c5773badaf3d11550d))
+* **openclaw:** tune Tool Search and Workshop defaults ([#942](https://github.com/snfx-johaver/Athena/issues/942)) ([ee31807](https://github.com/snfx-johaver/Athena/commit/ee318076c92abb40b1173b23d536203f42143776))
+
+
+### Fixed
+
+* align rebuild test with workshop gate ([#964](https://github.com/snfx-johaver/Athena/issues/964)) ([de4997a](https://github.com/snfx-johaver/Athena/commit/de4997aedc0cafae973f3357ef71a0ca3c0d4e10))
+* preserve slot baseline in graph regression ([#965](https://github.com/snfx-johaver/Athena/issues/965)) ([da94d4e](https://github.com/snfx-johaver/Athena/commit/da94d4e51e46ac8aa0905b47becf1f1dcfdb10d4))
+
 ## [5.140.2](https://github.com/snfx-johaver/Athena/compare/v5.140.1...v5.140.2) (2026-12-25)
 
 
