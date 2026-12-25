@@ -57,7 +57,10 @@
     const failure = op?.lastFailure || op?.failure;
     const reason = typeof failure?.reasonCode === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(failure.reasonCode)
       ? ` / Last failure: ${failure.reasonCode}` : '';
-    text('updates-operation', (op ? `Last operation: ${op.state} / ${op.phase}${op.checkpoint ? ' / checkpoint ' + op.checkpoint : ''}${reason}` : 'No recorded operation')
+    const stage = ['configuration', 'application', 'readiness', 'installed-version', 'database-connection',
+      'database-identity', 'independent-services'].includes(failure?.preflightStage)
+      ? ` / Preflight stage: ${failure.preflightStage}` : '';
+    text('updates-operation', (op ? `Last operation: ${op.state} / ${op.phase}${op.checkpoint ? ' / checkpoint ' + op.checkpoint : ''}${reason}${stage}` : 'No recorded operation')
       + (installed ? ` / Observed running image: ${installed.image} / Source revision: ${installed.sourceRevision || 'unknown'}` : ' / Running image/source not currently observed'));
     const preflightText = data.preflight ? data.preflight.ready ? 'Preflight passed; host will revalidate before stopping the app.' : data.preflight.errors.join('; ') : '';
     if (data.checkError || data.preflight) text('updates-message', data.checkError || preflightText);

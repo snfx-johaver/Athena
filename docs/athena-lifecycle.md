@@ -695,6 +695,10 @@ Qualify the matching host/driver pair against the version 2 review and a rejecti
 control before replacement; do not weaken the database identity guard.
 After replacement, require recurring successful helper ticks and advancing
 `status/executor.json` readbacks with `ready: true`, not just a running container.
+For existing-Compose preflight failures, the matching operator records a
+bounded `preflightStage` alongside the failure code and command exit status;
+the Updates panel displays it without command arguments or output. Older
+operator images cannot emit this diagnostic merely because the app was updated.
 
 Configure the service names in the existing host configuration while no operation
 is active. Keep the app/data/database/release fields and operator capabilities
