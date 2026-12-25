@@ -509,7 +509,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         throw e;
       }
       heartbeat(true, installed);
-      let request;
+      let request, automaticRequest = false;
       try { request = readJson(path.join(requestDir, 'pending.json')); }
       catch (e) {
         record({ state: 'failed', phase: 'read-request', failure: failureDetails(e, 'read-request') }, true);
@@ -545,6 +545,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
               if (!IMAGE_ID.test(driver.imageId(image))) throw reasonError('RELEASE_IMAGE_INVALID', 'Cannot identify candidate image');
               step = 'enqueue';
               request = enqueue({ ATHENA_UPDATE_REQUEST_DIR: requestDir }, release);
+              automaticRequest = true;
             }
           }
         } catch (e) {
@@ -620,6 +621,16 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         record({ state: 'succeeded', phase: 'verified', ...identity });
       } catch (e) {
         record({ state: 'failed', failure: failureDetails(e, step) });
+        if (automaticRequest && step === 'prevalidation' && e.reasonCode === 'RELEASE_CHANGED') {
+          try {
+            const checkFile = path.join(statusDir, 'automatic-check.json');
+            const previous = readJson(checkFile);
+            atomicJson(checkFile, { ...previous, nextCheckAt: new Date(Date.now() + 60000).toISOString() }, 0o644);
+          } catch (scheduleError) {
+            record({ rescheduleFailure: failureDetails(scheduleError, 'reschedule') });
+            throw scheduleError;
+          }
+        }
         if (stopped) {
           record({ state: 'recovery_required', interruptedPhase: journal.phase, phase: 'manual_forward_recovery_required' });
           try {

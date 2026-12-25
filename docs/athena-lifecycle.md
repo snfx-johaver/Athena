@@ -699,6 +699,10 @@ For existing-Compose preflight failures, the matching operator records a
 bounded `preflightStage` alongside the failure code and command exit status;
 the Updates panel displays it without command arguments or output. Older
 operator images cannot emit this diagnostic merely because the app was updated.
+If a newer release appears between an automatic discovery and prevalidation, the
+stale request is rejected before services stop and a fresh signed discovery is
+scheduled one minute later. Manually queued requests and failures after
+installation begins are not retried this way.
 
 Configure the service names in the existing host configuration while no operation
 is active. Keep the app/data/database/release fields and operator capabilities
