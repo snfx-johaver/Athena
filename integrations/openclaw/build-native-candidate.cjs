@@ -227,6 +227,100 @@ function rejectRetiredReferences(value, key = '') {
   }
 }
 
+function rekeyGraphMindPolicy(candidate) {
+  const services = candidate.plugins?.entries?.['microsoft-graph']?.config?.policy?.services;
+  if (services === undefined) return;
+  const rekey = value => {
+    const agents = object(value, 'Graph service agents');
+    if (!Object.hasOwn(agents, 'frost-mind')) return;
+    if (Object.hasOwn(agents, 'frost')) {
+      throw new Error('Graph service agent policy has both frost-mind and frost');
+    }
+    agents.frost = agents['frost-mind'];
+    delete agents['frost-mind'];
+  };
+  for (const [name, value] of Object.entries(object(services, 'Graph policy services'))) {
+    const service = object(value, 'Graph policy service');
+    if (service.agents !== undefined) rekey(service.agents);
+    if (name === 'onedrive' && service.allowed_roots !== undefined) {
+      if (!Array.isArray(service.allowed_roots)) throw new Error('Graph OneDrive allowed_roots must be an array');
+      for (const value of service.allowed_roots) {
+        const root = object(value, 'Graph OneDrive root');
+        if (root.agents !== undefined) rekey(root.agents);
+      }
+    }
+  }
+}
+
+function grantFrostGraphTools(candidate) {
+  const graph = candidate.plugins?.entries?.['microsoft-graph'];
+  const services = graph?.config?.policy?.services;
+  if (graph?.enabled !== true || graph.config?.enabled !== true || services === undefined) return;
+  object(services, 'Graph policy services');
+  const tools = new Set();
+  for (const [service, read, write, writeOperations] of [
+    ['mail', 'outlook_mail_read', 'outlook_mail_write', ['draft', 'update', 'send']],
+    ['calendar', 'outlook_calendar_read', 'outlook_calendar_write', ['create', 'update', 'respond']],
+    ['todo', 'microsoft_todo_read', 'microsoft_todo_write', ['create', 'update']],
+  ]) {
+    const grant = services[service]?.agents?.frost;
+    if (grant === undefined) continue;
+    object(grant, `Graph ${service} frost grant`);
+    if (!Array.isArray(grant.operations) || grant.operations.some(op => typeof op !== 'string')) {
+      throw new Error(`Graph ${service} frost operations must be an array`);
+    }
+    if (grant.operations.includes('read')) tools.add(read);
+    if (writeOperations.some(op => grant.operations.includes(op))) tools.add(write);
+  }
+  const roots = services.onedrive?.allowed_roots;
+  if (roots !== undefined) {
+    if (!Array.isArray(roots)) throw new Error('Graph OneDrive allowed_roots must be an array');
+    for (const root of roots) {
+      object(root, 'Graph OneDrive root');
+      const permissions = root.agents?.frost?.permissions;
+      if (root.permissions?.read === true && permissions?.read === true) {
+        for (const tool of ['onedrive_search', 'onedrive_list', 'onedrive_read', 'onedrive_download',
+          'onedrive_agents_instructions']) tools.add(tool);
+      }
+      if (root.permissions?.write === true && permissions?.write === true) {
+        for (const tool of ['onedrive_upload', 'onedrive_update', 'onedrive_metadata_update',
+          'onedrive_create_folder', 'onedrive_agents_instructions']) tools.add(tool);
+      }
+    }
+  }
+  if (!tools.size) return;
+  const allowedPlugins = candidate.plugins.allow;
+  if (Array.isArray(allowedPlugins) && !allowedPlugins.includes('microsoft-graph')) {
+    throw new Error('Frost Graph tools require microsoft-graph in the plugin allowlist');
+  }
+  const frost = candidate.agents.entries.frost;
+  const policy = object(frost.tools ?? {}, 'agents.entries.frost.tools');
+  for (const key of ['allow', 'alsoAllow']) {
+    if (policy[key] !== undefined && (!Array.isArray(policy[key])
+        || policy[key].some(name => typeof name !== 'string'))) {
+      throw new Error(`agents.entries.frost.tools.${key} must be a tool-name array`);
+    }
+  }
+  const writes = ['outlook_mail_write', 'outlook_calendar_write', 'microsoft_todo_write',
+    'onedrive_upload', 'onedrive_update', 'onedrive_metadata_update', 'onedrive_create_folder'];
+  if (writes.some(tool => tools.has(tool))) {
+    const publisher = candidate.plugins.entries['snfx-board-publisher'];
+    if (graph.config.warningApprovalsRequired !== true || publisher?.enabled !== true
+        || Array.isArray(allowedPlugins) && !allowedPlugins.includes('snfx-board-publisher')) {
+      throw new Error('Graph write tools require the enabled native approval hook and Graph warning approvals');
+    }
+    if (!(policy.allow || []).includes('ask_user') && !(policy.alsoAllow || []).includes('ask_user')) {
+      throw new Error('Graph write tools require Frost ask_user access');
+    }
+    if ([candidate.tools, candidate.agents.defaults?.tools, policy].some(entry =>
+      Array.isArray(entry?.deny) && (entry.deny.includes('*') || entry.deny.includes('ask_user')))) {
+      throw new Error('Graph write tools require Frost ask_user not to be denied');
+    }
+  }
+  const key = policy.allow !== undefined ? 'allow' : 'alsoAllow';
+  frost.tools = { ...policy, [key]: [...new Set([...(policy[key] || []), ...tools])] };
+}
+
 function migrateSplit(agents, candidate) {
   const entries = agents.entries;
   if (!Object.hasOwn(entries, 'frost-mind') || !Object.hasOwn(entries, 'frost-voice')
@@ -335,6 +429,7 @@ function migrateSplit(agents, candidate) {
       }
     }
   }
+  rekeyGraphMindPolicy(candidate);
   const subagents = object(defaults.subagents ?? {}, 'agents.defaults.subagents');
   defaults.subagents = { ...subagents, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true };
   entries.frost = { ...mind, model: { ...model(mind.model ?? defaults.model), primary, fallbacks: [] },
@@ -375,6 +470,7 @@ function buildNativeCandidate(source, { workshopEnabled = workshopFeatureEnabled
     delete entry.default; // explicit ownership rejects legacy default markers
     if (entry.tools !== undefined) object(entry.tools, `agents.entries.${id}.tools`);
   }
+  grantFrostGraphTools(candidate);
   candidate.tools = object(candidate.tools || {}, 'tools');
   if (candidate.tools.deny !== undefined && (!Array.isArray(candidate.tools.deny)
       || candidate.tools.deny.some(name => typeof name !== 'string'))) {

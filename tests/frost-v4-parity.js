@@ -527,8 +527,9 @@ function assertMemoryCredentialPreservation() {
   assert.equal(unifi.authorityMode, 'frost-primary', 'UniFi authority mode is preserved');
   const { ownsUnifi } = await import(pathToFileURL(path.join(__dirname, '..', 'integrations', 'openclaw',
     'snfx-unifi', 'controls.mjs')));
-  assert.equal(ownsUnifi('frost-mind', unifi), true);
-  assert.equal(ownsUnifi('main', unifi), true);
+  assert.equal(ownsUnifi('frost', unifi), true);
+  assert.equal(ownsUnifi('main', unifi), false);
+  assert.equal(ownsUnifi('frost-mind', unifi), false);
   assert.equal(ownsUnifi('frost-voice', unifi), false);
 
   assert.ok(config.agents.defaults.timeoutSeconds <= 90, 'per-turn runtime is capped at 90 s');

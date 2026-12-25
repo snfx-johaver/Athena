@@ -2,7 +2,7 @@ import { CAMERA_VALUES, CHANGES, validateChange } from './client.mjs';
 
 export function ownsUnifi(agentId, configuration = {}) {
   if (configuration.authorityMode === undefined) return agentId === 'grid';
-  if (configuration.authorityMode === 'frost-primary') return agentId === 'main' || agentId === 'frost-mind';
+  if (configuration.authorityMode === 'frost-primary') return agentId === 'frost';
   return false;
 }
 
