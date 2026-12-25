@@ -24,17 +24,22 @@ const FAILURE_REASONS = Object.freeze([
   'NATIVE_MAINTENANCE_UNVERIFIABLE', 'NATIVE_MAINTENANCE_BUSY',
 ]);
 const failureReasonSet = new Set(FAILURE_REASONS);
+const PREFLIGHT_STAGES = new Set(['configuration', 'application', 'readiness', 'installed-version',
+  'database-connection', 'database-identity', 'independent-services']);
 function reasonError(reasonCode, message) {
   return Object.assign(new Error(message), { reasonCode });
 }
 function failureDetails(error, step) {
   const visited = new Set();
-  let cause = error, reasonCode, commandName, exitCode = null;
+  let cause = error, reasonCode, commandName, preflightStage, exitCode = null;
   while (cause && !visited.has(cause)) {
     visited.add(cause);
     if (!reasonCode && failureReasonSet.has(cause.reasonCode)) reasonCode = cause.reasonCode;
     if (!reasonCode && failureReasonSet.has(cause.code)) reasonCode = cause.code;
     if (!reasonCode && cause instanceof ReleaseError) reasonCode = 'RELEASE_CHECK_FAILED';
+    if (!preflightStage && step === 'preflight' && PREFLIGHT_STAGES.has(cause.preflightStage)) {
+      preflightStage = cause.preflightStage;
+    }
     if (!commandName && typeof cause.commandName === 'string' && /^[a-zA-Z0-9._-]+$/.test(cause.commandName)) {
       commandName = cause.commandName;
       exitCode = Number.isInteger(cause.exitCode) ? cause.exitCode : null;
@@ -43,7 +48,7 @@ function failureDetails(error, step) {
   }
   const suffix = /^[a-z][a-z0-9-]{0,47}$/.test(step) ? step.toUpperCase().replaceAll('-', '_') : 'UNKNOWN';
   return { step, reasonCode: reasonCode || (commandName ? 'COMMAND_FAILED' : `UNCLASSIFIED_${suffix}`),
-    command: commandName || null, exitCode };
+    command: commandName || null, exitCode, ...(preflightStage ? { preflightStage } : {}) };
 }
 function healthOrigin(config) {
   const host = config.healthHost === undefined ? '127.0.0.1' : config.healthHost;

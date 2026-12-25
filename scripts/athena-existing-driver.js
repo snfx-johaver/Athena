@@ -27,6 +27,16 @@ function ordered(value) {
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
+function preflightStage(stage, check) {
+  try {
+    return check();
+  } catch (cause) {
+    const error = cause instanceof Error && Object.isExtensible(cause)
+      ? cause : new Error('Preflight check failed', { cause });
+    error.preflightStage = stage;
+    throw error;
+  }
+}
 function reconcileBeforePreflight(run, root, appId, version, { allowIdleCandidates = false } = {}) {
   requireValue(SEMVER.test(version), 'Invalid installed existing app version');
   let result;
@@ -648,18 +658,19 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
         sourceRevision: /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision || '') ? revision : null };
     },
     preflight() {
-      validateConfig();
-      const info = validateApp();
-      appDeploymentReadiness();
-      const installed = this.observeInstalled(info);
-      const connected = JSON.parse(run('docker', ['exec', info.Id, 'node', '-e', `
+      preflightStage('configuration', () => validateConfig());
+      const info = preflightStage('application', () => validateApp());
+      preflightStage('readiness', () => appDeploymentReadiness());
+      const installed = preflightStage('installed-version', () => this.observeInstalled(info));
+      const connected = preflightStage('database-connection', () => JSON.parse(run('docker', ['exec', info.Id, 'node', '-e', `
         const {Pool}=require('pg'),p=new Pool({host:process.env.PG_HOST,port:Number(process.env.PG_PORT),
           database:process.env.PG_DATABASE,user:process.env.PG_USER,password:process.env.PG_PASSWORD});
         p.query("SELECT json_build_object('systemIdentifier',(SELECT system_identifier::text FROM pg_control_system()),'oid',oid::text,'name',datname,'owner',pg_get_userbyid(datdba)) AS identity FROM pg_database WHERE datname=current_database()")
           .then(r=>console.log(JSON.stringify(r.rows[0].identity))).catch(()=>{console.error('App database identity verification failed');process.exitCode=1;}).finally(()=>p.end());
-      `]));
-      requireValue(isDeepStrictEqual(connected, databaseIdentity()), 'App is connected to a different database');
-      independentServices();
+      `])));
+      preflightStage('database-identity', () =>
+        requireValue(isDeepStrictEqual(connected, databaseIdentity()), 'App is connected to a different database'));
+      preflightStage('independent-services', () => independentServices());
       return installed;
     },
     async health(version) {

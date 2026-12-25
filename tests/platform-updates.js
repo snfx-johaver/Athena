@@ -1452,6 +1452,27 @@ async function main() {
       assert(!i.events.includes('stop'));
     }
   });
+  await test('preflight reports a bounded failing stage without disclosing command output', async () => {
+    const f = existingFixture('preflight-stage-database');
+    f.onCommand((_program, args) => {
+      if (args.includes('node') && args.some(arg => typeof arg === 'string' && arg.includes('pg_control_system'))) {
+        throw Object.assign(new Error('private database details'), { commandName: 'docker', exitCode: 1 });
+      }
+    });
+    const driver = f.driver();
+    assert.throws(() => driver.preflight(), error => error.preflightStage === 'database-connection'
+      && error.commandName === 'docker');
+    const i = instance('preflight-stage-receipt');
+    i.driver.preflight = () => driver.preflight();
+    await assert.rejects(i.updater.tick(), /private database details/);
+    const content = fs.readFileSync(path.join(i.root, 'status', 'operation.json'), 'utf8');
+    assert(!content.includes('private database details'));
+    assert.deepEqual(JSON.parse(content).failure, {
+      step: 'preflight', reasonCode: 'COMMAND_FAILED', command: 'docker', exitCode: 1,
+      preflightStage: 'database-connection',
+    });
+    assert(!i.events.includes('stop'));
+  });
   await test('known queued-release and scheduled failures have distinct fixed reason codes', async () => {
     const cases = [
       ['invalid-request', release, { id: 'invalid', version: release.version, image: release.image }, 'INVALID_UPDATE_REQUEST'],
@@ -2101,6 +2122,13 @@ async function main() {
     ui.listeners.visibilitychange();
     await new Promise(resolve => setImmediate(resolve));
     assert.match(ui.elements['updates-operation'].textContent, /Last failure: RELEASE_CHANGED/);
+    ui.status.executor.operation.failure.preflightStage = 'database-connection';
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(ui.elements['updates-operation'].textContent, /Preflight stage: database-connection/);
+    ui.status.executor.operation.failure.preflightStage = 'private command output';
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
     assert(!ui.elements['updates-operation'].textContent.includes('private command output'));
     ui.status.executor.operation = { state: 'succeeded', phase: 'verified',
       lastFailure: { reasonCode: 'RELEASE_CHANGED' } };
