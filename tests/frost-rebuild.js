@@ -131,7 +131,7 @@ check('private memory stays local, main-only and non-consolidating without chang
   }
 });
 
-check('native candidate enables Workshop for off policies without changing other skill settings or grants', () => {
+check('native candidate gates Workshop without changing other skill settings or grants', () => {
   const source = structuredClone(fixture);
   source.skills = {
     entries: { 'capability-composition': { enabled: false } },
@@ -139,7 +139,11 @@ check('native candidate enables Workshop for off policies without changing other
     workshop: { autonomous: { mode: 'off', review: { cadence: 'native-default' } } },
   };
   const before = structuredClone(source);
-  const candidate = buildNativeCandidate(source);
+  const disabled = buildNativeCandidate(source, { workshopEnabled: false });
+  assert.equal(disabled.plugins.entries['skill-workshop'].enabled, false);
+  assert.deepEqual(disabled.skills, source.skills);
+  assert.equal(disabled.meta?.migrations?.skillWorkshopPlugin, undefined);
+  const candidate = buildNativeCandidate(source, { workshopEnabled: true });
   assert.deepEqual(source, before);
   assert.deepEqual(candidate.skills, source.skills);
   assert.equal(candidate.plugins.entries['skill-workshop'].config.autonomous.mode, 'auto');
