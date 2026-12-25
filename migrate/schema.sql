@@ -1203,6 +1203,7 @@ CREATE TABLE IF NOT EXISTS frost_chat_conversations (
   provider    VARCHAR(80) NOT NULL DEFAULT '',
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  archived_at TIMESTAMPTZ,
   CONSTRAINT frost_chat_conversations_owner_key UNIQUE (id, owner),
   CONSTRAINT frost_chat_conversations_mode_check CHECK (mode IN ('direct', 'agent'))
 );
@@ -1210,6 +1211,7 @@ CREATE TABLE IF NOT EXISTS frost_chat_conversations (
 CREATE INDEX IF NOT EXISTS idx_frost_chat_conversations_owner
   ON frost_chat_conversations(owner, updated_at DESC);
 
+ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
 ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS model VARCHAR(200) NOT NULL DEFAULT '';
 ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS native_agent_id VARCHAR(80);
 ALTER TABLE frost_chat_conversations ADD COLUMN IF NOT EXISTS native_session_key TEXT;

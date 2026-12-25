@@ -373,6 +373,7 @@ const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createNativeConversations } = require('./lib/nativeConversations');
 const { downloadReplyMedia } = require('./lib/nativeReplyMedia');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
+const { autoArchiveEnabled, sessionArchivePolicy } = require('./lib/sessionArchivePolicy');
 const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
 const {
@@ -539,6 +540,44 @@ const agentDispatcher = createAgentDispatcher({
   recoverActions: () => dal.frostActions.recoverStaleActions(),
 });
 agentFabricService.setDispatcher(agentDispatcher);
+
+let sessionArchiveSweepRunning = false;
+async function archiveInactiveSessionState() {
+  const env = getGatewayEnv();
+  if (env.OPENCLAW_GATEWAY_ENABLED === 'false' || !env.OPENCLAW_GATEWAY_URL
+      || process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'false' || sessionArchiveSweepRunning) return;
+  sessionArchiveSweepRunning = true;
+  let gateway;
+  try {
+    gateway = await connectGateway({
+      env, dataDir: DATA_DIR, clientVersion: pkg.version, scopes: ['operator.read'],
+    });
+    if (!gateway.methods.includes('config.get')) return;
+    const snapshot = await gateway.request('config.get', {});
+    if (snapshot?.valid !== true || !snapshot.config || typeof snapshot.config !== 'object') {
+      throw Object.assign(new Error('Gateway archive configuration is unavailable'), {
+        code: 'SESSION_ARCHIVE_CONFIG_UNAVAILABLE',
+      });
+    }
+    const policy = sessionArchivePolicy(snapshot.config);
+    const hiddenTasks = await agentFabricRepository.archiveCompletedTaskActivity(policy.completedTaskAfterMs);
+    const archivedConversations = await createChatHistoryRepository(dal.getPool())
+      .archiveInactiveConversations(policy.conversationAfterMs);
+    if (hiddenTasks || archivedConversations) {
+      logger.info('app', 'Inactive conversation history archived', { hiddenTasks, archivedConversations });
+    }
+  } catch (error) {
+    logger.warn('app', 'Automatic session archiving skipped', {
+      code: error?.code === 'SESSION_ARCHIVE_POLICY_INVALID' ? error.code : 'SESSION_ARCHIVE_UNAVAILABLE',
+    });
+  } finally {
+    gateway?.stop();
+    sessionArchiveSweepRunning = false;
+  }
+}
+if (autoArchiveEnabled(process.env)) {
+  setInterval(() => { archiveInactiveSessionState(); }, 5 * 60 * 1000).unref();
+}
 
 const browserTaskExpiryTimer = setInterval(() => {
   const now = Date.now();

@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
+const { autoArchiveEnabled, sessionArchivePolicy } = require('../lib/sessionArchivePolicy');
 const { createChatHistoryRouter } = require('../lib/chatHistoryRouter');
 const { createAgentRouter } = require('../lib/agentRouter');
 const {
@@ -47,7 +48,7 @@ class MemoryPool {
     if (normalized.startsWith('INSERT INTO frost_chat_conversations')) {
       const row = {
         id: params[0], owner: params[1], title: params[2], mode: params[3], provider: params[4], model: params[5],
-        created_at: ++this.clock, updated_at: this.clock,
+        created_at: ++this.clock, updated_at: this.clock, archived_at: null, native_session_key: null,
       };
       this.conversations.push(row);
       return { rows: [{ ...row }] };
@@ -56,7 +57,7 @@ class MemoryPool {
       this.lastListLimit = params[1];
       return {
         rows: this.conversations
-          .filter((row) => row.owner === params[0])
+          .filter((row) => row.owner === params[0] && !row.archived_at)
           .sort((a, b) => b.updated_at - a.updated_at)
           .slice(0, params[1])
           .map((row) => ({ ...row })),
@@ -94,8 +95,15 @@ class MemoryPool {
     }
     if (normalized.startsWith('UPDATE frost_chat_conversations SET updated_at')) {
       const row = this.conversations.find((item) => item.id === params[0] && item.owner === params[1]);
-      if (row) row.updated_at = ++this.clock;
+      if (row) { row.updated_at = ++this.clock; row.archived_at = null; }
       return { rows: [] };
+    }
+    if (normalized.startsWith('UPDATE frost_chat_conversations SET archived_at = NOW()')) {
+      const threshold = this.clock - params[0];
+      const rows = this.conversations.filter(row => row.archived_at === null
+        && row.native_session_key === null && row.updated_at <= threshold);
+      rows.forEach(row => { row.archived_at = ++this.clock; });
+      return { rows: rows.map(row => ({ id: row.id })) };
     }
     if (normalized.startsWith('UPDATE frost_chat_conversations SET title')) {
       const row = this.conversations.find((item) => item.id === params[0] && item.owner === params[1]);
@@ -212,6 +220,7 @@ async function testClearAndCancelControls() {
       assert.deepStrictEqual(context.chatHistory, ['old message']);
       assert.strictEqual(context.inputEl.value, 'Unsent old draft');
     }
+
     if (choice === 'failure') assert.strictEqual(context.historyStatus.textContent, 'Delete unavailable');
     if (choice === 'invalid') assert.match(context.historyStatus.textContent, /no deletion result/);
   }
@@ -979,12 +988,45 @@ async function testNativeRootRecovery() {
   }
 }
 
+async function testAutomaticArchive() {
+  assert.equal(autoArchiveEnabled({}), false);
+  assert.equal(autoArchiveEnabled({ ATHENA_SESSION_AUTO_ARCHIVE_ENABLED: 'false' }), false);
+  assert.equal(autoArchiveEnabled({ ATHENA_SESSION_AUTO_ARCHIVE_ENABLED: 'true' }), true);
+  const policy = sessionArchivePolicy({
+    agents: { defaults: { subagents: { archiveAfterMinutes: 90 } } },
+    session: { maintenance: { pruneAfter: '7d', coldStorage: { detachArchivedAfterDays: 30 } } },
+  });
+  assert.equal(policy.completedTaskAfterMs, 90 * 60 * 1000);
+  assert.equal(policy.conversationAfterMs, 7 * 24 * 60 * 60 * 1000);
+  assert.equal(policy.archivedRetentionMs, 30 * 24 * 60 * 60 * 1000);
+  assert.throws(() => sessionArchivePolicy({ session: { maintenance: { pruneAfter: false } } }),
+    error => error.code === 'SESSION_ARCHIVE_POLICY_INVALID');
+
+  const pool = new MemoryPool();
+  const repository = createChatHistoryRepository(pool);
+  const old = await repository.create('alice', { title: 'Old local conversation' });
+  const active = await repository.create('alice', { title: 'Active local conversation' });
+  const native = await repository.create('alice', { title: 'Native conversation', mode: 'agent', provider: 'openclaw' });
+  pool.conversations.find(row => row.id === old.id).updated_at = 0;
+  pool.conversations.find(row => row.id === active.id).updated_at = pool.clock + 10;
+  pool.conversations.find(row => row.id === native.id).updated_at = 0;
+  pool.conversations.find(row => row.id === native.id).native_session_key = 'agent:main:code';
+  assert.equal(await repository.archiveInactiveConversations(1), 1);
+  assert.deepStrictEqual((await repository.list('alice')).map(row => row.id), [active.id, native.id]);
+  assert.equal((await repository.get('alice', old.id)).title, 'Old local conversation',
+    'archiving keeps conversation contents available');
+  await repository.append('alice', old.id, { role: 'user', content: 'Continue this conversation' });
+  assert((await repository.list('alice')).some(row => row.id === old.id),
+    'continuing an archived chat restores it to the active list');
+}
+
 async function main() {
   await testNativeRootRecovery();
   await testRealOwnerClear();
   const pool = new MemoryPool();
   const firstProcess = createChatHistoryRepository(pool);
   await testClearAndCancelControls();
+  await testAutomaticArchive();
   const direct = await firstProcess.create('alice', {
     title: 'Direct question',
     mode: 'direct',

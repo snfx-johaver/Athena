@@ -1665,6 +1665,7 @@ snfx-online/
     microsoftTodo.js          Native Microsoft To Do settings and validated receipts
     navigator.js              Owned native journeys, private Maps setup and mapped Audi observations
     sessionGuard.js           Shared auth gate & 24h absolute session cap
+    sessionArchivePolicy.js   Reads validated stock OpenClaw archive windows
     adminAccounts.js          First-login credential validation and database-backed restricted-session gate
     accountSecurity.js        Authenticator MFA, verified WebAuthn, recovery and scoped access-token issuance
     accountSecurityStore.js   Transactional security state, one-use challenges and token revocation

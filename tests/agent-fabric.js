@@ -4828,6 +4828,36 @@ function memoryRepository() {
       await repository.updateTask(done[0].id, { status: 'running' });
       assert((await anotherDevice.listTasks('alice', { activity: true })).some(task => task.id === done[0].id),
         'an active task must never be suppressed even if its old history was cleared');
+      const autoArchived = await create('Finished task archive fixture', 'completed');
+      const unknownEffect = await create('Unknown effect archive fixture', 'completed');
+      const pendingApproval = await create('Pending approval archive fixture', 'failed');
+      const codeTask = await create('Code archive fixture', 'completed');
+      const parentWithActiveChild = await create('Parent with active child', 'running');
+      const activeHandoff = await create('Active handoff child', 'running', 'alice', parentWithActiveChild.id);
+      await repository.updateTask(parentWithActiveChild.id, { status: 'completed' });
+      await db.query(`UPDATE frost_agent_tasks SET completed_at = '2000-01-01T00:00:00Z',
+        repository_context = CASE WHEN id = $2 THEN
+          '{"nativeAgent":{"envelope":{"experience":"code"}}}'::jsonb
+          ELSE repository_context END
+        WHERE id = ANY($1::uuid[])`, [
+        [autoArchived.id, unknownEffect.id, pendingApproval.id, codeTask.id, parentWithActiveChild.id], codeTask.id,
+      ]);
+      await db.query(`INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata)
+        VALUES ($1, 'task.native_projection', 'Effect outcome remains unknown', '{"effectOutcome":"unknown"}')`,
+      [unknownEffect.id]);
+      await db.query(`INSERT INTO frost_agent_approvals
+        (task_id, action_type, safe_summary, status, action_fingerprint, metadata)
+        VALUES ($1, 'send', 'Approval still required', 'pending', $2, '{"preview":{"subject":"fixture"}}')`,
+      [pendingApproval.id, 'c'.repeat(64)]);
+      const automaticallyHidden = await repository.archiveCompletedTaskActivity(60 * 60 * 1000);
+      assert.equal(automaticallyHidden, 1, 'only an old, settled, effect-certain task is archived');
+      assert((await repository.getTask(autoArchived.id, 'alice')).activity_hidden_at);
+      assert.equal((await repository.getTask(autoArchived.id, 'alice')).status, 'completed',
+        'Automatic archiving retains task records and terminal status');
+      for (const task of [unknownEffect, pendingApproval, codeTask, parentWithActiveChild, activeHandoff]) {
+        assert.equal((await repository.getTask(task.id, 'alice')).activity_hidden_at, null,
+          `${task.title} remains visible until its safety condition is clear`);
+      }
       assert.equal(audit.length, 3);
       assert.equal(limited, 5);
       await assert.rejects(repository.clearTaskActivityHistory('alice', 'active'), /Invalid activity history group/);
