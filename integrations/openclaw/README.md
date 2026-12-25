@@ -1640,8 +1640,8 @@ or a supported split configuration can be migrated as described below.
 The candidate preserves other identities and model/provider definitions (including
 existing native provider and GitHub Copilot runtime mappings), auth profiles, MCP
 connections, Signal/WhatsApp channels, plugin configuration/credentials and
-native transport settings. It preserves native tool profiles,
-allow/alsoAllow/deny/provider/sender controls and subagent allowlists. Without
+native transport settings. Apart from the Frost Graph additions below, it preserves
+native tool profiles, allow/alsoAllow/deny/provider/sender controls and subagent allowlists. Without
 a configured profile it defaults to native `tools.profile: "full"`; enabled
 plugins do not automatically acquire optional-tool grants. It makes
 `frost` the native system and Talk agent id (legacy `default` markers are removed because
@@ -1660,14 +1660,21 @@ other identities. During split migration only, the candidate re-keys the
 existing `frost-mind` service and OneDrive-root agent grants to `frost` without
 changing their contents; an existing `frost` grant in the same agent map is
 rejected. All other grants stay unchanged, and no cross-identity grant-union
-helper is provided. GitHub, M365, messaging and device integrations are not
+helper is provided. For an enabled Graph integration, the candidate adds only
+registered mail, calendar, To Do and OneDrive tools corresponding to Frost's own
+existing operations and root permissions to Frost's native tool policy; it does
+not add OneDrive delete or override existing denials. Write tools require Graph
+warning approvals, Frost's `ask_user` access and the enabled board publisher's
+native one-use approval hook; missing prerequisites fail the candidate closed.
+GitHub, M365, messaging and device integrations are not
 read-only products merely because an acceptance check exercises only reads.
 
 For the retired split, the offline candidate accepts exactly `frost-mind`,
 `frost-voice` and the six persona entries, with the six-persona spawn allowlist,
 `llama`-provider Qwen3.8-27B without fallback, Forge on the explicit frontier
 model without fallback, and a tool-denied, memory-disabled voice agent. It
-retains the mind's workspace, agent directory, model and tool policy as Frost,
+retains the mind's workspace, agent directory, model and tool policy as Frost
+(apart from the scoped Graph tool additions above),
 maps explicit split channel bindings and the known active-memory agent list,
 maps the known Voice Call owner and per-number `frost-mind` owners to Frost
 without changing inbound admission, and bounds subagent concurrency and depth
