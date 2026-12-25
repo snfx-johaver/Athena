@@ -74,12 +74,24 @@ try {
   assert.equal(config.agents.defaults.elevatedDefault, undefined);
   assert.equal(config.tools.profile, 'full');
   assert.deepEqual(config.tools.deny, ['voice_call']);
-  assert.deepEqual(config.tools.toolSearch, { enabled: true, mode: 'tools' });
+  assert.deepEqual(config.tools.toolSearch, {
+    enabled: true,
+    mode: 'tools',
+    searchDefaultLimit: 5,
+    maxSearchLimit: 10,
+    exclude: [
+      { source: 'mcp', name: 'homeassistant__*' },
+      { source: 'openclaw', name: 'outlook_calendar_read' },
+      { source: 'openclaw', name: 'keeper_semantic_search' },
+      { source: 'openclaw', name: 'presentation_present_widget' },
+      { source: 'openclaw', name: 'sessions_*' },
+    ],
+  });
   assert.equal(config.skills?.workshop, undefined, 'fresh installs do not use the retired Workshop key');
   assert.equal(config.meta.migrations.skillWorkshopPlugin, true, 'stock runtime must apply the plugin policy');
   assert.deepEqual(config.plugins.entries['skill-workshop'], {
-    enabled: true, config: { autonomous: { mode: 'off' } },
-  }, 'fresh installs do not authorize background learning');
+    enabled: true, config: { autonomous: { mode: 'auto' } },
+  }, 'fresh installs use stock autonomous Workshop learning');
   assert.deepEqual(config.plugins.allow, ['browser', 'snfx-board-publisher', 'skill-workshop']);
   assert.deepEqual(config.plugins.entries.browser, { enabled: true });
   assert.deepEqual(config.plugins.load.paths, ['/app/athena-plugins/snfx-board-publisher']);

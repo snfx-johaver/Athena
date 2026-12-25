@@ -3,7 +3,8 @@
 const assert = require('node:assert/strict');
 const { selectNavigatorContext } = require('../public/js/frost/experienceEnvelope');
 const { experienceEnvelope, nativeWorkContext } = require('../lib/frostExperience');
-const { configureFrostExperiences } = require('../integrations/openclaw/configure-frost-experiences.cjs');
+const { configureFrostExperiences, FROST_TOOL_SEARCH_EXCLUDES } =
+  require('../integrations/openclaw/configure-frost-experiences.cjs');
 const id = '01234567-89ab-4cde-8fab-0123456789ab';
 
 const ui = { journey: { destination: 'Home', empty: [], optional: null }, token: 'NEVER_SEND',
@@ -14,7 +15,7 @@ assert.deepEqual(selectNavigatorContext('Show this widget', ui),
   { journey: { destination: 'Home' }, selected: false });
 assert.deepEqual(selectNavigatorContext('Wat staat op dit scherm?', ui),
   { journey: { destination: 'Home' }, selected: false });
-const chat = experienceEnvelope({ objective: 'Hello', conversationId: id, uiContext: ui }, { agentId: 'main' });
+const chat = experienceEnvelope({ objective: 'Hello', conversationId: id, uiContext: ui }, { agentId: 'frost' });
 assert.deepEqual(chat, { experience: 'chat' });
 assert.deepEqual(nativeWorkContext(chat, {}), { page: 'frost-chat' });
 assert.throws(() => experienceEnvelope({ objective: 'Hello', codeContext: { projectId: id } }, { agentId: 'main' }));
@@ -67,7 +68,10 @@ const source = { agents: {
     forge: { name: 'FORGE', model: { primary: 'github-copilot/gpt-6.2-sol', fallbacks: [] }, tools: {} },
   },
 }, talk: { agentId: 'frost' },
-tools: { profile: 'full', deny: ['external-send'], toolSearch: { enabled: true, mode: 'tools' } },
+tools: { profile: 'full', deny: ['external-send'], toolSearch: {
+  enabled: true, mode: 'tools', searchDefaultLimit: 3, maxSearchLimit: 20,
+  exclude: [{ source: 'client', name: 'existing-tool' }],
+} },
 models: { providers: { llama: { models: [{ id: 'qwen3.8:27b-q4_K_M', name: 'Qwen 27B', reasoning: true }] } } },
 plugins: { slots: { memory: 'knowledge' }, entries: { 'active-memory': { enabled: true }, dreaming: { enabled: true } } } };
 const before = structuredClone(source);
@@ -85,6 +89,10 @@ assert.equal(configured.agents.entries.forge.tools.codeMode.enabled, true);
 assert.equal(configured.talk.agentId, 'frost');
 assert.equal(configured.browser.enabled, true);
 assert.deepEqual(configured.tools.deny, source.tools.deny);
+assert.equal(configured.tools.toolSearch.searchDefaultLimit, 5);
+assert.equal(configured.tools.toolSearch.maxSearchLimit, 10);
+assert.deepEqual(configured.tools.toolSearch.exclude,
+  [...source.tools.toolSearch.exclude, ...FROST_TOOL_SEARCH_EXCLUDES]);
 assert.deepEqual(configureFrostExperiences(configured), configured);
 const without27b = structuredClone(source);
 without27b.models.providers.llama.models = [{ id: 'llama/other', name: 'Other', reasoning: true }];
@@ -101,6 +109,9 @@ assert.deepEqual(bounded.agents.entries.forge.tools.codeMode,
 assert.equal(bounded.agents.defaults.compaction.maxActiveTranscriptBytes, 65536);
 assert.deepEqual(bounded.tools.deny, tighter.tools.deny);
 assert.throws(() => configureFrostExperiences({ ...source, tools: { toolSearch: false } }));
+assert.throws(() => configureFrostExperiences({ ...source, tools: {
+  toolSearch: { enabled: true, exclude: 'not-an-array' },
+} }));
 assert.throws(() => configureFrostExperiences({ ...source, agents: { ...source.agents,
   entries: { forge: source.agents.entries.forge } } }), /Frost and Forge/);
 const localForge = structuredClone(source);

@@ -1,5 +1,55 @@
 'use strict';
 
+const FROST_TOOL_SEARCH_EXCLUDES = [
+  { source: 'mcp', name: 'homeassistant__*' },
+  { source: 'openclaw', name: 'outlook_calendar_read' },
+  { source: 'openclaw', name: 'keeper_semantic_search' },
+  { source: 'openclaw', name: 'presentation_present_widget' },
+  { source: 'openclaw', name: 'sessions_*' },
+];
+
+function configureFrostToolSearch(source) {
+  const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
+  const resolved = value => !value || typeof value !== 'object'
+    || !Object.hasOwn(value, '$include') && Object.values(value).every(resolved);
+  if (!record(source) || !resolved(source)
+      || source.tools !== undefined && !record(source.tools)) {
+    throw new Error('Require a resolved native configuration with object-valued tools.');
+  }
+  const current = source.tools?.toolSearch;
+  if (current === false || record(current) && current.enabled === false) {
+    throw new Error('Native progressive tool discovery must already be authorized.');
+  }
+  if (current !== undefined && current !== true && !record(current)) {
+    throw new Error('Native Tool Search settings must be an object or boolean.');
+  }
+  if (record(current) && current.exclude !== undefined && !Array.isArray(current.exclude)) {
+    throw new Error('Native Tool Search exclusions must be an array.');
+  }
+
+  const config = structuredClone(source);
+  config.tools ||= {};
+  const search = record(current) ? current : {};
+  const exclude = [...(search.exclude || [])];
+  const existing = new Set(exclude.map(selector => JSON.stringify(selector)));
+  for (const selector of FROST_TOOL_SEARCH_EXCLUDES) {
+    const key = JSON.stringify(selector);
+    if (!existing.has(key)) {
+      exclude.push(selector);
+      existing.add(key);
+    }
+  }
+  config.tools.toolSearch = {
+    ...search,
+    enabled: true,
+    mode: 'tools',
+    searchDefaultLimit: 5,
+    maxSearchLimit: 10,
+    exclude,
+  };
+  return config;
+}
+
 function configureFrostExperiences(source, { skillsPromptChars = 7000, transcriptBytes = 98304 } = {}) {
   if (!source || Array.isArray(source) || typeof source !== 'object'
       || !source.agents?.defaults || !source.agents?.entries?.frost || !source.agents?.entries?.forge
@@ -10,7 +60,7 @@ function configureFrostExperiences(source, { skillsPromptChars = 7000, transcrip
   const resolved = value => !value || typeof value !== 'object'
     || !Object.hasOwn(value, '$include') && Object.values(value).every(resolved);
   if (!resolved(source)) throw new Error('Resolve native configuration includes before applying experience defaults.');
-  const config = structuredClone(source);
+  const config = configureFrostToolSearch(source);
   const frost = config.agents.entries.frost;
   const forge = config.agents.entries.forge;
   const forgeModel = typeof forge.model === 'string' ? forge.model : forge.model?.primary;
@@ -43,14 +93,6 @@ function configureFrostExperiences(source, { skillsPromptChars = 7000, transcrip
   compaction.keepRecentTokens = Math.min(compaction.keepRecentTokens ?? 4096, 4096);
   compaction.recentTurnsPreserve = Math.min(compaction.recentTurnsPreserve ?? 4, 4);
   compaction.maxSummaryChars = Math.min(compaction.maxSummaryChars ?? 6000, 6000);
-  // This is a model-facing catalogue, not a new grant or a replacement tool policy.
-  if (config.tools?.toolSearch === false || config.tools?.toolSearch?.enabled === false) {
-    throw new Error('Native progressive tool discovery must already be authorized.');
-  }
-  const search = config.tools?.toolSearch;
-  config.tools ||= {};
-  config.tools.toolSearch = { ...(search && typeof search === 'object' ? search : {}),
-    enabled: true, mode: 'tools', searchDefaultLimit: Math.min(search?.searchDefaultLimit ?? 3, 3) };
   config.browser ||= {};
   config.browser.enabled = true;
   return config;
@@ -62,4 +104,4 @@ if (require.main === module) {
   process.stdout.write(JSON.stringify(configureFrostExperiences(input), null, 2) + '\n');
 }
 
-module.exports = { configureFrostExperiences };
+module.exports = { configureFrostExperiences, configureFrostToolSearch, FROST_TOOL_SEARCH_EXCLUDES };
