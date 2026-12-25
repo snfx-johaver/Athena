@@ -21,6 +21,9 @@ export function frostSpawnPolicy(event, context) {
         .some(key => Object.hasOwn(event.params || {}, key))) {
     return { block: true, blockReason: "Frost delegation requires an isolated allowed agent with its configured model." };
   }
+  if (event.params?.cleanup === "delete") {
+    return { block: true, blockReason: "Child history must be retained. Use cleanup: keep; a model tool argument does not establish an explicit user request to delete history." };
+  }
 }
 
 export function frostEffectPolicy(event, context) {

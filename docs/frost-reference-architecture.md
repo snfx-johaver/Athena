@@ -17,7 +17,10 @@ belong in private runtime configuration, never in shared documentation.
   router.
 - Long or multi-step work is delegated with `sessions_spawn` to GRID, HEARTH,
   ATLAS, NEXUS, FORGE or KEEPER on slot 1. Results announce back to the
-  originating chat or voice session.
+  originating chat or voice session. Child history is retained by default.
+  The spawn policy rejects `cleanup: delete`: a model-supplied argument is not
+  evidence of an explicit user request, and there is no verified request-bound
+  deletion path in this policy.
 - Each persona is a stock sub-agent with its own tool allow-list. The target is
   not evidence that the migration or deployment has been completed.
 
