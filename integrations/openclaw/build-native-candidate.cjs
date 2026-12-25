@@ -57,6 +57,31 @@ function rejectRetiredReferences(value, key = '') {
   }
 }
 
+function rekeyGraphMindPolicy(candidate) {
+  const services = candidate.plugins?.entries?.['microsoft-graph']?.config?.policy?.services;
+  if (services === undefined) return;
+  const rekey = value => {
+    const agents = object(value, 'Graph service agents');
+    if (!Object.hasOwn(agents, 'frost-mind')) return;
+    if (Object.hasOwn(agents, 'frost')) {
+      throw new Error('Graph service agent policy has both frost-mind and frost');
+    }
+    agents.frost = agents['frost-mind'];
+    delete agents['frost-mind'];
+  };
+  for (const [name, value] of Object.entries(object(services, 'Graph policy services'))) {
+    const service = object(value, 'Graph policy service');
+    if (service.agents !== undefined) rekey(service.agents);
+    if (name === 'onedrive' && service.allowed_roots !== undefined) {
+      if (!Array.isArray(service.allowed_roots)) throw new Error('Graph OneDrive allowed_roots must be an array');
+      for (const value of service.allowed_roots) {
+        const root = object(value, 'Graph OneDrive root');
+        if (root.agents !== undefined) rekey(root.agents);
+      }
+    }
+  }
+}
+
 function migrateSplit(agents, candidate) {
   const entries = agents.entries;
   if (!Object.hasOwn(entries, 'frost-mind') || !Object.hasOwn(entries, 'frost-voice')
@@ -165,6 +190,7 @@ function migrateSplit(agents, candidate) {
       }
     }
   }
+  rekeyGraphMindPolicy(candidate);
   const subagents = object(defaults.subagents ?? {}, 'agents.defaults.subagents');
   defaults.subagents = { ...subagents, maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true };
   entries.frost = { ...mind, model: { ...model(mind.model ?? defaults.model), primary, fallbacks: [] },
