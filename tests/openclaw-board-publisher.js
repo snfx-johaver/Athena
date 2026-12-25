@@ -539,7 +539,7 @@ async function testHearthAssist() {
 async function main() {
   await testHearthClock();
   await testHearthAssist();
-  const { frostEffectPolicy, frostSpawnPolicy } = await import(pathToFileURL(path.join(
+  const { frostEffectPolicy, frostSpawnPolicy, createFrostSpawnGuard } = await import(pathToFileURL(path.join(
     __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'v4-policy.mjs')).href);
   const spawn = { toolName: 'sessions_spawn', params: { agentId: 'hearth', context: 'isolated', task: 'fixture' } };
   const frost = { agentId: 'frost' };
@@ -547,6 +547,39 @@ async function main() {
   assert.equal(frostSpawnPolicy({ ...spawn, params: { ...spawn.params, cleanup: 'keep' } }, frost), undefined);
   assert.match(frostSpawnPolicy({ ...spawn, params: { ...spawn.params, cleanup: 'delete' } }, frost).blockReason,
     /explicit user request/);
+  const admitted = new Set();
+  const guard = createFrostSpawnGuard(() => ({
+    async registerIfAbsent(key) {
+      if (admitted.has(key)) return false;
+      admitted.add(key);
+      return true;
+    },
+  }), { error() {} });
+  const guardContext = { agentId: 'frost', sessionId: 'session', sessionKey: 'agent:frost:session',
+    runId: 'turn', toolCallId: 'first' };
+  const concurrent = await Promise.all([
+    guard(spawn, guardContext), guard(spawn, { ...guardContext, toolCallId: 'second' }),
+  ]);
+  assert.equal(concurrent.filter(value => value === undefined).length, 1);
+  assert.match(concurrent.find(Boolean).blockReason, /already admitted/);
+  assert.match((await guard(spawn, { ...guardContext, toolCallId: 'retry' })).blockReason, /already admitted/);
+  const restartedGuard = createFrostSpawnGuard(() => ({
+    async registerIfAbsent(key) { if (admitted.has(key)) return false; admitted.add(key); return true; },
+  }), { error() {} });
+  assert.match((await restartedGuard(spawn, guardContext)).blockReason, /already admitted/);
+  assert.equal(await guard({ ...spawn, params: { ...spawn.params, task: 'other task' } }, guardContext), undefined);
+  assert.equal(await guard({ ...spawn, params: { ...spawn.params, agentId: 'grid' } }, guardContext), undefined);
+  assert.equal(await guard(spawn, { ...guardContext, runId: 'next-turn' }), undefined);
+  assert.match((await guard(spawn, { ...guardContext, runId: '' })).blockReason, /session and turn/);
+  const beforeDenied = admitted.size;
+  assert.equal((await guard({ ...spawn, params: { ...spawn.params, cleanup: 'delete' } }, guardContext)).block, true);
+  assert.equal(admitted.size, beforeDenied);
+  const aborted = new AbortController();
+  aborted.abort();
+  assert.equal((await guard(spawn, { ...guardContext, abortSignal: aborted.signal })).block, true);
+  assert.equal(admitted.size, beforeDenied);
+  const failedGuard = createFrostSpawnGuard(() => { throw new Error('private data'); }, { error() {} });
+  assert.match((await failedGuard(spawn, guardContext)).blockReason, /could not be confirmed/);
   const effect = { toolName: 'messaging_send', params: { text: 'fixture' } };
   const invocation = { sessionId: 'session', sessionKey: 'agent:frost:session',
     runId: 'run', toolCallId: 'call' };

@@ -21,6 +21,10 @@ belong in private runtime configuration, never in shared documentation.
   The spawn policy rejects `cleanup: delete`: a model-supplied argument is not
   evidence of an explicit user request, and there is no verified request-bound
   deletion path in this policy.
+- Delegation records an atomic admission for the exact child agent and trimmed
+  task text in the current native run. A repeated admission is refused even
+  after a restart; an unconfirmed admission must be inspected, not retried.
+  Different wording or a separate native continuation run is not deduplicated.
 - Each persona is a stock sub-agent with its own tool allow-list. The target is
   not evidence that the migration or deployment has been completed.
 

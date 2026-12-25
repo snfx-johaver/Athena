@@ -26,6 +26,39 @@ export function frostSpawnPolicy(event, context) {
   }
 }
 
+export function createFrostSpawnGuard(openStore, logger) {
+  return async (event, context) => {
+    if (event.toolName !== "sessions_spawn") return;
+    const policy = frostSpawnPolicy(event, context);
+    if (policy) return policy;
+    const { sessionId, sessionKey, runId, toolCallId, abortSignal } = context || {};
+    const task = event.params?.task;
+    if (![sessionId, sessionKey, runId, toolCallId, task].every(value => typeof value === "string" && value.trim())
+        || !sessionKey.startsWith("agent:frost:") || abortSignal?.aborted) {
+      return { block: true, blockReason: "A current Frost session and turn are required for delegation." };
+    }
+    const key = createHash("sha256").update(JSON.stringify([
+      sessionId, sessionKey, runId, event.params.agentId, task.trim(),
+    ])).digest("hex");
+    const assertCurrent = () => {
+      if (abortSignal?.aborted) throw new Error("Spawn invocation is no longer current.");
+    };
+    try {
+      assertCurrent();
+      const store = openStore({ namespace: "spawn-turn-receipts", maxEntries: 1000000, overflowPolicy: "reject-new" },
+        { assertCurrent });
+      const registered = await store.registerIfAbsent(key, true);
+      assertCurrent();
+      if (!registered) {
+        return { block: true, blockReason: "This child task was already admitted in this turn. Inspect its existing result; do not spawn it again." };
+      }
+    } catch {
+      logger.error?.("Frost spawn guard could not confirm admission.");
+      return { block: true, blockReason: "Child task admission could not be confirmed. Inspect existing work before retrying." };
+    }
+  };
+}
+
 export function frostEffectPolicy(event, context) {
   const effect = effects.has(event.toolName)
     || event.toolName === "hearth_assist" && !assistReads.has(event.params?.operation);
