@@ -945,7 +945,12 @@ async function main() {
   const calendarGuidance = promptHook(privateTripwire, { toolAuthority: {
     allows: name => ['presentation_present_widget', 'outlook_calendar_read'].includes(name), assertActive() {},
   } });
-  assert.match(calendarGuidance.appendContext, /outlook_calendar_read.*actual events, times and titles/);
+  assert.match(calendarGuidance.appendContext, /outlook_calendar_read to list calendars, following all continuations/);
+  assert.match(calendarGuidance.appendContext, /each calendar the tool permits, including the default calendar/);
+  assert.match(calendarGuidance.appendContext, /Follow event continuations/);
+  assert.match(calendarGuidance.appendContext, /Report denied, failed or incomplete calendar coverage/);
+  assert.match(calendarGuidance.appendContext, /no events only when all relevant permitted calendars were read completely/);
+  assert.doesNotMatch(guidance.appendContext, /outlook_calendar_read to list calendars/);
   assert.match(registered.presentation_present_widget.description,
     /Never use it as the answer to a question about weather, calendar/);
   assert.match(guidance.appendContext, /briefing, summary or status question asks for source data/);
