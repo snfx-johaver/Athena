@@ -357,6 +357,96 @@ assert.deepEqual(migrated.models.providers.llama.models, [
 assert.deepEqual(migrated.agents.entries.frost.tools, split.agents.entries['frost-mind'].tools,
   'migration never broadens the existing tool grant');
 assert.deepEqual(buildNativeCandidate(migrated), migrated, 'split candidate is idempotent');
+const splitGraph = structuredClone(split);
+splitGraph.agents.entries['frost-mind'].tools.allow.push('ask_user');
+splitGraph.plugins.allow.push('microsoft-graph', 'snfx-board-publisher');
+splitGraph.plugins.entries['snfx-board-publisher'] = { enabled: true };
+splitGraph.plugins.entries['microsoft-graph'] = { enabled: true, config: {
+  enabled: true, warningApprovalsRequired: true, policy: { services: {
+  mail: { agents: { 'frost-mind': { resources: ['me'], operations: ['read', 'draft', 'update', 'send'] },
+    nexus: { resources: ['other'], operations: ['read'] } } },
+  calendar: { agents: { 'frost-mind': { resources: ['calendar'], operations: ['read', 'create', 'update', 'respond'] },
+    hearth: { resources: ['me'], operations: ['read'] } } },
+  todo: { agents: { 'frost-mind': { resources: ['tasks'], operations: ['read', 'create', 'update'] } } },
+  onedrive: { allowed_roots: [{ label: 'fixture', permissions: { read: true, write: true, delete: false }, agents: {
+    'frost-mind': { permissions: { read: true, write: true, delete: false } },
+    hearth: { permissions: { read: true, write: false } },
+  } }] },
+} } } };
+const splitGraphBefore = structuredClone(splitGraph);
+const expectedGraph = structuredClone(splitGraph.plugins.entries['microsoft-graph']);
+const services = expectedGraph.config.policy.services;
+for (const agents of [services.mail.agents, services.calendar.agents, services.todo.agents,
+  services.onedrive.allowed_roots[0].agents]) {
+  agents.frost = agents['frost-mind'];
+  delete agents['frost-mind'];
+}
+const graphMigration = buildNativeCandidate(splitGraph);
+assert.deepEqual(graphMigration.plugins.entries['microsoft-graph'], expectedGraph,
+  'only the four mind keys move, retaining all grant data and other agents exactly');
+assert.deepEqual(splitGraph, splitGraphBefore, 'Graph migration leaves the source untouched');
+assert.deepEqual(buildNativeCandidate(graphMigration), graphMigration, 'Graph migration is idempotent');
+const graphTools = [
+  'outlook_mail_read', 'outlook_mail_write', 'outlook_calendar_read', 'outlook_calendar_write',
+  'microsoft_todo_read', 'microsoft_todo_write', 'onedrive_search', 'onedrive_list',
+  'onedrive_read', 'onedrive_download', 'onedrive_agents_instructions', 'onedrive_upload',
+  'onedrive_update', 'onedrive_metadata_update', 'onedrive_create_folder',
+];
+assert.deepEqual(graphMigration.agents.entries.frost.tools, {
+  ...splitGraph.agents.entries['frost-mind'].tools,
+  allow: [...splitGraph.agents.entries['frost-mind'].tools.allow, ...graphTools],
+}, 'Frost receives only the registered tools justified by its own Graph grants');
+assert.equal(graphMigration.agents.entries.frost.tools.allow.includes('onedrive_delete'), false);
+for (const id of personas) {
+  const expected = structuredClone(splitGraph.agents.entries[id]);
+  delete expected.default;
+  assert.deepEqual(graphMigration.agents.entries[id], expected, 'other personas retain their authority');
+}
+const readOnlyGraph = structuredClone(splitGraph);
+const readServices = readOnlyGraph.plugins.entries['microsoft-graph'].config.policy.services;
+readServices.mail.agents['frost-mind'].operations = ['read'];
+readServices.calendar.agents['frost-mind'].operations = ['read'];
+readServices.todo.agents['frost-mind'].operations = [];
+readServices.onedrive.allowed_roots[0].permissions.write = false;
+delete readOnlyGraph.plugins.entries['snfx-board-publisher'];
+const readTools = buildNativeCandidate(readOnlyGraph).agents.entries.frost.tools.allow;
+assert(readTools.includes('outlook_calendar_read'), 'calendar read is effective in Frost native allowlist');
+assert(!readTools.includes('outlook_calendar_write') && !readTools.includes('outlook_mail_write'));
+assert(!readTools.includes('microsoft_todo_read') && !readTools.includes('onedrive_upload'));
+const additiveGraph = structuredClone(readOnlyGraph);
+delete additiveGraph.agents.entries['frost-mind'].tools.allow;
+const additivePolicy = buildNativeCandidate(additiveGraph).agents.entries.frost.tools;
+assert.equal(additivePolicy.allow, undefined, 'an unrestricted policy is not narrowed');
+assert(additivePolicy.alsoAllow.includes('outlook_calendar_read'));
+for (const mutate of [
+  x => { x.plugins.entries['snfx-board-publisher'].enabled = false; },
+  x => { x.plugins.allow = x.plugins.allow.filter(id => id !== 'snfx-board-publisher'); },
+  x => { x.plugins.entries['microsoft-graph'].config.warningApprovalsRequired = false; },
+  x => { x.agents.entries['frost-mind'].tools.allow = ['sessions_spawn']; },
+  x => { x.agents.entries['frost-mind'].tools.deny.push('ask_user'); },
+]) {
+  const withoutApproval = structuredClone(splitGraph);
+  mutate(withoutApproval);
+  assert.throws(() => buildNativeCandidate(withoutApproval), /approval|ask_user/i);
+}
+const blockedGraphPlugin = structuredClone(readOnlyGraph);
+blockedGraphPlugin.plugins.allow = blockedGraphPlugin.plugins.allow.filter(id => id !== 'microsoft-graph');
+assert.throws(() => buildNativeCandidate(blockedGraphPlugin), /microsoft-graph in the plugin allowlist/);
+for (const locate of [
+  x => x.mail.agents,
+  x => x.calendar.agents,
+  x => x.todo.agents,
+  x => x.onedrive.allowed_roots[0].agents,
+]) {
+  const collision = structuredClone(splitGraph);
+  locate(collision.plugins.entries['microsoft-graph'].config.policy.services).frost = {};
+  const snapshot = structuredClone(collision);
+  assert.throws(() => buildNativeCandidate(collision), /Graph service agent policy has both frost-mind and frost/);
+  assert.deepEqual(collision, snapshot, 'a Graph collision leaves the source untouched');
+}
+const unknownGraphReference = structuredClone(splitGraph);
+unknownGraphReference.plugins.entries['microsoft-graph'].config.policy.other = { agents: { 'frost-mind': {} } };
+assert.throws(() => buildNativeCandidate(unknownGraphReference), /Unresolved retired agent policy/);
 const v4Source = structuredClone(source);
 v4Source.agents.entries = { main: { workspace: '/private/workspace', tools: { deny: ['existing'] } } };
 for (const id of personas) v4Source.agents.entries[id] = {};

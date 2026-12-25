@@ -17,6 +17,7 @@ const {
   publicApprovalEnvelope,
 } = require(CONTRACT_SOURCE);
 const { normalizeOpenclawApprovalEvent } = require('../lib/openclawAgent');
+const { PROFILES, filterMcpCatalogue } = require('../lib/capabilityProfiles');
 
 let passed = 0;
 function check(name, fn) {
@@ -59,6 +60,28 @@ check('reversible policy never downgrades a send, payment or deletion', () => {
     assert.strictEqual(result.policy.required, true,
       'typed parameter operations cannot be hidden behind a reversible outer tool name');
   }
+});
+
+check('payment aliases remain approval-required and are not reversible', () => {
+  for (const effectClass of ['payment', 'checkout', 'invoice', 'refund', 'subscription']) {
+    const result = approvalPolicyFor({ tool: 'provider.operation', effectClass });
+    assert.strictEqual(result.required, true, effectClass);
+    assert.strictEqual(result.classification, 'approval_required', effectClass);
+    assert.strictEqual(result.effectClass, 'purchase', effectClass);
+  }
+});
+
+check('generic MCP payment names cannot enter a route or dispatch without a dedicated adapter', () => {
+  const catalogue = { ok: true,
+    tools: [{ name: 'payment__checkout' }, { name: 'checkout__capture' }], routes: {} };
+  for (const profileIds of [[], Object.keys(PROFILES), ['communications'], ['admin-sensitive']]) {
+    const projected = filterMcpCatalogue(catalogue, profileIds);
+    assert.equal(projected.tools.length, 0,
+      'No generic profile admits a payment namespace');
+  }
+  const loopSource = fs.readFileSync(path.join(ROOT, 'lib', 'mcpToolLoop.js'), 'utf8');
+  assert.match(loopSource, /else if \(!server\)[\s\S]{0,220}Only the configured MCP tools may be used/);
+  assert.doesNotMatch(loopSource, /payment.*callTool|callTool.*payment/i);
 });
 
 check('message requests expose the complete safe preview and redact credentials', () => {
