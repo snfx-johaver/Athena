@@ -43,8 +43,8 @@ native agent, session, run, timestamp and confidence in `keeper.turn_proposals`.
 It does not create facts, vectors or graph entries. Exact retries are
 idempotent and a full queue returns an error. Credential-pattern detection is
 heuristic, not a guarantee. A proposal must match a running, private
-`frost-mind` task belonging to the configured owner, including its reserved
-native run and session. The stock plugin also requires its finalized native
+`frost` or transitional `frost-mind` task belonging to the configured owner,
+including its reserved native run and session. The stock plugin also requires its finalized native
 call. The service credential is shared; task correlation is not a cryptographic
 attestation of the caller.
 
@@ -55,8 +55,25 @@ closed. The app's Knowledge discovery panel lists proposals and allows the
 owner to approve, edit-then-approve or reject. Approval atomically creates an
 `owner-approved` Keeper fact, followed by semantic indexing; an indexing
 failure is reported separately and must not be presented as successful recall.
-Rejected proposals are deleted on the hourly cleanup after 30 days. No existing
-legacy review rows are changed.
+Rejected proposals are deleted on the hourly cleanup after 30 days. The separate
+legacy memory-review candidates are not changed.
+
+New turn proposals store `source_agent = 'frost'`, including proposals from
+transitional `frost-mind` turns. Their actual session and idempotency key remain
+unchanged. For an existing database, coordinate a maintenance window and verify
+a restorable database checkpoint before running the operator-only
+`migrate/019_keeper_frost_identity.sql` against the intended database with
+`psql -v ON_ERROR_STOP=1 -f migrate/019_keeper_frost_identity.sql`. Stop all
+proposal writers until the migration and application cutover are complete.
+Do not run it against production without coordination. The migration locks the
+table, rejects unexpected identities and rejects old/new rows with the same
+owner, source session, turn, claim and confidence. It changes only
+`source_agent`; primary keys `(owner,id)` and unique keys `(owner,proposal_key)`
+are unchanged. A collision or error rolls the transaction back; investigate
+without deleting or merging proposals. Fresh installations use the new
+constraint directly. Existing installations must run this migration before
+using the new write path; normal platform and Keeper schema migrations do not
+run the data rewrite.
 
 Only turns represented by a currently running `frost_agent_tasks` native
 binding can propose. The direct voice conversation route in `server.js`

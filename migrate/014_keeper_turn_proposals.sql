@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS keeper.turn_proposals (
   owner TEXT NOT NULL REFERENCES keeper.owners(owner),
   id UUID NOT NULL,
-  source_agent TEXT NOT NULL CHECK (source_agent = 'frost-mind'),
+  source_agent TEXT NOT NULL CHECK (source_agent = 'frost'),
   source_session TEXT NOT NULL,
   source_turn UUID NOT NULL,
   claim TEXT NOT NULL,
