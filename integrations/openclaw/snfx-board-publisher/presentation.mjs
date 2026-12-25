@@ -160,7 +160,8 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         "Finish with the returned single-sentence acknowledgement only when the user asked to show or open a view; do not enumerate source lists/pages, investigate, offer more work or start a worker.",
         "A question about the weather or calendar (for example 'wat voor weer is het', 'what is on my calendar tomorrow') is never a display request: read the data and speak the actual result. Opening a view is optional and never the reply.",
         ...(authority.allows("outlook_calendar_read") ? [
-          "For calendar questions read outlook_calendar_read for the asked day or range and answer with the actual events, times and titles, or say there are none.",
+          "For calendar questions use outlook_calendar_read to list calendars, following all continuations, then read the asked range on each calendar the tool permits, including the default calendar. Follow event continuations too.",
+          "Answer with actual events, times and titles. Report denied, failed or incomplete calendar coverage; say there are no events only when all relevant permitted calendars were read completely. Never expand permissions or assume the default calendar covers all calendars.",
         ] : []),
         "For source-data questions or edits instead, use the required source operation. Describe an abbreviated schema before calling; never guess required arguments or use an empty call to discover them.",
         "A briefing, summary or status question asks for source data, not merely an open view.",
