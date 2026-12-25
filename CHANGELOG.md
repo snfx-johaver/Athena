@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.141.1](https://github.com/snfx-johaver/Athena/compare/v5.141.0...v5.141.1) (2026-12-25)
+
+
+### Fixed
+
+* document persistent searxng network routing ([#966](https://github.com/snfx-johaver/Athena/issues/966)) ([59bf745](https://github.com/snfx-johaver/Athena/commit/59bf7458ca377c0495eba97e3a03fc0f8eedafc4))
+* secure publisher staging permissions ([#967](https://github.com/snfx-johaver/Athena/issues/967)) ([24c08eb](https://github.com/snfx-johaver/Athena/commit/24c08eb0514c7c65f667ad3015fe51efb61d08d7))
+
 ## [5.141.0](https://github.com/snfx-johaver/Athena/compare/v5.140.2...v5.141.0) (2026-12-25)
 
 
