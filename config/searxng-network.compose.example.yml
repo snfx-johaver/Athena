@@ -1,0 +1,14 @@
+services:
+  searxng:
+    networks:
+      gateway_access:
+        gw_priority: 10
+      searxng_egress: {}
+
+networks:
+  gateway_access:
+    external: true
+    name: ${SEARXNG_GATEWAY_NETWORK:?Set the existing Gateway network name}
+  searxng_egress:
+    external: true
+    name: ${SEARXNG_EGRESS_NETWORK:?Set the existing SearXNG network name}
