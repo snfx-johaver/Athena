@@ -26,6 +26,7 @@ import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=412';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
+import { createApprovalReceiptView } from './approvalReceiptView.js?v=3';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=14';
 import { VoiceController } from './VoiceController.js?v=408';
 import { createEchoMonitor } from './echoMonitor.js?v=410';
@@ -1344,7 +1345,12 @@ async function setupVoice() {
     agentTasksList.className = 'frost-cc-activity';
     agentTasksList.setAttribute('aria-live', 'polite');
     const agentTaskFlow = createAgentTaskFlow();
-    agentTasksPanel.append(agentTasksTitle, agentTaskFlow.element, agentTasksSummary, agentTasksList);
+    const approvalReceiptHost = document.createElement('div');
+    const approvalReceiptView = createApprovalReceiptView(approvalReceiptHost, {
+      accountScope: () => layoutStore.accountScope,
+      fetch: (url, options) => sharedFetchWithDeadline(fetch, url, options, 10000),
+    });
+    agentTasksPanel.append(agentTasksTitle, approvalReceiptHost, agentTaskFlow.element, agentTasksSummary, agentTasksList);
     let nativeRequestView = null;
     function configureActivityView() {
       if (!nativeActivityEnabled || nativeRequestView) return;
@@ -1773,6 +1779,7 @@ async function setupVoice() {
     }
 
     async function refreshAgentTasks() {
+      void approvalReceiptView.refresh();
       const generation = ++agentTasksGeneration;
       const scope = layoutStore.accountScope;
       try {
@@ -4645,6 +4652,7 @@ async function setupVoice() {
     }
 
     function clearAccountWidgets() {
+      approvalReceiptView.clear();
       for (const widget of nativeDataWidgets) widget.clear();
       homeAssistantWidget.clear();
       agentTasksGeneration += 1;

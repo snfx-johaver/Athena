@@ -154,8 +154,329 @@ async function checkOwnerReview() {
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
 }
 
+async function checkApprovalReceipts() {
+  const express = require('express');
+  const { createFrostApprovalReceipts, createFrostApprovalRouter } = require('../lib/frostApprovalReceipts');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  const migration = fs.readFileSync(path.join(__dirname, '../migrate/019_frost_approval_receipts.sql'), 'utf8');
+  await db.exec(migration);
+  await db.exec(migration);
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false),
+      ('00000000-0000-4000-8000-000000000102','other',3,false);`);
+  const pool = { connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+  const session = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
+  const generation = (agentId, runId) => ({ agentId, sessionKey: `agent:${agentId}:fixture`,
+    sessionId: `${agentId}-session`, lifecycleRevision: `${agentId}-generation`, runId });
+  const origin = { conversationId: 'conversation', root: generation('frost', 'root-run'),
+    child: generation('nexus', 'child-run'), toolCallId: 'tool-call' };
+  let validOrigin = true;
+  const current = structuredClone(origin);
+  const options = { getPool: () => pool, ownerPrincipal: () => session.userId, verifyOrigin: async () => validOrigin,
+    verifySessionGeneration: async ({ role, generation: candidate }) =>
+      require('node:util').isDeepStrictEqual(candidate, current[role]) };
+  const store = createFrostApprovalReceipts(options);
+  const disabled = createFrostApprovalReceipts({ ...options, verifyOrigin: undefined });
+  const noGeneration = createFrostApprovalReceipts({ ...options, verifySessionGeneration: undefined });
+  const action = { channel: 'signal', recipient: '+15555550123', message: 'synthetic message' };
+  let actor = session;
+  const app = express(); app.use(express.json());
+  app.use('/approval', (req, _res, next) => { req.session = actor; next(); }, createFrostApprovalRouter({ store }));
+  const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+  const url = `http://127.0.0.1:${server.address().port}/approval`;
+  const decision = (id, body) => fetch(`${url}/${id}/decision`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    await assert.rejects(disabled.stage({ session, tool: 'messaging.send', action, origin }), { code: 'approval-origin-unverified' });
+    const staged = await store.stage({ session, tool: 'messaging.send', action, origin });
+    const listing = await (await fetch(url)).json();
+    assert.deepEqual(listing.intents[0].action, action);
+    assert.deepEqual(listing.intents[0].origin, origin);
+    assert.deepEqual(listing.intents[0].owner, { id: session.userId.slice(6), username: 'owner', credentialVersion: 3 });
+    assert.equal(listing.intents[0].canApprove, true);
+    assert.equal(listing.intents[0].briefHash, staged.brief_hash);
+    assert.equal((await disabled.pending(session))[0].canApprove, false);
+    await assert.rejects(disabled.decide(session, { id: staged.id, briefHash: staged.brief_hash, decision: 'approve' }),
+      { code: 'approval-origin-unverified' });
+    assert.equal((await noGeneration.pending(session))[0].canApprove, false);
+    await assert.rejects(noGeneration.decide(session, { id: staged.id, briefHash: staged.brief_hash, decision: 'approve' }),
+      { code: 'approval-session-generation-unverified' });
+    validOrigin = false;
+    assert.equal((await (await fetch(url)).json()).intents[0].canApprove, false);
+    assert.equal((await decision(staged.id, { briefHash: staged.brief_hash, decision: 'approve' })).status, 503);
+    validOrigin = true;
+    actor = { ...session, credentialVersion: 2 };
+    assert.equal((await fetch(url)).status, 403);
+    actor = { userId: 'admin:00000000-0000-4000-8000-000000000102', username: 'other', credentialVersion: 3 };
+    assert.equal((await decision(staged.id, { briefHash: staged.brief_hash, decision: 'approve' })).status, 403,
+      'A different authenticated resolver cannot approve the owner intent');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_approval_receipts')).rows[0].n, 0);
+    actor = session;
+    const request = { briefHash: staged.brief_hash, decision: 'approve' };
+    current.root.sessionId = 'rebound-root';
+    assert.equal((await (await fetch(url)).json()).intents[0].canApprove, false);
+    assert.equal((await decision(staged.id, request)).status, 503,
+      'A rebound root session cannot receive approval');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_approval_receipts')).rows[0].n, 0);
+    current.root.sessionId = origin.root.sessionId;
+    assert.equal((await decision(staged.id, { ...request, briefHash: '0'.repeat(64) })).status, 409);
+    assert.equal((await decision(staged.id, { ...request, approved: true })).status, 400);
+    await db.exec('DROP TABLE audit_log');
+    assert.equal((await decision(staged.id, request)).status, 503);
+    assert.equal((await db.query('SELECT state FROM frost_approval_intents')).rows[0].state, 'pending');
+    await db.exec('CREATE TABLE audit_log (username text, action text, details jsonb, ip text)');
+    assert.equal((await decision(staged.id, request)).status, 200);
+    assert.equal((await decision(staged.id, request)).status, 409);
+    assert.deepEqual((await db.query(`SELECT resolver_id,resolver_username,resolver_credential_version
+      FROM frost_approval_receipts WHERE intent_id=$1`, [staged.id])).rows[0], {
+      resolver_id: session.userId.slice(6), resolver_username: session.username, resolver_credential_version: 3,
+    });
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send',
+      action: { ...action, message: 'changed' }, origin }), { code: 'approval-receipt-unavailable' });
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action,
+      origin: { ...origin, root: { ...origin.root, runId: 'different' } } }), { code: 'approval-receipt-unavailable' });
+    current.child.lifecycleRevision = 'rebound-child';
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-session-generation-unverified' });
+    assert.equal((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1', [staged.id])).rows[0].consumed_at, null);
+    current.child.lifecycleRevision = origin.child.lifecycleRevision;
+    await assert.rejects(noGeneration.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-session-generation-unverified' });
+    await db.query("UPDATE frost_approval_receipts SET resolver_username='other' WHERE intent_id=$1", [staged.id]);
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-receipt-unavailable' });
+    await db.query("UPDATE frost_approval_receipts SET resolver_username='owner' WHERE intent_id=$1", [staged.id]);
+    validOrigin = false;
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-origin-unverified' });
+    validOrigin = true;
+    const claim = await store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin });
+    assert.equal(claim.state, 'attempting');
+    assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id=$1', [staged.id])).rows[0].state, 'attempting');
+    assert.ok((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1', [staged.id])).rows[0].consumed_at);
+    await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-receipt-unavailable' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects WHERE action_id=$1', [staged.id])).rows[0].n, 1,
+      'Replaying a consumed receipt cannot create another effect');
+    const conflicting = await store.stage({ session, tool: 'messaging.send', action, origin });
+    assert.equal((await decision(conflicting.id, { briefHash: conflicting.brief_hash, decision: 'approve' })).status, 200);
+    await assert.rejects(store.claim({ session, id: conflicting.id, tool: 'messaging.send', action, origin }),
+      { code: '23505' });
+    assert.equal((await db.query('SELECT state FROM frost_approval_intents WHERE id=$1', [conflicting.id])).rows[0].state, 'approved');
+    assert.equal((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1', [conflicting.id])).rows[0].consumed_at, null,
+      'A failed ledger insert rolls back receipt consumption');
+    const denied = await store.stage({ session, tool: 'messaging.send', action, origin });
+    assert.equal((await decision(denied.id, { briefHash: denied.brief_hash, decision: 'deny' })).status, 200);
+    await assert.rejects(store.claim({ session, id: denied.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-receipt-unavailable' });
+    const expired = await store.stage({ session, tool: 'twilio.call', action, origin });
+    await db.query("UPDATE frost_approval_intents SET expires_at=clock_timestamp() - interval '1 second' WHERE id=$1", [expired.id]);
+    assert.equal((await decision(expired.id, { briefHash: expired.brief_hash, decision: 'approve' })).status, 409);
+    const approvedExpired = await store.stage({ session, tool: 'twilio.call', action, origin });
+    assert.equal((await decision(approvedExpired.id, { briefHash: approvedExpired.brief_hash, decision: 'approve' })).status, 200);
+    await db.query("UPDATE frost_approval_intents SET expires_at=clock_timestamp() - interval '1 second' WHERE id=$1", [approvedExpired.id]);
+    await assert.rejects(store.claim({ session, id: approvedExpired.id, tool: 'twilio.call', action, origin }),
+      { code: 'approval-receipt-unavailable' });
+    assert.equal((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1',
+      [approvedExpired.id])).rows[0].consumed_at, null, 'An expired receipt stays unconsumed');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects WHERE action_id=$1',
+      [approvedExpired.id])).rows[0].n, 0, 'An expired receipt cannot create an effect');
+  } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
+}
+
+async function checkApprovalReceiptView() {
+  const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+  const { document, globals, load } = fixtureDom();
+  globals.window.snfxCsrfToken = () => 'test-csrf';
+  const host = document.createElement('main');
+  document.body.append(host);
+  const { createApprovalReceiptView } = load('approvalReceiptView.js', ['createApprovalReceiptView']);
+  let scope = 'a'.repeat(64), outcome = 'uncertain', intent = {
+    id: '00000000-0000-4000-8000-000000000101', briefHash: 'b'.repeat(64),
+    tool: 'messaging.send', action: { message: '<img src=x> \u202e', recipient: 'fixture' },
+    origin: { conversationId: 'original', child: { runId: 'run' } },
+    owner: { id: 'owner-id', username: 'owner', credentialVersion: 3 },
+    expiresAt: new Date(Date.now() + 60000).toISOString(), canApprove: false,
+  };
+  const requests = [];
+  const fetcher = async (url, init) => {
+    requests.push({ url, ...init });
+    if (init.method === 'POST') {
+      if (outcome === 'uncertain') throw new Error('response lost');
+      return new Response(JSON.stringify({ id: intent.id, decision: 'approve' }));
+    }
+    return new Response(JSON.stringify({ intents: [intent] }));
+  };
+  const view = createApprovalReceiptView(host, { accountScope: () => scope, fetch: fetcher });
+  const button = name => host.querySelectorAll('button').find(item => item.textContent === name);
+  await view.refresh();
+  assert.equal(button('Approve').disabled, true, 'An unverified origin must not offer approval');
+  assert.match(host.textContent, /Approval unavailable/);
+  assert.match(host.textContent, /<img src=x> \\u202e/);
+  assert.equal(host.querySelector('img'), null);
+  assert.match(host.textContent, /"conversationId": "original"/);
+  assert.match(host.textContent, /"credentialVersion": 3/);
+  assert.match(host.textContent, new RegExp(intent.briefHash));
+  button('Approve').fire('click');
+  assert.equal(requests.filter(item => item.method === 'POST').length, 0);
+
+  intent = { ...intent, canApprove: true };
+  await view.refresh();
+  button('Approve').fire('click');
+  button('Approve').fire('click');
+  await settle();
+  const posts = requests.filter(item => item.method === 'POST');
+  assert.equal(posts.length, 1, 'A pending decision is never sent twice');
+  assert.deepEqual(JSON.parse(posts[0].body), { briefHash: intent.briefHash, decision: 'approve' });
+  assert.equal(posts[0].headers['X-CSRF-Token'], 'test-csrf');
+  assert.match(host.textContent, /Decision not confirmed/);
+  const before = requests.length;
+  await view.refresh();
+  assert.equal(requests.length, before, 'Uncertain decisions cannot be automatically refreshed or resent');
+  outcome = 'confirmed';
+  button('Refresh approvals').fire('click');
+  await settle();
+  button('Approve').fire('click');
+  await settle();
+  assert.match(host.textContent, /Decision recorded.*does not confirm/);
+  assert.equal(requests.filter(item => item.method === 'POST').length, 2);
+
+  intent = { ...intent, expiresAt: new Date(Date.now() - 1000).toISOString() };
+  await view.refresh();
+  button('Approve').fire('click');
+  await settle();
+  assert.match(host.textContent, /expired/);
+  assert.equal(requests.filter(item => item.method === 'POST').length, 2);
+  scope = 'c'.repeat(64);
+  view.clear();
+  assert.equal(host.hidden, true);
+  assert.doesNotMatch(host.textContent, /fixture/);
+
+  let release;
+  const delayedHost = document.createElement('main');
+  document.body.append(delayedHost);
+  const delayed = createApprovalReceiptView(delayedHost, { accountScope: () => scope,
+    fetch: () => new Promise(resolve => { release = resolve; }) });
+  const pending = delayed.refresh();
+  scope = 'd'.repeat(64);
+  delayed.clear();
+  release(new Response(JSON.stringify({ intents: [{ ...intent, canApprove: true }] })));
+  await pending;
+  assert.equal(delayedHost.hidden, true, 'An old account response cannot restore approval details');
+  assert.doesNotMatch(delayedHost.textContent, /fixture/);
+
+  intent = { ...intent, expiresAt: new Date(Date.now() + 60000).toISOString() };
+  await view.refresh();
+  let releaseCsrf;
+  globals.window.snfxRefreshCsrfToken = () => new Promise(resolve => { releaseCsrf = resolve; });
+  button('Approve').fire('click');
+  scope = 'e'.repeat(64);
+  view.clear();
+  releaseCsrf('test-csrf');
+  await settle();
+  assert.equal(requests.filter(item => item.method === 'POST').length, 2,
+    'An account transition during CSRF refresh must not send a decision');
+  assert.equal(host.hidden, true);
+}
+
+async function checkApprovalReceiptPostgresRace() {
+  if (process.env.KEEPER_TEST_ALLOW_DISPOSABLE !== 'yes' || !process.env.KEEPER_TEST_DATABASE_URL) {
+    if (process.argv.includes('--require-receipt-postgres')) {
+      throw new Error('Disposable PostgreSQL opt-in and URL are required for the receipt race');
+    }
+    console.log('SKIP receipt race: disposable multi-connection PostgreSQL not configured');
+    return;
+  }
+  const { randomUUID } = require('node:crypto');
+  const { Pool } = require('pg');
+  const { createFrostApprovalReceipts } = require('../lib/frostApprovalReceipts');
+  const pool = new Pool({ connectionString: process.env.KEEPER_TEST_DATABASE_URL, max: 4, connectionTimeoutMillis: 5000 });
+  const schema = 'receipt_test_' + randomUUID().replace(/-/g, '');
+  let created = false, racing = false, waiting = 0, releaseBarrier;
+  const barrier = new Promise(resolve => { releaseBarrier = resolve; });
+  const participants = new Set();
+  const scoped = {
+    async connect() {
+      const client = await pool.connect();
+      try {
+        await client.query(`SET search_path TO "${schema}"`);
+        const pid = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+        return {
+          release: () => client.release(),
+          async query(sql, params) {
+            if (racing && sql.includes('FOR UPDATE OF i, r')) {
+              participants.add(pid);
+              if (++waiting === 2) releaseBarrier();
+              let timer;
+              try {
+                await Promise.race([barrier, new Promise((_, reject) => {
+                  timer = setTimeout(() => reject(new Error('Receipt race did not reach both connections')), 5000);
+                })]);
+              } finally { clearTimeout(timer); }
+            }
+            return client.query(sql, params);
+          },
+        };
+      } catch (error) { client.release(); throw error; }
+    },
+  };
+  try {
+    const database = (await pool.query('SELECT current_database() AS name')).rows[0].name;
+    assert.match(database, /^keeper_test_[a-z0-9_]+$/i, 'Refusing a non-disposable database');
+    await pool.query(`CREATE SCHEMA "${schema}"`);
+    created = true;
+    const setup = await scoped.connect();
+    try {
+      await setup.query(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      await setup.query(fs.readFileSync(path.join(__dirname, '../migrate/019_frost_approval_receipts.sql'), 'utf8'));
+      await setup.query(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+        CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+        INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false)`);
+    } finally { setup.release(); }
+    const session = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
+    const generation = (agentId, runId) => ({ agentId, sessionKey: `agent:${agentId}:fixture`,
+      sessionId: `${agentId}-session`, lifecycleRevision: `${agentId}-generation`, runId });
+    const origin = { conversationId: 'conversation', root: generation('frost', 'root-run'),
+      child: generation('nexus', 'child-run'), toolCallId: 'tool-call' };
+    const action = { channel: 'signal', recipient: '+15555550123', message: 'synthetic message' };
+    const store = createFrostApprovalReceipts({ getPool: () => scoped,
+      ownerPrincipal: () => session.userId, verifyOrigin: async () => true, verifySessionGeneration: async () => true });
+    const intent = await store.stage({ session, tool: 'messaging.send', action, origin });
+    await store.decide(session, { id: intent.id, briefHash: intent.brief_hash, decision: 'approve' });
+    racing = true;
+    const claims = await Promise.allSettled(Array.from({ length: 2 },
+      () => store.claim({ session, id: intent.id, tool: 'messaging.send', action, origin })));
+    racing = false;
+    assert.equal(participants.size, 2, 'The race must use two distinct PostgreSQL connections');
+    assert.equal(claims.filter(result => result.status === 'fulfilled').length, 1);
+    const failure = claims.find(result => result.status === 'rejected');
+    assert.equal(failure?.reason?.code, 'approval-receipt-unavailable');
+    const check = await scoped.connect();
+    try {
+      const result = await check.query(`SELECT i.state, r.consumed_at, f.state AS effect_state,
+        (SELECT count(*)::int FROM frost_effects) AS effect_count
+        FROM frost_approval_intents i JOIN frost_approval_receipts r ON r.intent_id=i.id
+        JOIN frost_effects f ON f.action_id=r.effect_id WHERE i.id=$1`, [intent.id]);
+      assert.equal(result.rows.length, 1);
+      assert.equal(result.rows[0].state, 'consumed');
+      assert.ok(result.rows[0].consumed_at);
+      assert.equal(result.rows[0].effect_state, 'attempting');
+      assert.equal(result.rows[0].effect_count, 1);
+    } finally { check.release(); }
+    console.log('Receipt race: two PostgreSQL connections, one effect and one consumed receipt');
+  } finally {
+    if (created) await pool.query(`DROP SCHEMA "${schema}" CASCADE`);
+    await pool.end();
+  }
+}
+
 async function main() {
   await checkLegacyUpgrade();
+  await checkApprovalReceipts();
+  await checkApprovalReceiptView();
+  await checkApprovalReceiptPostgresRace();
   const todoRow = { action_id: '00000000-0000-4000-8000-000000000121', idempotency_key: 'todo-action',
     task_id: 'todo-native:list-one:task-one', tool: 'microsoft.todo.native' };
   const todoEvidence = { source: 'microsoft-todo', actionId: todoRow.action_id,

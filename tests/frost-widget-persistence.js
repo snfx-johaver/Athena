@@ -786,6 +786,7 @@ async function main() {
       let account = 'a';
       const writes = [];
       let agentResets = 0;
+      let receiptClears = 0;
       const factory = options => createWidgetLayoutStore({
         ...options,
         fetchImpl: async (url, settings) => {
@@ -809,6 +810,7 @@ async function main() {
         const nativeActivityEnabled = false, nativeRequestView = null;
         const actList = { replaceChildren() {} }, agentTasksList = { replaceChildren() {} }, agentTasksSummary = {};
         const agentTaskFlow = { reset() {} };
+        const approvalReceiptView = { clear: deps.receiptCleared };
         let agentTasksGeneration = 0, agentTasksSnapshot = [], agentTasksAccountScope = null, clearAgentTasksButton = null;
         function refreshAgentTasks() {}
         const modes = { mode: 'command-center' };
@@ -845,6 +847,7 @@ async function main() {
         activityWidgetLayout: new Function(read('public/js/frost/nativeActivity.js').replace(/^export /gm, '')
           + '; return activityWidgetLayout;')(),
         agentWidgets: { start() {}, stop() { agentResets++; } },
+        receiptCleared() { receiptClears++; },
         mediaWidgets: [{ clear() { agentResets++; } }, { clear() { agentResets++; } }],
         visualWidgets: { start() {}, stop() {} },
         node, panel, heading, controls, localStorage: { ...local, removeItem: key => local.values.delete(key) },
@@ -865,6 +868,7 @@ async function main() {
       account = 'b';
       pool.rows.set('instance', { revision: 101, layout: second });
       events['snfx-auth']({ detail: { authenticated: true, accountScope: widgetAccountScope('admin:22') } });
+      assert.equal(receiptClears, 1, 'Account changes must clear receipt details');
       const defaultCamera = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
         floating: { x: 250, y: 40, width: 900, height: 720 } };
       assert.deepEqual(ui.widgets, { 'unifi-cameras': defaultCamera });

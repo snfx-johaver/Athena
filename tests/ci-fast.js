@@ -90,6 +90,12 @@ function checkWorkflow(ci, regression, release) {
   assert.equal(collisionGuard.run, 'node scripts/asset-version-collision-guard.js');
   const regressionSteps = regression.jobs['full-regression'].steps;
   assert(regressionSteps.some(step => step.run === 'npm test'));
+  const receiptRace = regressionSteps.find(step => step.name === 'Verify single-use approval receipt race');
+  assert(receiptRace && !receiptRace.if && !receiptRace['continue-on-error']);
+  assert.equal(receiptRace.env.KEEPER_TEST_ALLOW_DISPOSABLE, 'yes');
+  assert(receiptRace.env.KEEPER_TEST_DATABASE_URL.endsWith('/keeper_test_receipts'));
+  assert(receiptRace.run.includes('CREATE DATABASE keeper_test_receipts'));
+  assert(receiptRace.run.includes('node tests/frost-effects.js --require-receipt-postgres'));
   assert(regressionSteps.some(step => step.name === 'Audit production dependencies'));
   assert(regressionSteps.some(step => step.name === 'Integration suites (site + security)'));
   const integration = regressionSteps.find(step => step.name === 'Integration suites (site + security)');

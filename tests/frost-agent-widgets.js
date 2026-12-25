@@ -90,6 +90,7 @@ function taskWidgetHarness(source, storage = new Map()) {
     agentTasksList: new TaskElement('ol'), agentTasksSummary: new TaskElement('p'),
     actList: new TaskElement('ol'), nativeRequestView: null,
     nativeActivityEnabled: false,
+    approvalReceiptView: { refresh() {}, clear() {} },
     layoutStore: { accountScope: 'a'.repeat(64) },
     localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value) },
     console: { warn() {} },

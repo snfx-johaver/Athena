@@ -3998,6 +3998,12 @@ app.get('/api/communication/accounts', requireAuth, async (req, res) => {
   catch { communicationError({ code: 'account-list-unavailable' }); res.status(503).json({ error: 'Connected accounts could not be loaded.' }); }
 });
 const frostEffectsStore = require('./lib/frostEffects').createFrostEffectsStore(dal.getPool);
+const frostApprovalReceipts = require('./lib/frostApprovalReceipts');
+app.use('/api/frost/approval-receipts', requireAuth, verifyCsrfUnsafe,
+  frostApprovalReceipts.createFrostApprovalRouter({
+    store: frostApprovalReceipts.createFrostApprovalReceipts({ getPool: dal.getPool }),
+    onError: communicationError,
+  }));
 app.use('/api/admin/communication/effects', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
   require('./lib/frostEffectsAdmin').createFrostEffectsAdminRouter({ getPool: dal.getPool, onError: communicationError }));
 app.use('/api/communication/native/frost-effects', communicationBridge.authorizeEffects,
