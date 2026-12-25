@@ -606,7 +606,17 @@ async function main() {
   const packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-package-'));
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
-    const staged = packageBoardPublisher(extension);
+    const previousUmask = process.umask(0);
+    let staged;
+    try {
+      staged = packageBoardPublisher(extension);
+    } finally {
+      process.umask(previousUmask);
+    }
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(extension).mode & 0o002, 0,
+        'The publisher package directory must not be world-writable even with a permissive umask');
+    }
     assert(staged.files.some(file => file.path === 'transcript-normalization.cjs'));
     assert.equal(staged.files.some(file => file.path === 'voice-profile.cjs'), false);
     assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh, tomorrow?'), 'en');
