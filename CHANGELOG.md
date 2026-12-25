@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.141.3](https://github.com/snfx-johaver/Athena/compare/v5.141.2...v5.141.3) (2026-12-25)
+
+
+### Fixed
+
+* **updater:** reschedule stale automatic releases ([#974](https://github.com/snfx-johaver/Athena/issues/974)) ([bfa7e49](https://github.com/snfx-johaver/Athena/commit/bfa7e49b36730211035b5f0557c77d691efe7c46))
+
 ## [5.141.2](https://github.com/snfx-johaver/Athena/compare/v5.141.1...v5.141.2) (2026-12-25)
 
 
