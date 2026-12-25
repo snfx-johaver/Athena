@@ -71,8 +71,69 @@ async function migrationControls() {
   } finally { await db.close(); }
 }
 
+async function compatibilityControls() {
+  const db = new PGlite();
+  const pool = { query: (...args) => db.query(...args),
+    connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
+  try {
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '003_keeper.sql'), 'utf8'));
+    const schema = fs.readFileSync(path.join(__dirname, '..', 'migrate', '014_keeper_turn_proposals.sql'), 'utf8');
+    await db.exec(schema.replace("source_agent = 'frost'", "source_agent = 'frost-mind'"));
+    await db.exec(`CREATE TABLE admin_users(id uuid PRIMARY KEY,username text,credential_version integer,must_change_credentials boolean);
+      CREATE TABLE frost_agent_tasks(id uuid PRIMARY KEY,owner text,runtime_id text,status text,
+        agent_id text,sensitivity text,repository_context jsonb)`);
+    const user = randomUUID();
+    const task = randomUUID();
+    const identity = { agentId: 'frost', sessionKey: 'agent:frost:compatibility', runId: randomUUID() };
+    const payload = { claim: 'Compatibility fixture.', confidence: 0.8 };
+    const context = runId => ({ nativeAgent: { origin: 'openclaw-native-v1', agentId: identity.agentId,
+      sessionKey: identity.sessionKey, runId } });
+    await db.query("INSERT INTO admin_users VALUES($1,'owner-fixture',1,false)", [user]);
+    await db.query(`INSERT INTO frost_agent_tasks VALUES($1,'owner-fixture','openclaw','running','frost','private',$2::jsonb)`,
+      [task, JSON.stringify(context(identity.runId))]);
+    const proposals = createKeeperTurnProposals({ pool, ownerPrincipal: () => `admin:${user}` });
+    const old = await proposals.propose('private', identity, payload);
+    assert.deepEqual(await proposals.propose('private', identity, payload), { id: old.id, created: false });
+    assert.equal((await db.query('SELECT source_agent FROM keeper.turn_proposals WHERE id=$1', [old.id])).rows[0].source_agent,
+      'frost-mind');
+    const oldWriter = `INSERT INTO keeper.turn_proposals
+      (owner,id,source_agent,source_session,source_turn,claim,confidence,proposal_key)
+      VALUES ('private',$1,'frost-mind','agent:frost-mind:old-writer',$2,'old writer',0.8,$3)`;
+    await db.query(oldWriter, [randomUUID(), randomUUID(), 'old-writer-before']);
+
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '019_keeper_frost_identity.sql'), 'utf8'));
+    await assert.rejects(db.query(oldWriter, [randomUUID(), randomUUID(), 'old-writer-after']), { code: '23514' });
+    assert.deepEqual(await proposals.propose('private', identity, payload), { id: old.id, created: false });
+    const next = { ...identity, runId: randomUUID() };
+    await db.query('UPDATE frost_agent_tasks SET repository_context=$2::jsonb WHERE id=$1',
+      [task, JSON.stringify(context(next.runId))]);
+    const migrated = await proposals.propose('private', next, payload);
+    assert.equal((await db.query('SELECT source_agent FROM keeper.turn_proposals WHERE id=$1', [migrated.id])).rows[0].source_agent,
+      'frost');
+    assert.deepEqual(await proposals.propose('private', next, payload), { id: migrated.id, created: false });
+
+    await db.exec(`ALTER TABLE keeper.turn_proposals DROP CONSTRAINT turn_proposals_source_agent_check;
+      ALTER TABLE keeper.turn_proposals ADD CONSTRAINT turn_proposals_source_agent_check
+        CHECK (source_agent IN ('frost','frost-mind'))`);
+    const unsupported = { ...identity, runId: randomUUID() };
+    await db.query('UPDATE frost_agent_tasks SET repository_context=$2::jsonb WHERE id=$1',
+      [task, JSON.stringify(context(unsupported.runId))]);
+    await assert.rejects(proposals.propose('private', unsupported, payload), { status: 503,
+      message: 'Memory proposal identity schema is unsupported' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM keeper.turn_proposals')).rows[0].n, 3);
+
+    await db.exec(`ALTER TABLE keeper.turn_proposals DROP CONSTRAINT turn_proposals_source_agent_check;
+      ALTER TABLE keeper.turn_proposals ADD CONSTRAINT turn_proposals_source_agent_check CHECK (source_agent='frost');
+      ALTER TABLE keeper.turn_proposals ADD CONSTRAINT fixture_claim_check CHECK (claim <> 'blocked')`);
+    await assert.rejects(proposals.propose('private', unsupported, { ...payload, claim: 'blocked' }),
+      { code: '23514', constraint: 'fixture_claim_check' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM keeper.turn_proposals')).rows[0].n, 3);
+  } finally { await db.close(); }
+}
+
 async function main() {
   await migrationControls();
+  await compatibilityControls();
   const db = new PGlite();
   const pool = { query: (...args) => db.query(...args),
     connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };

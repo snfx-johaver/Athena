@@ -58,22 +58,31 @@ failure is reported separately and must not be presented as successful recall.
 Rejected proposals are deleted on the hourly cleanup after 30 days. The separate
 legacy memory-review candidates are not changed.
 
-New turn proposals store `source_agent = 'frost'`, including proposals from
-transitional `frost-mind` turns. Their actual session and idempotency key remain
-unchanged. For an existing database, coordinate a maintenance window and verify
-a restorable database checkpoint before running the operator-only
+New turn proposals follow the table's validated source identity constraint:
+on the original schema they store `frost-mind`, and on the migrated or fresh
+schema they store `frost`, even for transitional `frost-mind` turns. Unsupported
+constraint definitions fail explicitly. The actual session and idempotency key
+remain unchanged.
+
+For an existing database, deploy the compatible application first. The normal
+platform migration re-runs `014` without rewriting an existing table, so both
+old and new application versions continue to write under its original
+constraint. Before the identity rewrite, coordinate a maintenance window,
+retire every old application writer, stop all proposal writers, and verify a
+restorable database checkpoint. Only then run the operator-only
 `migrate/019_keeper_frost_identity.sql` against the intended database with
-`psql -v ON_ERROR_STOP=1 -f migrate/019_keeper_frost_identity.sql`. Stop all
-proposal writers until the migration and application cutover are complete.
-Do not run it against production without coordination. The migration locks the
-table, rejects unexpected identities and rejects old/new rows with the same
-owner, source session, turn, claim and confidence. It changes only
-`source_agent`; primary keys `(owner,id)` and unique keys `(owner,proposal_key)`
-are unchanged. A collision or error rolls the transaction back; investigate
-without deleting or merging proposals. Fresh installations use the new
-constraint directly. Existing installations must run this migration before
-using the new write path; normal platform and Keeper schema migrations do not
-run the data rewrite.
+`psql -v ON_ERROR_STOP=1 -f migrate/019_keeper_frost_identity.sql`. Resume only
+compatible application writers after the migration succeeds. Do not run it
+against production without coordination. Do not restart an old writer against
+the migrated constraint; plan any subsequent rollback separately to preserve
+post-checkpoint writes.
+
+The migration locks the table, rejects unexpected identities and rejects
+old/new rows with the same owner, source session, turn, claim and confidence.
+It changes only `source_agent`; primary keys `(owner,id)` and unique keys
+`(owner,proposal_key)` are unchanged. A collision or error rolls the transaction
+back; investigate without deleting or merging proposals. Normal platform and
+Keeper schema migrations do not run the data rewrite.
 
 Only turns represented by a currently running `frost_agent_tasks` native
 binding can propose. The direct voice conversation route in `server.js`
