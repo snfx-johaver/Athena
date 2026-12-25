@@ -24,7 +24,7 @@ const require = createRequire(import.meta.url);
 const { collectCatalogue } = require("../safe-mcp-catalogue.js");
 
 const DEFAULT_AGENTS = [
-  "grid", "hearth", "atlas", "nexus", "forge", "keeper",
+  "frost", "grid", "hearth", "atlas", "nexus", "forge", "keeper",
 ];
 const DEFAULT_TIMEOUT_MS = 10000;
 

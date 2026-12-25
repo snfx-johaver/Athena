@@ -400,7 +400,8 @@ export function createActionConsumer({
   const normalizedToken = String(token || "").trim();
   const normalizedWorker = safeWorkerId(workerId);
   const allowedCapabilities = new Set(Array.isArray(capabilities) ? capabilities : DEFAULT_CAPABILITIES);
-  const allowedAgents = new Set(Array.isArray(agentIds) ? agentIds : []);
+  const allowedAgents = new Set((Array.isArray(agentIds) ? agentIds : [])
+    .filter(id => id !== "frost-voice" && id !== "frost-mind"));
   const intervalMs = Math.min(Math.max(Number(pollMs) || 15000, 5000), 300000);
   let timer = null;
   let running = false;
