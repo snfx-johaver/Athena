@@ -1401,6 +1401,50 @@ async function main() {
     assert.equal(checks, 2);
     assert(!i.events.includes('restore'));
   });
+  await test('automatic release change before installation schedules a fresh signed check', async () => {
+    const newer = { ...release, version: release.version.replace(/\d+$/, patch => Number(patch) + 1),
+      image: `${trust.repository}@sha256:${'d'.repeat(64)}` };
+    const i = instance('scheduled-release-changed', null, { release: newer });
+    i.driver.prepareRelease = async candidate => candidate.version;
+    i.driver.imageId = () => `sha256:${'c'.repeat(64)}`;
+    let checks = 0;
+    const updater = createHostUpdater({ root: i.root }, i.driver, async () => ++checks === 1 ? release : newer);
+    const before = Date.now();
+    await assert.rejects(updater.tick({ scheduled: true }), /no longer valid/);
+    const failed = readJson(path.join(i.root, 'status', 'operation.json'));
+    const schedule = readJson(path.join(i.root, 'status', 'automatic-check.json'));
+    assert.equal(failed.failure.reasonCode, 'RELEASE_CHANGED');
+    assert(Date.parse(schedule.nextCheckAt) >= before + 60000);
+    assert(Date.parse(schedule.nextCheckAt) < before + 65000);
+    assert.equal(readJson(path.join(i.root, 'requests', 'pending.json')), null);
+    assert(!i.events.includes('stop'));
+    await updater.tick({ scheduled: true });
+    assert.equal(checks, 2, 'The scheduled retry must not run before its due time');
+    atomicJson(path.join(i.root, 'status', 'automatic-check.json'), { ...schedule, nextCheckAt: new Date(0).toISOString() });
+    await updater.tick({ scheduled: true });
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'succeeded');
+    assert.equal(i.selected(), newer.image);
+  });
+  await test('a manually queued stale release does not alter automatic discovery', async () => {
+    const i = instance('manual-release-changed');
+    const checkFile = path.join(i.root, 'status', 'automatic-check.json');
+    const schedule = { nextCheckAt: new Date(Date.now() + 3600000).toISOString() };
+    atomicJson(checkFile, schedule);
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') },
+      { ...release, image: `${trust.repository}@sha256:${'d'.repeat(64)}` });
+    await assert.rejects(i.updater.tick({ scheduled: true }), /no longer valid/);
+    assert.deepEqual(readJson(checkFile), schedule);
+    assert(!i.events.includes('stop'));
+  });
+  await test('automatic failures after stopping services do not trigger the early retry', async () => {
+    const i = instance('scheduled-no-retry-after-stop', 'migration');
+    const before = Date.now();
+    await assert.rejects(i.updater.tick({ scheduled: true }), /migration failed/);
+    const schedule = readJson(path.join(i.root, 'status', 'automatic-check.json'));
+    assert(Date.parse(schedule.nextCheckAt) >= before + 3600000);
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'recovery_required');
+    assert(i.events.includes('stop'));
+  });
   await test('scheduled check respects disabled auto-apply and ignores equal or older releases', async () => {
     const disabled = instance('scheduled-auto-disabled');
     let checks = 0;
