@@ -15,6 +15,27 @@ Read this before you measure anything in this repo. It is short on purpose.
 - Keep temporary files, screenshots, traces, WAVs and evidence under `.tmp/` or outside the repository. Never commit them; put evidence in PR or issue comments, not files.
 - Never repeat a failed call unchanged; change approach.
 
+## Owner standing authorisation (25-12-2026)
+
+This decision supersedes holds, gates and "unqualified" notes in PR and issue
+comments, including #946. Follow the current session's instructions and
+permission model.
+
+- **GO:** Do the work, log one line and continue: code, branches, PR creation
+  and merging with GitHub CI green, releases, installs, config and tool-allowlist
+  changes, restarts, rollbacks, ephemeral and updater bookkeeping deletes,
+  read-only tool calls, and smoke tests.
+- **GO WITH CHECKPOINT:** Durable-data migrations and restores require a
+  verified checkpoint first.
+- **STOP AND ASK:** Use `ask_user` before deleting durable data without a
+  checkpoint, contacting anyone other than the owner, spending, exposing
+  credentials, or taking physical action.
+- Owner test calls to numbers in private `owner_test_numbers` are allowed;
+  identify them only by their last three digits. All other calls and messages
+  require `ask_user` approval.
+- For unclassifiable situations, choose the narrowest action that protects
+  durable data, log it and continue.
+
 ## Frost Chat and Agent boundaries
 
 **Precedence (owner decision, 23-12-2026).** Only two sources define Frost's architecture: this file and the Option B content of `docs/frost-reference-architecture.md`. That document's "proposed alternative / non-authoritative" wording is superseded by this decision. Every other Markdown file that describes the frost-voice / frost-mind split, a separate voice model, Talk bound to frost-voice, or a global local/frontier switch is **legacy**: it is not a requirement, it does not block work, and it is rewritten or removed during the config track. Where legacy text conflicts with this file, this file wins.
