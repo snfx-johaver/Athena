@@ -547,6 +547,16 @@ async function main() {
   assert.equal(frostEffectPolicy(effect, { ...invocation, agentId: 'frost-mind' }).block, true);
   assert.equal(frostEffectPolicy(effect, { ...invocation, agentId: 'frost' }).requireApproval.pluginId,
     'snfx-board-publisher');
+  for (const toolName of ['outlook_mail_write', 'outlook_calendar_write', 'microsoft_todo_write',
+    'onedrive_upload', 'onedrive_update', 'onedrive_metadata_update', 'onedrive_create_folder']) {
+    const graphEffect = { toolName, params: { action: 'fixture' } };
+    const approval = frostEffectPolicy(graphEffect, { ...invocation, agentId: 'frost' }).requireApproval;
+    assert.deepEqual(approval.allowedDecisions, ['allow-once', 'deny']);
+    assert.equal(approval.pluginId, 'snfx-board-publisher');
+    assert.equal(frostEffectPolicy(graphEffect, { agentId: 'frost' }).block, true);
+  }
+  assert.equal(frostEffectPolicy({ toolName: 'outlook_calendar_read', params: {} },
+    { ...invocation, agentId: 'frost' }), undefined);
   const dependencyStageArg = process.argv.indexOf('--hearth-dependency-stage');
   if (dependencyStageArg !== -1) {
     const stage = path.resolve(process.argv[dependencyStageArg + 1] || '');
