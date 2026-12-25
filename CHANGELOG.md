@@ -3,6 +3,37 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.140.2](https://github.com/snfx-johaver/Athena/compare/v5.140.1...v5.140.2) (2026-12-25)
+
+
+### Fixed
+
+* grant frost its graph tools ([#963](https://github.com/snfx-johaver/Athena/issues/963)) ([5660084](https://github.com/snfx-johaver/Athena/commit/56600841df2f7792fb1ef8f3bc6d711f5f299562))
+
+
+### Documentation
+
+* add owner standing authorisation ([#962](https://github.com/snfx-johaver/Athena/issues/962)) ([ca16deb](https://github.com/snfx-johaver/Athena/commit/ca16deb193372301287c004d923049c864f47ed6))
+
+## [5.140.1](https://github.com/snfx-johaver/Athena/compare/v5.140.0...v5.140.1) (2026-12-25)
+
+
+### Fixed
+
+* re-key frost-mind graph grants to frost ([#960](https://github.com/snfx-johaver/Athena/issues/960)) ([628f57c](https://github.com/snfx-johaver/Athena/commit/628f57cfe1251bb47a1f9cdc1ee06a3b62aea739))
+
+## [5.140.0](https://github.com/snfx-johaver/Athena/compare/v5.139.0...v5.140.0) (2026-12-24)
+
+
+### Added
+
+* **frost:** unify chat and Talk routing ([#946](https://github.com/snfx-johaver/Athena/issues/946)) ([b077883](https://github.com/snfx-johaver/Athena/commit/b0778833587679a8c2f8ad317ab82fec470ea048))
+
+
+### Fixed
+
+* align active Frost identity ([#957](https://github.com/snfx-johaver/Athena/issues/957)) ([66baf1d](https://github.com/snfx-johaver/Athena/commit/66baf1dbf68b7f8b68dc43746e2fedcdc0a45a4e))
+
 ## [5.139.0](https://github.com/snfx-johaver/Athena/compare/v5.138.1...v5.139.0) (2026-12-24)
 
 

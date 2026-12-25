@@ -11,9 +11,12 @@ const { createDockerDriver } = require('../scripts/athena-host');
 const { runtimeSources, NATIVE_IMAGE, GUIDANCE, PLUGINS } = require('../scripts/frost-install.cjs');
 const { keeperNativeSources } = require('../integrations/openclaw/package-keeper-native');
 const { agents: AGENT_CONTRACTS } = require('../integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json');
+const { configureFrostExperiences } = require('../integrations/openclaw/configure-frost-experiences.cjs');
 
 const repository = path.resolve(__dirname, '..');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-frost-install-'));
+const previousWorkshopFlag = process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
+delete process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 try {
@@ -51,6 +54,12 @@ try {
   assert.deepEqual(config.agents.defaults.subagents, {
     maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true,
   });
+  const experienced = configureFrostExperiences(config);
+  for (const id of Object.keys(config.agents.entries)) {
+    const expected = AGENT_CONTRACTS[id].tools.openclaw;
+    assert.deepEqual(config.agents.entries[id].tools.allow, expected, id);
+    assert.deepEqual(experienced.agents.entries[id].tools.allow, expected, id);
+  }
   assert.deepEqual(config.agents.entries.frost.model, { primary: 'fixture/model', fallbacks: [] });
   for (const id of ['grid', 'hearth', 'atlas', 'nexus', 'keeper']) {
     assert.equal(config.agents.entries[id].model, undefined, id);
@@ -90,8 +99,20 @@ try {
   assert.equal(config.skills?.workshop, undefined, 'fresh installs do not use the retired Workshop key');
   assert.equal(config.meta.migrations.skillWorkshopPlugin, true, 'stock runtime must apply the plugin policy');
   assert.deepEqual(config.plugins.entries['skill-workshop'], {
+    enabled: false, config: { autonomous: { mode: 'off' } },
+  }, 'fresh installs disable Workshop until explicitly enabled');
+  const optInRoot = path.join(temp, 'fresh-workshop-opt-in');
+  process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED = 'true';
+  try {
+    generateInstall({ root: optInRoot, source: true, withFrost: true, frostModel: 'fixture/model' });
+  } finally {
+    delete process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
+  }
+  const optIn = json(path.join(optInRoot, 'native', 'state', 'openclaw.json'));
+  assert.deepEqual(optIn.plugins.entries['skill-workshop'], {
     enabled: true, config: { autonomous: { mode: 'auto' } },
-  }, 'fresh installs use stock autonomous Workshop learning');
+  });
+  assert(optIn.agents.entries.frost.tools.allow.includes('skill_workshop'));
   assert.deepEqual(config.plugins.allow, ['browser', 'snfx-board-publisher', 'skill-workshop']);
   assert.deepEqual(config.plugins.entries.browser, { enabled: true });
   assert.deepEqual(config.plugins.load.paths, ['/app/athena-plugins/snfx-board-publisher']);
@@ -313,5 +334,7 @@ End: confirm, say goodbye, report what was agreed & what's open.
     'legacy patch recipes cannot change the stock plugin bundle');
   console.log('Frost install: fresh/default/CLI/private-preservation, exact bundle hashes and rejecting source controls passed');
 } finally {
+  if (previousWorkshopFlag === undefined) delete process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
+  else process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED = previousWorkshopFlag;
   fs.rmSync(temp, { recursive: true, force: true });
 }

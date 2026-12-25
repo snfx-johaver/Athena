@@ -23,7 +23,8 @@ async function main() {
       '006_instance_settings.sql', '007_admin_bootstrap.sql', '008_account_security.sql',
       '009_communication_corpus.sql', '010_email_cache_period.sql', '011_whatsapp_archive_metadata.sql',
       '011_keeper_graph_sync.sql', '012_keeper_content.sql', '013_keeper_memory_review.sql',
-      '015_frost_effects.sql', '016_frost_todo_effect_guard.sql', '017_frost_effect_approval_receipts.sql'];
+      '015_frost_effects.sql', '016_frost_todo_effect_guard.sql', '017_frost_effect_approval_receipts.sql',
+      '018_frost_remaining_effect_guards.sql'];
     for (let pass = 0; pass < 2; pass++) {
       for (const migration of migrations) {
         await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', migration), 'utf8'));

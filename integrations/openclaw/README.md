@@ -304,24 +304,40 @@ worker contract and OpenClaw's authenticated `gh` skill; Athena does not write
 to GitHub or create a native workspace for Deliver.
 
 `configure-frost-experiences.cjs` transforms a **resolved private configuration**
-without copying instance values into source. It preserves Frost model selection,
-memory/Dreaming, grants, denials and approval policy, requires Forge's explicit
-frontier model without fallbacks, and confines Code Mode to Forge. Its bounded defaults are:
+without copying instance values into source. Apart from the targeted Workshop
+tool selection below, it preserves Frost model selection, memory/Dreaming,
+grants, denials and approval policy, requires Forge's explicit frontier model
+without fallbacks, and confines Code Mode to Forge. Its bounded defaults are:
 Frost skills catalogue 7,000 characters, stock transcript compaction at
 96 KiB, four preserved turns/4,096 recent tokens and a 6,000-character summary.
 The stock compact formatter retained all 43 inspected skills at this catalogue
 budget (6,009 rendered characters); this is not a universal catalogue guarantee.
 Existing tighter bounds remain tighter.
 
-The helper enables existing native tools-mode discovery with a three-result
+The helper enables existing native tools-mode discovery with a five-result
 default, stock Forge Code Mode catalogue access with 32 KiB result bounds,
-and Frost/Forge `tools.fs.workspaceOnly`. Native Code Mode is lazy tool
+and per-agent `tools.fs.workspaceOnly`. Native Code Mode is lazy tool
 presentation, not the Athena Code experience or a second coding agent: normal
 tools remain available through the native catalogue, without loading every
-schema into ordinary chat. It does not authorize tools
-or replace native execution approvals. Quick worktrees and native configuration
+schema into ordinary chat. It does not replace native execution approvals.
+Quick worktrees and native configuration
 remain in the normal persistent OpenClaw state volume. The browser does not
 perform file reads or writes for Quick.
+
+With `ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED=true`, the experience helper and
+fresh installer select only
+`skill_workshop` for the configured `frost`, `grid`, `hearth`, `atlas`, `nexus`,
+`forge` and `keeper` entries. Existing `tools.allow` lists gain that exact tool;
+otherwise it is added to `tools.alsoAllow`. An empty `tools.allow` is left
+unchanged because adding one name would restrict an otherwise open policy.
+Absent agents are not created.
+Without that explicit opt-in, the helper, installer and native candidate disable
+the Workshop plugin and do not add tool grants. Existing disabled or denied
+native policies are not silently overridden by opting in. Slot-1 review
+isolation and undo safety remain unqualified.
+Global, provider, sender, inherited and explicit deny policies remain intact,
+and sandboxed sessions cannot use this host-side tool. Selection is not proof of
+effective access: inspect each agent with the installed stock Doctor diagnostic.
 
 Inspect the installed schema, review the private candidate and apply supported
 fields through stock `openclaw config set` with conditional revision/value
@@ -1640,8 +1656,8 @@ or a supported split configuration can be migrated as described below.
 The candidate preserves other identities and model/provider definitions (including
 existing native provider and GitHub Copilot runtime mappings), auth profiles, MCP
 connections, Signal/WhatsApp channels, plugin configuration/credentials and
-native transport settings. It preserves native tool profiles,
-allow/alsoAllow/deny/provider/sender controls and subagent allowlists. Without
+native transport settings. Apart from the Frost Graph additions below, it preserves
+native tool profiles, allow/alsoAllow/deny/provider/sender controls and subagent allowlists. Without
 a configured profile it defaults to native `tools.profile: "full"`; enabled
 plugins do not automatically acquire optional-tool grants. It makes
 `frost` the native system and Talk agent id (legacy `default` markers are removed because
@@ -1655,17 +1671,26 @@ The global native tool policy denies the stock `voice_call` tool while the
 reviewed Calls widget continues through its authenticated Gateway operation.
 Other execution surfaces and existing live sessions still require qualification.
 
-Microsoft Graph policies remain unchanged: catalogue enablement must not union
-one persona's grants into other identities. Candidate generation preserves
-each service's exact per-agent Graph policy; no cross-identity grant-union
-helper is provided. GitHub, M365, messaging and device integrations are not
+Microsoft Graph catalogue enablement must not union one persona's grants into
+other identities. During split migration only, the candidate re-keys the
+existing `frost-mind` service and OneDrive-root agent grants to `frost` without
+changing their contents; an existing `frost` grant in the same agent map is
+rejected. All other grants stay unchanged, and no cross-identity grant-union
+helper is provided. For an enabled Graph integration, the candidate adds only
+registered mail, calendar, To Do and OneDrive tools corresponding to Frost's own
+existing operations and root permissions to Frost's native tool policy; it does
+not add OneDrive delete or override existing denials. Write tools require Graph
+warning approvals, Frost's `ask_user` access and the enabled board publisher's
+native one-use approval hook; missing prerequisites fail the candidate closed.
+GitHub, M365, messaging and device integrations are not
 read-only products merely because an acceptance check exercises only reads.
 
 For the retired split, the offline candidate accepts exactly `frost-mind`,
 `frost-voice` and the six persona entries, with the six-persona spawn allowlist,
 `llama`-provider Qwen3.8-27B without fallback, Forge on the explicit frontier
 model without fallback, and a tool-denied, memory-disabled voice agent. It
-retains the mind's workspace, agent directory, model and tool policy as Frost,
+retains the mind's workspace, agent directory, model and tool policy as Frost
+(apart from the scoped Graph tool additions above),
 maps explicit split channel bindings and the known active-memory agent list,
 maps the known Voice Call owner and per-number `frost-mind` owners to Frost
 without changing inbound admission, and bounds subagent concurrency and depth

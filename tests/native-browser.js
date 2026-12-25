@@ -21,7 +21,7 @@ const image = { mimeType: 'image/jpeg', image: '/9j/2Q==', width: 800, height: 6
 test('native Browser tab operations share the session dashboard through native runtime admission, not scope hints or prompt parsing', async () => {
   const { registerBrowserDashboardBinding } = await import('../integrations/openclaw/snfx-board-publisher/browser-dashboard.mjs');
   const calls = [], errors = [];
-  const context = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'physical', runId: 'turn',
+  const context = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'physical', runId: 'turn',
     abortSignal: new AbortController().signal };
   let handler, widget, mutate, paused = false;
   const gateway = {
@@ -594,7 +594,7 @@ test('native instance, physical-session and conversation retirement fence contro
   h.state.duringFrame = () => { h.state.conversation = null; };
   await assert.rejects(h.execute('frame', { instanceId: 'browser-instance-1' }), /no longer available/);
   const crossed = fixture();
-  crossed.state.boardKey = 'agent:main:another-session';
+  crossed.state.boardKey = 'agent:frost:another-session';
   await assert.rejects(crossed.execute('open'), /board session did not match/);
   assert.equal(crossed.state.frames, 0);
   const replacedSession = fixture();

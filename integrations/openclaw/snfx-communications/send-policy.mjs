@@ -280,8 +280,10 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
         const dispatchReceipt = await prepared.dispatch(check);
         attempted = false;
         try {
+          const externalRef = typeof dispatchReceipt?.messageId === 'string' && dispatchReceipt.messageId
+            && dispatchReceipt.messageId !== 'unknown' ? dispatchReceipt.messageId : null;
           await effects.settle(effectKeyValue, 'unknown', {
-            externalRef: dispatchReceipt?.messageId || null,
+            externalRef,
             lastError: 'The source accepted the message but delivery was not confirmed',
           });
         } catch (error) {
