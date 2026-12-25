@@ -406,9 +406,8 @@ assert.deepEqual(graphMigration.agents.entries.frost.tools, {
 }, 'Frost receives only the registered tools justified by its own Graph grants');
 assert.equal(graphMigration.agents.entries.frost.tools.allow.includes('onedrive_delete'), false);
 for (const id of personas) {
-  const expected = structuredClone(splitGraph.agents.entries[id]);
-  delete expected.default;
-  assert.deepEqual(graphMigration.agents.entries[id], expected, 'other personas retain their authority');
+  assert.deepEqual(graphMigration.agents.entries[id], migrated.agents.entries[id],
+    'Graph grants do not change other personas beyond the existing slot migration');
 }
 const readOnlyGraph = structuredClone(splitGraph);
 const readServices = readOnlyGraph.plugins.entries['microsoft-graph'].config.policy.services;
