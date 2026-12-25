@@ -34,6 +34,52 @@ async function main() {
   assert.equal(clampInterval(MAX_INTERVAL_MS + 1), MAX_INTERVAL_MS);
   assert.equal(clampInterval('invalid'), DEFAULT_INTERVAL_MS);
 
+  const slottedConfig = structuredClone(config);
+  slottedConfig.config.agents.entries = { frost: { model: 'llama/frost-live' } };
+  slottedConfig.config.agents.defaults.models = {
+    'llama/frost-bg': { params: { extraBody: { id_slot: 1 } } },
+  };
+  slottedConfig.config.models.providers.llama.models = [{ id: 'frost-live' }, { id: 'frost-bg' }];
+  const background = resolveOpenclawWarmupTarget(slottedConfig, credential);
+  assert.equal(background.modelRef, 'llama/frost-bg');
+  assert.equal(background.slot, 1);
+  const invalidSlot = structuredClone(slottedConfig);
+  invalidSlot.config.agents.defaults.models['llama/frost-bg'].params.extraBody.id_slot = 0;
+  assert.throws(() => resolveOpenclawWarmupTarget(invalidSlot, credential), /background_slot_not_configured/);
+  const missingBackground = structuredClone(slottedConfig);
+  missingBackground.config.models.providers.llama.models.pop();
+  assert.throws(() => resolveOpenclawWarmupTarget(missingBackground, credential), /primary_model_not_unique/);
+  for (const kind of ['background-busy', 'background-missing', 'background-unserved', 'live-busy']) {
+    let inferenceCalls = 0;
+    const warmer = createModelWarmer({
+      resolveTarget: async () => background,
+      fetchImpl: async (url, init) => {
+        if (url.endsWith('/health')) return Response.json({ status: 'ok' });
+        if (url.endsWith('/slots')) return Response.json([
+          { id: 0, is_processing: kind === 'live-busy' },
+          ...(kind === 'background-missing' ? [] : [{ id: 1, is_processing: kind === 'background-busy' }]),
+        ].reverse());
+        if (url.endsWith('/models')) return Response.json({
+          data: [{ id: kind === 'background-unserved' ? 'frost-live' : 'frost-bg' }],
+        });
+        inferenceCalls++;
+        const request = JSON.parse(init.body);
+        assert.equal(request.model, 'frost-bg');
+        assert.equal(request.id_slot, 1);
+        return Response.json({ model: 'frost-bg', choices: [{ finish_reason: 'length',
+          message: { role: 'assistant', content: '' } }] });
+      },
+    });
+    const result = await warmer.warmOnce();
+    assert.equal(result.ok, kind === 'live-busy');
+    assert.equal(inferenceCalls, kind === 'live-busy' ? 1 : 0);
+    if (kind !== 'live-busy') assert.equal(result.failureReason, {
+      'background-busy': 'llama_slots_busy',
+      'background-missing': 'llama_background_slot_unavailable',
+      'background-unserved': 'model_not_served',
+    }[kind]);
+  }
+
   for (const kind of ['unavailable', 'busy', 'missing', 'invalid', 'valid']) {
     const calls = [];
     const warmer = createModelWarmer({

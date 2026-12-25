@@ -74,10 +74,10 @@ function nativeAgentEntries(model) {
         agentDir: `/home/node/.openclaw/agents/${id}/agent`,
       }),
       ...(id === 'forge' ? { model: { primary: FORGE_MODEL, fallbacks: [] } } : {}),
+      ...(id === 'frost' ? { model: { primary: model, fallbacks: [] } } : {}),
     };
     entries[id] = entry;
   }
-  entries.frost.model = { primary: model, fallbacks: [] };
   return entries;
 }
 
@@ -122,7 +122,9 @@ function prepareFrost(root, { model, password }) {
         workspace: '/home/node/.openclaw/workspace',
         model: { primary: model, fallbacks: [] },
         systemAgent: { agentId: 'frost' },
-        subagents: { maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true },
+        subagents: {
+          maxConcurrent: 1, maxSpawnDepth: 1, requireAgentId: true,
+        },
       },
       entries: nativeAgentEntries(model),
     },

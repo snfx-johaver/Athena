@@ -129,11 +129,15 @@ async function localAdmissionTests() {
   const sources = prepareSources([{ source_id: 'isolated-local-fixture', timestamp: at,
     content: 'Harmless synthetic fixture.' }]);
   const posts = [];
-  let busy = false, missing = false, redirect = false, fail = false, wrongModel = false;
+  let busy = false, missingSlot = false, liveBusy = false;
+  let missing = false, redirect = false, fail = false, wrongModel = false;
   const server = http.createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/health') return res.end(JSON.stringify({ status: 'ok' }));
-    if (req.url === '/slots') return res.end(JSON.stringify([{ id: 0, is_processing: busy }]));
+    if (req.url === '/slots') return res.end(JSON.stringify([
+      ...(missingSlot ? [] : [{ id: 1, is_processing: busy }]),
+      { id: 0, is_processing: liveBusy },
+    ]));
     if (req.url === '/v1/models') return res.end(JSON.stringify({ data: missing ? [] : [
       { id: MODEL }, { id: EMBEDDING_MODEL },
     ] }));
@@ -165,6 +169,7 @@ async function localAdmissionTests() {
     assert.deepEqual(posts.map(row => row.route), ['/v1/chat/completions', '/v1/embeddings']);
     assert.equal(posts[0].request.max_tokens, 1024);
     assert.equal(posts[0].request.reasoning_effort, 'xhigh');
+    assert.equal(posts[0].request.id_slot, 1);
     assert.equal(Object.hasOwn(posts[0].request, 'tools'), false);
     const request = posts[0].request;
     const url = new URL('/v1/chat/completions', baseUrl);
@@ -186,10 +191,18 @@ async function localAdmissionTests() {
     assert.equal(posts.length, 2, 'rejecting controls must not reach inference');
     busy = true;
     await assert.rejects(extractor(sources, signal), { code: 'GRAPH_REBUILD_PAUSED', reason: 'local_model_busy' });
-    busy = false; missing = true;
+    assert.equal(posts.length, 2, 'Free live slot must not admit inference to a busy background slot');
+    busy = false; missingSlot = true;
+    await assert.rejects(extractor(sources, signal), /Required local graph model slot is unavailable/);
+    assert.equal(posts.length, 2, 'Missing background slot must not fall back to the free live slot');
+    missingSlot = false; liveBusy = true;
+    assert.deepEqual(await extractor(sources, signal), { nodes: [], edges: [] });
+    assert.equal(posts.length, 3, 'Free background slot remains usable while the live slot is busy');
+    assert.equal(posts[2].request.id_slot, 1);
+    liveBusy = false; missing = true;
     await assert.rejects(extractor(sources, signal), /not served/);
     missing = false;
-    assert.equal(posts.length, 2);
+    assert.equal(posts.length, 3);
     let release, entered;
     const ready = new Promise(resolve => { entered = resolve; });
     const running = call({}, async () => { entered(); await new Promise(resolve => { release = resolve; }); });
@@ -603,12 +616,13 @@ async function main() {
     fetchImpl: async (url, options) => {
       assert.equal(new URL(url).pathname, '/v1/chat/completions');
       calls.push(JSON.parse(options.body));
-      return { ok: true, json: async () => ({ model: 'qwen3.8-27b',
+      return { ok: true, json: async () => ({ model: 'frost-bg',
         choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(graph) } }] }) };
     } });
   await extractor(sources, new AbortController().signal);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].model, 'qwen3.8-27b');
+  assert.equal(calls[0].model, 'frost-bg');
+  assert.equal(calls[0].id_slot, 1);
   assert.equal(calls[0].reasoning_effort, 'xhigh');
   assert.equal(calls[0].max_tokens, 1024);
   assert.equal(Object.hasOwn(calls[0], 'tools'), false);

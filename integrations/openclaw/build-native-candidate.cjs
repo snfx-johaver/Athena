@@ -3,6 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 
 const SELECTORS = ['profile', 'allow', 'alsoAllow', 'deny', 'byProvider', 'toolsBySender'];
 const PERSONAS = ['grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
@@ -38,6 +39,97 @@ function preservedPolicyPaths(source) {
     paths.push('plugins.entries.microsoft-graph.config.policy');
   }
   return paths.sort();
+}
+
+function fixedSlots(primary) {
+  if (typeof primary !== 'string'
+      || !/^llama\/(?:qwen3\.8[-:]27b|frost-live|frost-bg)(?:[-_:].*)?$/i.test(primary)) {
+    return null;
+  }
+  return { live: 'llama/frost-live', background: 'llama/frost-bg' };
+}
+
+function addSlotCatalogEntries(candidate, selected, slots) {
+  const provider = candidate.models?.providers?.llama;
+  if (!provider) return;
+  object(provider, 'models.providers.llama');
+  if (!Array.isArray(provider.models)) throw new Error('llama provider must have a model catalog');
+  const ids = [slots.live.slice(6), slots.background.slice(6)];
+  const originalId = selected.slice(6);
+  const originals = provider.models.filter(model => model?.id === originalId);
+  if (originals.length !== 1) throw new Error('Selected llama model must occur exactly once in the provider catalog');
+  const metadata = ({ id, name, ...rest }) => rest;
+  for (const id of ids) {
+    const matches = provider.models.filter(model => model?.id === id);
+    if (matches.length > 1) throw new Error(`Duplicate llama model catalog entry: ${id}`);
+    if (matches.length && !isDeepStrictEqual(metadata(matches[0]), metadata(originals[0]))) {
+      throw new Error(`Conflicting llama slot model metadata: ${id}`);
+    }
+    if (!matches.length) provider.models.push({ ...structuredClone(originals[0]), id });
+  }
+}
+
+function applyFixedSlots(candidate) {
+  const agents = object(candidate.agents, 'agents');
+  const entries = object(agents.entries, 'agents.entries');
+  const defaults = object(agents.defaults, 'agents.defaults');
+  const frost = entries.frost;
+  if (!frost) return;
+  const selection = frost.model ?? defaults.model;
+  const selected = typeof selection === 'string' ? selection : selection?.primary;
+  const slots = fixedSlots(selected);
+  if (!slots) return;
+  // Fresh installs have no private provider catalog until native onboarding.
+  if (!candidate.models?.providers?.llama) return;
+  addSlotCatalogEntries(candidate, selected, slots);
+  defaults.model = { primary: slots.live, fallbacks: [] };
+  defaults.utilityModel = { primary: slots.live, fallbacks: [] };
+  defaults.subagents = {
+    ...object(defaults.subagents || {}, 'agents.defaults.subagents'),
+    model: { primary: slots.background, fallbacks: [] },
+  };
+  defaults.models ||= {};
+  const alreadySlotted = [slots.live, slots.background].includes(selected)
+    && Object.hasOwn(defaults.models, slots.live) && Object.hasOwn(defaults.models, slots.background);
+  const selectedParams = alreadySlotted ? {}
+    : object(defaults.models[selected]?.params ?? {}, `agents.defaults.models.${selected}.params`);
+  defaults.models[slots.live] = {
+    ...object(defaults.models[slots.live] || {}, `agents.defaults.models.${slots.live}`),
+    params: {
+      ...selectedParams,
+      ...object(defaults.models[slots.live]?.params || {}, `agents.defaults.models.${slots.live}.params`),
+      extraBody: {
+        ...object(selectedParams.extraBody ?? {}, `agents.defaults.models.${selected}.params.extraBody`),
+        ...object(defaults.models[slots.live]?.params?.extraBody ?? {}, `agents.defaults.models.${slots.live}.params.extraBody`),
+        id_slot: 0,
+      },
+    },
+  };
+  defaults.models[slots.background] = {
+    ...object(defaults.models[slots.background] || {}, `agents.defaults.models.${slots.background}`),
+    params: {
+      ...selectedParams,
+      ...object(defaults.models[slots.background]?.params || {}, `agents.defaults.models.${slots.background}.params`),
+      extraBody: {
+        ...object(selectedParams.extraBody ?? {}, `agents.defaults.models.${selected}.params.extraBody`),
+        ...object(defaults.models[slots.background]?.params?.extraBody ?? {}, `agents.defaults.models.${slots.background}.params.extraBody`),
+        id_slot: 1,
+      },
+    },
+  };
+  frost.model = { primary: slots.live, fallbacks: [] };
+  frost.utilityModel = { primary: slots.live, fallbacks: [] };
+  for (const id of PERSONAS) {
+    if (id === 'forge' || !entries[id]) continue;
+    const entry = entries[id];
+    const primary = typeof entry.model === 'string' ? entry.model : entry.model?.primary;
+    for (const field of ['model', 'utilityModel']) {
+      const current = entry[field];
+      const ref = typeof current === 'string' ? current : current?.primary;
+      if ((ref && !fixedSlots(ref)) || (!ref && primary && !fixedSlots(primary))) continue;
+      entry[field] = { primary: slots.background, fallbacks: [] };
+    }
+  }
 }
 
 function rejectRetiredReferences(value, key = '') {
@@ -288,6 +380,7 @@ function buildNativeCandidate(source) {
   agents.defaults.systemAgent = { ...object(agents.defaults.systemAgent || {}, 'agents.defaults.systemAgent'),
     agentId: 'frost' };
   candidate.talk = { ...object(candidate.talk || {}, 'talk'), agentId: 'frost' };
+  applyFixedSlots(candidate);
   if (split) rejectRetiredReferences(candidate);
   for (const [id, value] of Object.entries(entries)) {
     const entry = object(value, `agents.entries.${id}`);

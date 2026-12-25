@@ -364,7 +364,7 @@ function assertMemoryCredentialPreservation() {
       execute({ ...admission, signal: new AbortController().signal });
     const fetchImpl = async (url, request) => {
       const body = JSON.parse(request.body);
-      calls.push({ url: String(url), model: body.model });
+      calls.push({ url: String(url), model: body.model, id_slot: body.id_slot });
       return { ok: true, json: async () => body.model === 'nomic-embed'
         ? { model: body.model, data: [{ index: 0, embedding: [1] }] }
         : { model: body.model, choices: [{ finish_reason: 'stop',
@@ -373,8 +373,8 @@ function assertMemoryCredentialPreservation() {
     await createExtractor({ baseUrl: 'http://127.0.0.1:8081', runModelCall, fetchImpl })([]);
     await createEmbedder({ baseUrl: 'http://127.0.0.1:8083', runModelCall, fetchImpl })('fixture');
     assert.deepEqual(calls, [
-      { url: 'http://127.0.0.1:8081/v1/chat/completions', model: 'qwen3.8-27b' },
-      { url: 'http://127.0.0.1:8083/v1/embeddings', model: 'nomic-embed' },
+      { url: 'http://127.0.0.1:8081/v1/chat/completions', model: 'frost-bg', id_slot: 1 },
+      { url: 'http://127.0.0.1:8083/v1/embeddings', model: 'nomic-embed', id_slot: undefined },
     ], `independently configured graph endpoints in ${mode} mode`);
   }
   const input = source();

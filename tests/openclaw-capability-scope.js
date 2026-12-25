@@ -233,7 +233,7 @@ async function check(name, run) {
   await check('missing advertisement/session/lifecycle/subscription and unsupported composition reject without dispatch', async () => {
     for (const settings of [{ advertised: false }, { session: null },
       { session: { lifecycleRevision: undefined } }, { session: { sessionId: '' } },
-      { subscription: { subscribed: true, key: 'another-session', agentId: 'main' } }]) {
+      { subscription: { subscribed: true, key: 'another-session', agentId: 'frost' } }]) {
       const f = fixture(settings);
       assert.equal((await runOpenclawAgentTurn(f.options)).ok, false);
       assert.equal(f.calls.some(call => call.method === 'agent'), false);
@@ -529,9 +529,9 @@ async function check(name, run) {
 
       const withChild = await prepare();
       const native = withChild.task.repository_context.nativeAgent;
-      const childKey = 'agent:main:scope-child';
+      const childKey = 'agent:frost:scope-child';
       const childId = crypto.randomUUID();
-      const child = { key: childKey, sessionId: childId, agentId: 'main', lifecycleRevision: 'child-revision',
+      const child = { key: childKey, sessionId: childId, agentId: 'frost', lifecycleRevision: 'child-revision',
         parentSessionKey: native.sessionKey, parentSessionId: sessionId, spawnedBy: native.sessionKey,
         spawnParentRunId: native.runId, subagentRunId: crypto.randomUUID(),
         status: 'done', subagentExecutionStatus: 'terminal',
