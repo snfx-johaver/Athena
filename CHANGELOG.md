@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.140.1](https://github.com/snfx-johaver/Athena/compare/v5.140.0...v5.140.1) (2026-12-25)
+
+
+### Fixed
+
+* re-key frost-mind graph grants to frost ([#960](https://github.com/snfx-johaver/Athena/issues/960)) ([628f57c](https://github.com/snfx-johaver/Athena/commit/628f57cfe1251bb47a1f9cdc1ee06a3b62aea739))
+
 ## [5.140.0](https://github.com/snfx-johaver/Athena/compare/v5.139.0...v5.140.0) (2026-12-24)
 
 
