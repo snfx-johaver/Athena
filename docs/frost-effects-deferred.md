@@ -156,9 +156,10 @@ calendar, rechecks the exact event and provider revision where applicable, and
 reads the authenticated owner's selected native conversation history. The
 receipt binds that conversation ID, the server-resolved turn language
 (`en`, `nl` or `null`), and a hash of the latest owner turn's server-provided
-ID and text. A missing turn ID, unavailable history, changed conversation,
-turn or language fails closed when the review is rechecked at decision or
-dispatch. These rechecks do not atomically prevent a new turn after the check.
+ID and text, plus a hash of the calendar and event review source. A missing turn
+ID, unavailable history, changed conversation, turn, language or review source
+fails closed when the review is rechecked at decision or dispatch. These
+rechecks do not atomically prevent a new turn after the check.
 Ownership of a client-selected conversation does not independently prove it is
 the active browser conversation. The Frost editor compares the local browser
 conversation generation when opening and closes on conversation changes;
@@ -167,10 +168,15 @@ this is not server-attested active context and does not detect every new turn.
 The Frost Calendar editor displays localized fields only when an authenticated
 owner history yields a known language and stable turn ID. Its save and delete
 submissions remain disabled and it does not offer a receipt review or approval.
-The existing event projection can omit attendees beyond its limit or without an
-identity, and provider recurrence details are not fully represented. A complete
-exact-action review must resolve those gaps and stale-context handling before
-the widget can be offered for owner testing.
+The ordinary event projection can omit attendees beyond its limit or without an
+identity. For Google event changes, the owner-only review source instead keeps
+the complete provider event response and, for an occurrence, its separately
+read series master. Missing participant identities, provider-reported omitted
+attendees, incomplete recurrence data and series-wide changes are rejected.
+Apple and Microsoft event changes fail closed until their review sources are
+qualified. Provider reads are not an atomic snapshot, and this raw source has
+not yet been translated into a complete, localized owner review UI. Stale
+active-context handling and those gaps must be resolved before owner testing.
 
 The app-only dispatch endpoint is disabled in production. Its synthetic
 test-only admission exercises rechecking the action, atomically consuming its
