@@ -485,7 +485,8 @@ const weatherSourceCache = createWeatherSourceCache({
   logger,
 });
 const weatherFastPath = createWeatherFastPath({ loadForecast: () => weatherSourceCache.read(), logger });
-const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath });
+const clockFastPath = createClockFastPath({ settings: () => readJSON('settings.json') });
+const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath, clockFastPath });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   backgroundTasksEnabled: () => isBackgroundTasksEnabled(readJSON('settings.json'), process.env),
@@ -515,7 +516,7 @@ const agentFabricService = createAgentFabric({
     householdFastPath,
     calendarFastPath,
     weatherFastPath,
-    clockFastPath: createClockFastPath({ settings: () => readJSON('settings.json') }),
+    clockFastPath,
     keeperChatContext: query => keeperChatContext
       ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
     dataDir: DATA_DIR,
