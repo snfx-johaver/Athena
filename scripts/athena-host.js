@@ -404,8 +404,7 @@ function withHostLock(root, fn) {
 function createHostUpdater(config, driver = createHostDriver(config), getRelease = fetchRelease) {
   const root = config.root, statusDir = path.join(root, 'status'), requestDir = path.join(root, 'requests');
   const journalFile = path.join(statusDir, 'operation.json');
-  let journal = readJson(journalFile);
-  let lastFailure = journal?.lastFailure || (journal?.failure?.reasonCode ? journal.failure : null);
+  let journal = null, lastFailure = null;
   function record(patch, fresh = false) {
     if (patch.failure) lastFailure = patch.failure;
     journal = { ...(fresh ? {} : journal), ...patch, ...(lastFailure ? { lastFailure } : {}),
@@ -426,7 +425,11 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       sourceRevision: running.sourceRevision || null };
   }
   function withLock(fn) {
-    return withHostLock(root, fn);
+    return withHostLock(root, () => {
+      journal = readJson(journalFile);
+      lastFailure = journal?.lastFailure || (journal?.failure?.reasonCode ? journal.failure : null);
+      return fn();
+    });
   }
   function validateCheckpoint(name) {
     if (!CHECKPOINT.test(name)) throw reasonError('CHECKPOINT_INVALID', 'Explicit valid checkpoint name required');
@@ -663,12 +666,13 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
   return {
     tick, validateCheckpoint,
     backup: name => withLock(async () => {
+      if (journal && ['running', 'recovery_required', 'rollback_failed'].includes(journal.state)) {
+        throw reasonError('INTERRUPTED_OPERATION', 'Interrupted operation; explicit checkpoint recovery required');
+      }
       heartbeat(false);
       if (!CHECKPOINT.test(name) || fs.existsSync(path.join(root, 'recovery', name))) {
         const error = reasonError('CHECKPOINT_INVALID', 'A new explicit checkpoint name is required');
-        const interrupted = journal && ['running', 'recovery_required', 'rollback_failed'].includes(journal.state);
-        record({ state: interrupted ? journal.state : 'failed', phase: interrupted ? journal.phase : 'prevalidation',
-          failure: failureDetails(error, 'prevalidation') }, !interrupted);
+        record({ state: 'failed', phase: 'prevalidation', failure: failureDetails(error, 'prevalidation') }, true);
         throw error;
       }
       let installed;

@@ -173,6 +173,8 @@ files and the manifest, counting hard-linked files once; directory overhead is
 excluded. Symlinks and unsupported entries fail checkpoint measurement. Duration
 uses a monotonic clock and includes archive creation, checksums and measurement.
 The operation journal holds the latest operation, not an append-only history.
+Each operation rereads that journal under the host lock. A named backup refuses
+an interrupted or recovery-required operation without changing its receipt.
 Advancing app code alone does not advance the separately maintained operator;
 build/qualify its packaged executor from the selected source and install it
 through the operator-owned deployment procedure.
