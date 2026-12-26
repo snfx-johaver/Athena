@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.142.0](https://github.com/snfx-johaver/Athena/compare/v5.141.4...v5.142.0) (2026-12-26)
+
+
+### Added
+
+* **frost:** add fail-closed approval receipt foundation ([#950](https://github.com/snfx-johaver/Athena/issues/950)) ([4ab3807](https://github.com/snfx-johaver/Athena/commit/4ab380742b3472ddff5bfec6a6488f1f0d5c88b1))
+
 ## [5.141.4](https://github.com/snfx-johaver/Athena/compare/v5.141.3...v5.141.4) (2026-12-25)
 
 
