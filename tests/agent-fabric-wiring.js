@@ -288,7 +288,8 @@ check('agent API is authenticated, CSRF protected and rate limited on creation',
   assert.ok(server.includes("return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next))"));
   assert.ok(server.includes("const machineRoute = req.method === 'POST'"));
   assert.ok(server.includes("req.path === '/boards'"));
-  assert.ok(server.includes("app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken"));
+  assert.ok(server.includes("req.path === '/boards/create-only'"));
+  assert.ok(server.includes("app.post(['/api/frost/boards', '/api/frost/boards/create-only'], frostIngestLimiter, requireFrostToken"));
   assert.ok(router.includes("router.post('/tasks', writeLimiter"));
   assert.ok(router.includes("router.get('/tasks/:taskId/events/stream'"));
   assert.ok(router.includes("Cache-Control', 'no-store"));

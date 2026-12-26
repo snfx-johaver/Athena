@@ -65,7 +65,11 @@ function mountActualRoutes(app, store, keys, token, requireAuth) {
   app.use('/api/frost/presentation', createFrostPresentationRouter({
     requireToken: requirePublisher, readEnabledWidgets: async () => [], writeLimiter,
   }));
-  const begin = serverSource.indexOf("app.post('/api/frost/boards',");
+  const interactiveAuth = new Function('requireAuth', 'verifyCsrfUnsafe', 'sessionGuard', 'requireChatMessageSaveAuth',
+    extract(/function frostInteractiveAuth\(req, res, next\) \{[\s\S]*?\n\}/) + '\nreturn frostInteractiveAuth;')(
+    requireAuth, writeLimiter, { isChatMessageSavePost: () => false }, requireAuth);
+  app.use('/api/frost', interactiveAuth);
+  const begin = serverSource.indexOf("app.post(['/api/frost/boards',");
   const end = serverSource.indexOf("\napp.post(\n  '/api/frost/knowledge/documents'", begin);
   assert(begin > 0 && end > begin);
   new Function('app', 'frostIngestLimiter', 'requireFrostToken', 'dal', 'FROST_STATIC_TABS',
@@ -287,6 +291,34 @@ async function main() {
     assert.equal(configured[0].accent_color, '#123456');
     assert.equal(configured[0].static, false);
     assert.equal((await readBoard(slug(invalidReceipt))).agent_key, null);
+    const frost = { agentId: 'frost', sessionId: 'fixture-session',
+      sessionKey: 'agent:frost:offline', assertInvocationCurrent() {} };
+    const hook = { ...frost, runId: 'fixture-run', getPermissionMode: () => 'guarded' };
+    let createTool;
+    registerPresentationTools({ registerTool(registration) {
+      const tool = registration.create ? registration.create(frost) : registration;
+      if (tool.name === 'presentation_publish_board') createTool = tool;
+    } }, { endpoint: origin + '/api/frost/boards', token });
+    const input = { ...args(['grid', 'boundary-watch']), create_only: true };
+    const invokeCreate = async value => {
+      const prepared = await createTool.prepareBeforeToolCallParams(value, { toolCallId: 'create', hookContext: hook });
+      return createTool.execute('create', createTool.finalizeBeforeToolCallParams(prepared, prepared));
+    };
+    const created = await invokeCreate(input);
+    assert.equal(created.details.action, 'created');
+    const stored = await store.getBoard(created.details.slug, { presentation: false });
+    assert.equal(stored.metadata.acting_agent_id, 'frost');
+    assert.equal(stored.metadata.runId, hook.runId);
+    assert.match(created.details.content_hash, /^[a-f0-9]{64}$/);
+    assert.equal(created.details.content_hash, boardContentHash(stored));
+    const snapshots = await store.publications(created.details.slug);
+    await assert.rejects(invokeCreate({ ...input, body_md: 'Cannot replace' }), /refused without overwriting/);
+    assert.deepEqual(await store.getBoard(created.details.slug, { presentation: false }), stored);
+    assert.deepEqual(await store.publications(created.details.slug), snapshots);
+    assert.equal((await fetch(origin + '/api/frost/boards/create-only', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ create_only: true, boards: [] }),
+    })).status, 401, 'The machine route still requires the publisher credential');
     console.log('Frost presentation boards: real HTTP ingest/PostgreSQL/publisher receipts, exact authenticated reads, committed-error controls and persona tabs passed.');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));

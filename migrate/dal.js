@@ -521,7 +521,7 @@ const frost = {
 
   // Upsert by slug. The caller is responsible for having already resolved
   // visibility (default-deny) and rendered body_html safely.
-  async upsertBoard(board) {
+  async upsertBoard(board, { createOnly = false } = {}) {
     if (board.visibility && board.visibility !== 'private') throw new Error('All boards must remain private');
     const { rows } = await getPool().query(
       `INSERT INTO frost_boards
@@ -529,7 +529,7 @@ const frost = {
           source_path, checksum, published_at, updated_at, metadata,
           category, pinned, sort_order, synopsis)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11,$12,$13,$14,$15)
-       ON CONFLICT (slug) DO UPDATE SET
+       ON CONFLICT (slug) ${createOnly ? 'DO NOTHING' : `DO UPDATE SET
          agent_key    = EXCLUDED.agent_key,
          title        = EXCLUDED.title,
          summary      = EXCLUDED.summary,
@@ -544,7 +544,7 @@ const frost = {
          category     = EXCLUDED.category,
          pinned       = EXCLUDED.pinned,
          sort_order   = EXCLUDED.sort_order,
-         synopsis     = EXCLUDED.synopsis
+         synopsis     = EXCLUDED.synopsis`}
        RETURNING id, slug, agent_key, visibility, published_at, updated_at,
                  (xmax = 0) AS inserted`,
       [
@@ -557,7 +557,7 @@ const frost = {
         JSON.stringify(board.synopsis || {}),
       ]
     );
-    return rows[0];
+    return rows[0] || null;
   },
 
   async setVisibility(slug, visibility) {

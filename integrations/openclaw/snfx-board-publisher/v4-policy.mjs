@@ -61,6 +61,7 @@ export function createFrostSpawnGuard(openStore, logger) {
 
 export function frostEffectPolicy(event, context) {
   const effect = effects.has(event.toolName)
+    || event.toolName === "presentation_publish_board" && event.params?.create_only === true
     || event.toolName === "hearth_assist" && !assistReads.has(event.params?.operation);
   if (!effect) return;
   if (!personas.includes(context?.agentId) && context?.agentId !== "frost"
@@ -69,10 +70,13 @@ export function frostEffectPolicy(event, context) {
     return { block: true, blockReason: "Lasting/security actions require a current native invocation and approval in ATHENA." };
   }
   const hash = createHash("sha256").update(JSON.stringify(event.params)).digest("hex");
+  const target = event.toolName === "presentation_publish_board"
+    ? ` Create-only board "${String(event.params?.persona || "").replace(/[^a-z0-9-]/g, "?").slice(0, 40)}"/"${String(event.params?.boardId || "").replace(/[^a-z0-9-]/g, "?").slice(0, 60)}"; existing boards cannot be replaced. Summary: "${String(event.params?.summary || "").replace(/[^\x20-\x7e]|["\\]/g, "?").slice(0, 100)}".`
+    : "";
   return { requireApproval: {
     pluginId: "snfx-board-publisher",
     title: `Frost: approve ${event.toolName}`,
-    description: `Allow this one lasting/security action in ATHENA? Agent ${context.agentId}; tool ${event.toolName}; input SHA-256 ${hash}. Native approval binds the complete input.`,
+    description: `Allow this one lasting/security action in ATHENA? Agent ${context.agentId}; tool ${event.toolName}.${target} Input SHA-256 ${hash}. Native approval binds the complete input.`,
     severity: "warning", timeoutMs: 120000, allowedDecisions: ["allow-once", "deny"],
   } };
 }

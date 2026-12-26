@@ -82,6 +82,15 @@ real source/publication acceptance before this is a live repair.
 
 ## Publishing contract
 
+Native `presentation_publish_board` also offers an opt-in `create_only: true`
+mode for a single new private board. It requires a current native invocation
+and an app-native allow-once approval for the exact input; the database insert
+refuses an existing slug atomically, including a concurrent publication.
+Ordinary board upserts remain unchanged. A collision is not a publication,
+and an uncertain response requires readback rather than an automatic retry.
+This path fails closed until the installed native host supplies its current
+permission callback and the app's approval route is qualified.
+
 The existing bearer credential `FROST_INGEST_TOKEN` (at least 32 characters)
 authorizes both the unchanged `POST /api/frost/boards` legacy API and the generic
 `POST /api/boards/publish` boundary. The same timing-safe token check and ingest
