@@ -4770,6 +4770,12 @@ async function httpTurnFixture(options = {}) {
 
     await check('chat failure renderers use the current turn language and previous owner turn fallback', async () => {
       const root = path.join(__dirname, '..');
+      for (const html of ['public/index.html', 'public/frost/index.html']) {
+        const page = fs.readFileSync(path.join(root, html), 'utf8');
+        assert(page.indexOf('/js/response-language.js?v=') >= 0);
+        assert(page.indexOf('/js/response-language.js?v=') < page.indexOf('/js/app.js?v='),
+          `${html} must load turn language detection before chat`);
+      }
       const browser = { window: {} };
       vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/response-language.js'), 'utf8'), browser);
       vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/chat-failure.js'), 'utf8'), browser);
@@ -4787,6 +4793,7 @@ async function httpTurnFixture(options = {}) {
       assert.match(render(undefined, 'tool_timeout', 'openclaw'), /hulpmiddel.*niet op tijd/);
       browser.chatHistory.push({ role: 'user', content: 'Are the lights on in my office?' });
       assert.match(render(undefined, 'tool_timeout', 'openclaw'), /tool did not respond/);
+      assert.doesNotMatch(render(undefined, 'unknown_failure', 'openclaw', 'Er is een fout.'), /Er is een fout/);
       browser.chatHistory = [{ role: 'user', content: 'Okay.' }];
       assert.equal(render(503, null, 'openclaw'), '⚠');
 

@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.143.0](https://github.com/snfx-johaver/Athena/compare/v5.142.4...v5.143.0) (2026-12-26)
+
+
+### Added
+
+* add approved create-only board publication ([#977](https://github.com/snfx-johaver/Athena/issues/977)) ([45164e5](https://github.com/snfx-johaver/Athena/commit/45164e5bff8f5e49ed265e800f2f5e889adb7890))
+
+
+### Fixed
+
+* restore ENVOY draft regression extraction ([#986](https://github.com/snfx-johaver/Athena/issues/986)) ([e3c0feb](https://github.com/snfx-johaver/Athena/commit/e3c0febe2ab11c9d3db9c6e93fd667c3c7a596ed))
+
 ## [5.142.4](https://github.com/snfx-johaver/Athena/compare/v5.142.3...v5.142.4) (2026-12-26)
 
 

@@ -2344,6 +2344,10 @@ For explicitly allowlisted temperature sensors, its projection includes a
 numeric temperature and unit only when both are valid; no sensor is inferred.
 MCP error responses are rejected even when their payload contains state data;
 each read in a delegated child requires its own single-use invocation.
+The wrapper applies one 10-second budget from source loading through the state
+read, plus up to one second for cleanup. A timed-out read reports its slow stage;
+it does not assert that a non-cooperative remote operation stopped. When some
+requested states are absent, it returns the available states and a missing count.
 Without the private opt-in, ordinary HEARTH behaviour retains existing tools
 and routing; the dedicated route is not registered.
 Fresh policy-scoped sessions are prepared through the supported native owner

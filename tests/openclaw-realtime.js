@@ -143,6 +143,7 @@ async function testVoiceControllerReconnect() {
   let admissions = 0;
   let syntheses = 0;
   let microphoneStarts = 0;
+  let failNext = false;
   let resolveTask;
   const terminal = new Promise(resolve => { resolveTask = resolve; });
   let status = 'running';
@@ -168,6 +169,7 @@ async function testVoiceControllerReconnect() {
             assert.equal(status, 'running', 'reconnect occurs while the task is pending');
           } else {
             admissions++;
+            if (failNext) return { ok: false, reason: 'fixture_failure' };
           }
           return {
             ok: true, text: 'Working on it.', taskId,
@@ -244,6 +246,7 @@ async function testVoiceControllerReconnect() {
   Controller.prototype._loadAcknowledgementClips = async () => {};
   const controller = new Controller({ REALTIME_ENDPOINT: '/realtime', REALTIME_MODEL: 'fixture' },
     context.frostCallbacks);
+  controller.config.OPENCLAW_BROWSER_TALK = true;
   controller._startRealtimeMic = () => { microphoneStarts++; };
   context.controller = controller;
   vm.runInContext('setupTalkTextInput(panel, controller)', context);
@@ -269,12 +272,31 @@ async function testVoiceControllerReconnect() {
   assert.deepStrictEqual(completed, ['The final answer.'], 'Frost persists the final answer once');
   assert.equal(messages.map(message => message.children.map(child => child.textContent).join('')).join('')
     .split('The final answer.').length - 1, 1, 'Frost renders the final answer once in the original panel');
+  assert.equal(messages.filter(message => message.className === 'frost-msg frost-msg-assistant')
+    .map(message => message.children.map(child => child.textContent).join('')).join(''),
+  'The final answer.', 'the final answer replaces the provisional holding text');
   assert.equal(storage.has('snfx-talk-text-task'), false, 'completed task is cleared after delivery');
   assert.equal(admissions, 1, 'reconnect never starts another run');
   assert.equal(syntheses, 0);
   assert.equal(microphoneStarts, 0, 'text-only input never starts the microphone');
   assert(!frames.some(frame => frame.type.startsWith('response.audio')), 'text-only turn emits no audio');
-  second.close();
+  controller.conversationActive = true;
+  controller.startRecording = () => { microphoneStarts++; };
+  const displayedErrors = [];
+  controller.onError = message => displayedErrors.push(message);
+  failNext = true;
+  input.value = 'Is het licht aan in mijn kantoor?';
+  await inputBox.children[0].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(controller.config.OPENCLAW_BROWSER_TALK, true, 'text failures do not disable Talk');
+  assert.equal(displayedErrors.at(-1), 'Ik kon deze beurt niet afronden. Probeer het opnieuw.',
+    'the controller displays the server-localized error, not a neutral placeholder');
+  assert.equal(microphoneStarts, 0, 'text failures never start voice recording');
+  assert.equal(syntheses, 0);
+  assert(!frames.some(frame => frame.type.startsWith('response.audio')), 'failure emits no audio');
+  context.WebSocket = class { constructor() { throw new Error('fixture connection failure'); } };
+  await controller.startRealtimeSession({ textOnly: true });
+  assert.equal(microphoneStarts, 0, 'a text connection failure never starts voice recording');
 }
 
 async function main() {
@@ -363,6 +385,27 @@ async function main() {
     'Ik kon deze beurt niet afronden. Probeer het opnieuw.');
   assert.equal(textFrames.some(frame => typeof frame.type === 'string'
     && frame.type.startsWith('response.audio')), false);
+
+  const timedOutClient = new FakeSocket();
+  timedOutClient.readyState = 1;
+  const timedOutSession = createOpenclawRealtimeSession({
+    clientWs: timedOutClient,
+    createWhisperSocket() { return new FakeSocket(); },
+    runAgentTurn: async () => ({ ok: false, reason: 'tool_timeout' }),
+    synthesize() { throw new Error('Text Talk must not synthesize audio'); },
+    logger: { warn() {}, error() {} },
+  });
+  timedOutSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  for (const text of ['Check the lights in my office.', 'Controleer het licht in mijn kantoor.']) {
+    timedOutSession.handleMessage(JSON.stringify({ type: 'input_text', text }));
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  const timeoutErrors = timedOutClient.sent.map(value => JSON.parse(value))
+    .filter(frame => frame.type === 'error').map(frame => frame.error.message);
+  assert.deepStrictEqual(timeoutErrors, [
+    'The tool did not respond in time.', 'Het hulpmiddel heeft niet op tijd geantwoord.',
+  ]);
+  timedOutSession.close();
 
   const durableClient = new FakeSocket();
   durableClient.readyState = 1;
@@ -684,6 +727,7 @@ async function main() {
     let textTask;
     let textTaskReads = 0;
     let textTaskReadOwner;
+    const householdCalls = [];
     const delivered = [];
     let resolveSnapshot;
     const snapshotPromise = new Promise(resolve => { resolveSnapshot = resolve; });
@@ -712,6 +756,22 @@ async function main() {
       TRUSTED_TURN_LANGUAGE: require('../lib/nativeAgentMode').TRUSTED_TURN_LANGUAGE,
       validateResponseLanguage: require('../lib/responseLanguage').validateResponseLanguage,
       classifyTurn: require('../lib/turnRouter').classifyTurn,
+      parseIntent: require('../lib/householdFastPath').parseIntent,
+      householdFastPath: require('../lib/householdFastPath').createHouseholdFastPath({
+        resolveMcp: () => ({ servers: [{ id: 'ha', url: 'http://example.invalid', enabled: true }] }),
+        listTools: async () => ({ ok: true, routes: { ha_search: 'fixture', ha_get_state: 'fixture',
+          ha_call_service: 'fixture' } }),
+        callTool: async (_route, name, args) => {
+          householdCalls.push(name);
+          if (name === 'ha_search') return { ok: true, text: JSON.stringify({
+            results: [{ entity_id: 'light.office', friendly_name: 'Office Light' }],
+          }) };
+          if (name === 'ha_get_state') return { ok: true, text: JSON.stringify({
+            data: { entity_id: args.entity_id, state: 'on' },
+          }) };
+          throw new Error('Unexpected household write');
+        },
+      }),
       handleFastPath: require('../lib/turnRouter').createFastPathHandler({
         calendarFastPath: async () => ({ text: 'Calendar fixture' }),
         weatherFastPath: async () => ({ text: 'Weather fixture' }),
@@ -837,16 +897,24 @@ async function main() {
       const answer = await options.runAgentTurn({ messages: [{ role: 'user', content: prompt }] });
       assert.equal(answer.text, expected);
       assert.equal(submitted, undefined, 'clock responses do not submit a native turn');
+      textTask = undefined;
+      const textAnswer = await options.runAgentTurn({
+        textOnly: true, messages: [{ role: 'user', content: prompt }],
+        signal: new AbortController().signal,
+      });
+      assert.equal(textAnswer.text, expected);
+      assert.equal(textTask, undefined, 'deterministic Talk text does not create a native task');
+      assert.equal(submitted, undefined, 'deterministic Talk text does not submit a native turn');
     }
     responseText = 'The lights are on.';
     const english = await options.runAgentTurn({
-      messages: [{ role: 'user', content: 'Are the lights on in my office?' }],
+      messages: [{ role: 'user', content: 'Can you check this?' }],
       inputLanguage: 'en',
     });
     assert.equal(english.text, 'The lights are on.');
     assert.equal(english.responseLanguage, 'en');
     const dutch = await options.runAgentTurn({
-      messages: [{ role: 'user', content: 'Is het licht aan in mijn kantoor?' }],
+      messages: [{ role: 'user', content: 'Kun je dit controleren?' }],
       inputLanguage: 'nl',
     });
     assert.equal(dutch.text, require('../lib/responseLanguage').responseLanguageFailure('nl'));
@@ -858,6 +926,29 @@ async function main() {
     assert.equal(previousTurnFallback.text, 'De lichten zijn aan.');
     assert.equal(previousTurnFallback.responseLanguage, 'nl',
       'an uncertain current Talk turn uses the prior owner turn');
+    for (const [prompt, expected] of [
+      ['Are the lights on in my office', /Office Light is on/],
+      ['Is het licht aan in mijn kantoor', /Office Light staat aan/],
+    ]) {
+      submitted = undefined;
+      textTask = undefined;
+      const answer = await options.runAgentTurn({
+        textOnly: true, messages: [{ role: 'user', content: prompt }],
+        signal: new AbortController().signal,
+      });
+      assert.match(answer.text, expected);
+      assert.equal(textTask, undefined, 'home-state Talk reads do not create a native task');
+      assert.equal(submitted, undefined, 'home-state Talk reads do not submit a native turn');
+    }
+    const homeReads = householdCalls.length;
+    textTask = undefined;
+    const write = await options.runAgentTurn({
+      textOnly: true, messages: [{ role: 'user', content: 'Turn the office light off' }],
+      signal: new AbortController().signal,
+    });
+    assert.equal(write.taskId, '00000000-0000-4000-8000-000000000654');
+    assert.equal(householdCalls.length, homeReads, 'writes do not enter the read-only fast path');
+    assert(!householdCalls.includes('ha_call_service'));
     let calendarReady;
     let weatherReady;
     const calendarPending = new Promise(resolve => { calendarReady = resolve; });

@@ -28,7 +28,7 @@ import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { createApprovalReceiptView } from './approvalReceiptView.js?v=3';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=14';
-import { VoiceController } from './VoiceController.js?v=412';
+import { VoiceController } from './VoiceController.js?v=413';
 import { createEchoMonitor } from './echoMonitor.js?v=410';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=23';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
@@ -5935,9 +5935,13 @@ async function setupVoice() {
       appendDeltaToChat(panel, '');
     },
 
-    onResponse: (textDelta) => {
+    onResponse: (textDelta, options) => {
       if (window._frostHistoryClearGeneration
           && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
+      if (options?.replace) {
+        const content = _currentAssistantMsg?.querySelector('.frost-msg-content');
+        if (content) content.textContent = '';
+      }
       // Realtime pipeline streams text — append to assistant message
       appendDeltaToChat(panel, textDelta);
     },

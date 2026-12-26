@@ -353,6 +353,28 @@ function fake(entities, states = {}) {
     assert.equal(await run('add an event to my calendar tomorrow'), null);
   });
 
+  await check('calendar cache and lookup honor per-turn language even for shared words', async () => {
+    const calls = [];
+    const run = createCalendarFastPath({
+      sourceKey: () => 'fixture', waitMs: 100, logger: { warn() {} },
+      lookup: async (_objective, { language }) => {
+        calls.push(language);
+        return { text: language === 'nl' ? 'Vandaag: geen afspraken.' : 'Today: no events.' };
+      },
+    });
+    const english = 'What is on my agenda today?';
+    const dutch = 'Wat staat er vandaag op mijn agenda?';
+    assert.equal((await run(english, { language: 'en' })).text, 'Today: no events.');
+    assert.equal((await run(dutch, { language: 'nl' })).text, 'Vandaag: geen afspraken.');
+    assert.equal((await run(english, { language: 'nl' })).text, 'Vandaag: geen afspraken.',
+      'the caller-resolved language is authoritative and caches remain separated');
+    assert.deepStrictEqual(calls, ['en', 'nl']);
+    assert.equal(await run('agenda'), null, 'uncertain language must not default to Dutch or English');
+    const unavailable = createCalendarFastPath({ sourceKey() { throw new Error('offline'); }, logger: { warn() {} } });
+    assert.match((await unavailable(english, { language: 'en' })).text, /^I cannot/);
+    assert.match((await unavailable(dutch, { language: 'nl' })).text, /^Ik kan/);
+  });
+
   await check('cold and expired chat reads enumerate all five native calendars and complete event pages', async () => {
     const { classifyTurn, createFastPathHandler } = require('../lib/turnRouter');
     let stamp = Date.parse('2026-10-25T10:00:00Z');
@@ -388,6 +410,7 @@ function fake(entities, states = {}) {
     const handle = createFastPathHandler({ calendarFastPath });
     for (const [prompt, expected] of [
       ['What is on my calendar today?', /^Today: 6 events\./],
+      ['What is on my agenda today?', /^Today: 6 events\./],
       ['Heb ik vandaag afspraken?', /^Vandaag: 6 afspraken\./],
       ['Wat staat er vandaag in mijn agenda?', /^Vandaag: 6 afspraken\./],
       ['Wat staat er vandaag op mijn agenda?', /^Vandaag: 6 afspraken\./],
@@ -398,8 +421,8 @@ function fake(entities, states = {}) {
       assert.match(result.text, expected, prompt);
       stamp += 60001;
     }
-    assert.equal(stopped, 5);
-    assert.equal(calls.length, 40, 'two calendar pages and six event pages per refresh');
+    assert.equal(stopped, 6);
+    assert.equal(calls.length, 48, 'two calendar pages and six event pages per refresh');
     assert.deepEqual([...new Set(calls.filter(call => call.params.args.action === 'list_events')
       .map(call => call.params.args.calendarId))].sort(), Array.from({ length: 5 }, (_, i) => `calendar-${i}`));
     for (const prompt of [
@@ -411,7 +434,7 @@ function fake(entities, states = {}) {
       assert.equal(classifyTurn(prompt).route, 'frost', prompt);
       assert.equal(await calendarFastPath(prompt), null, prompt);
     }
-    assert.equal(calls.length, 40);
+    assert.equal(calls.length, 48);
     const server = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
     const wiring = server.slice(server.indexOf('const calendarFastPath ='), server.indexOf('const weatherSourceCache ='));
     assert.match(wiring, /lookup: createNativeCalendarLookup/);

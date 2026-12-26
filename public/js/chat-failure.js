@@ -164,7 +164,8 @@
     // is more honest than claiming the server was unreachable when it answered.
     if (typeof reason === 'string' && /^[a-z0-9_]{3,64}$/.test(reason)) {
       const service = provider ? providerProse(provider) : 'The selected model service';
-      const note = typeof detail === 'string' && detail.trim() ? ' ' + detail.trim().replace(/[.]*$/, '.') : '';
+      const note = arguments.length < 7 && typeof detail === 'string' && detail.trim()
+        ? ' ' + detail.trim().replace(/[.]*$/, '.') : '';
       return 'Sorry, ' + service + ' could not complete that request.' + note + ' (reason: ' + reason + ')';
     }
     // No status at all means fetch itself rejected, so no response ever
