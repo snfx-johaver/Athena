@@ -100,12 +100,9 @@ function parseFrost(line) {
   if (value.event === 'turn_metadata' && context.turn === null) {
     return { kind: 'invalid', source: 'frost' };
   }
-  const elapsedMs = value.event === 'turn_metadata'
-      && (value.elapsedMs === undefined || value.elapsedMs === null)
+  const elapsedMs = value.elapsedMs === undefined || value.elapsedMs === null
     ? null : validMilliseconds(value.elapsedMs);
-  if ((value.event !== 'turn_metadata' && elapsedMs === null)
-      || (value.event === 'turn_metadata' && elapsedMs === null
-        && value.elapsedMs !== undefined && value.elapsedMs !== null)) {
+  if (value.elapsedMs !== undefined && value.elapsedMs !== null && elapsedMs === null) {
     return { kind: 'invalid', source: 'frost' };
   }
 
@@ -385,6 +382,10 @@ function summarize(records, counters = {}) {
     for (const [startName, endName, stage] of DERIVED_INTERVALS) {
       const start = events.get(startName), end = events.get(endName);
       if (!start || !end) continue;
+      if (start.elapsedMs === null || end.elapsedMs === null) {
+        addObservation(groups, context, stage, 'duration', { durationMs: null, status: 'unknown' });
+        continue;
+      }
       const durationMs = end.elapsedMs - start.elapsedMs;
       if (durationMs < 0) {
         ambiguousEvents++;
@@ -531,7 +532,7 @@ function renderReport(summary) {
     '', '## Frost event coverage', '',
     '| Event | Records |', '|---|---:|');
   for (const { event, count } of summary.eventCoverage) lines.push(`| ${event} | ${count} |`);
-  lines.push('', 'No route-duration event is defined in this log schema. A `sessions_spawn` tool timing is only the spawn call, not delegated work completion.',
+  lines.push('', 'Uninstrumented boundaries: request to route; route to model start; delegation start to acceptance; child completion to parent final; and handover to delivery in the same chat/Talk. `sessions_spawn` measures only the tool call, not child completion. No percentiles are reported for these boundaries.',
     '', 'Raw prompts, replies, tool call IDs, arguments, results, model names and other unapproved fields are omitted.');
   return lines.join('\n');
 }
