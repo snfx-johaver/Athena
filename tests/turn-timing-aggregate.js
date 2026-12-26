@@ -312,6 +312,8 @@ function group(summary, stage, category = 'home-state') {
   assert.equal(group(summary, 'talk_delivery_to_audio_response_done').p50Ms, 360);
   const uninstrumented = renderReport(summary).split('\n')
     .find(line => line.startsWith('Uninstrumented boundaries:'));
+  assert.match(uninstrumented, /Talk text-task recovery-to-response completion/);
+  assert.match(uninstrumented, /not evidence of a timeout or failure/);
   assert.match(uninstrumented, /Promise resolution, not final-answer delivery/);
 }
 
