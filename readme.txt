@@ -81,6 +81,10 @@ separate from completed-observation percentiles.
 The report includes routing, model, tool, delegation and final-pass stages when
 their timing fields are available; boundaries without emitted measurements stay
 explicitly uninstrumented rather than receiving inferred durations.
+`task_creation_to_adapter_metadata` is separate from the server
+`request_to_route` timer.
+Holding-to-native-result timing is distinct from legacy handoff delivery
+acknowledgements and is not treated as proof that the final answer reached chat.
 Fast CI runs the workflow/enrollment, offline-denial and deadline controls.
 The complete test:ci-controls command (including duplicate lint/syntax/secrets
 fixtures and cross-spawn contracts) stays enrolled in full Regression.
