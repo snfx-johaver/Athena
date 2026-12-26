@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.144.0](https://github.com/snfx-johaver/Athena/compare/v5.143.1...v5.144.0) (2026-12-26)
+
+
+### Added
+
+* **chat:** keep response language consistent per turn ([#984](https://github.com/snfx-johaver/Athena/issues/984)) ([f3a526d](https://github.com/snfx-johaver/Athena/commit/f3a526d8c2d345182368f9ca7f055e1b6338fc84))
+
 ## [5.143.1](https://github.com/snfx-johaver/Athena/compare/v5.143.0...v5.143.1) (2026-12-26)
 
 
