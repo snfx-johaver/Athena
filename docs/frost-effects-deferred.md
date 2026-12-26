@@ -152,16 +152,22 @@ Review responses expose the server-resolved turn language (`en`, `nl` or
 
 A separate Calendar review and decision endpoint requires the same owner,
 administrator and CSRF controls. It reads the selected account and writable
-calendar, rechecks the exact event and provider revision where applicable,
-and issues a receipt for the server-reconstructed action. An app-only dispatch
-endpoint rechecks that action, consumes the receipt and starts an attempting
-ledger row in the same transaction, then performs the existing conditional
-provider write and readback. A lost response or interruption after that
-transaction leaves an unresolved effect, not an automatic retry. Session
-authority is checked under database locks at claim; the external write cannot
-be atomic with subsequent session revocation. This endpoint does not authorize
-the native bridge. Calendar has no trusted conversation language binding, so
-review language is `null`; no widget consumes these endpoints.
+calendar, rechecks the exact event and provider revision where applicable, and
+reads the authenticated owner's selected native conversation history. The
+receipt binds that conversation ID and the server-resolved turn language
+(`en`, `nl` or `null`); an unavailable history, changed conversation or
+changed language fails closed at decision or dispatch. Ownership of a
+client-selected conversation does not independently prove it is the active
+browser conversation.
+
+The app-only dispatch endpoint is disabled in production. Its synthetic
+test-only admission exercises rechecking the action, atomically consuming its
+receipt and starting an attempting ledger row before conditional provider
+write and readback. A lost response or interruption after that transaction
+leaves an unresolved effect, not an automatic retry. Session authority is
+checked under database locks at claim; the external write cannot be atomic
+with subsequent session revocation. This endpoint does not authorize the
+native bridge. No widget consumes these endpoints.
 
 A future widget integration must display the complete action in the owner's
 turn language and retain the same current HTTP session through consumption.

@@ -503,6 +503,69 @@ async function main() {
     assert.equal(dialog.open, false, 'stopping the widget dismisses settings');
     assert.equal(dom.timers.size, 0);
   });
+  await check('Frost Calendar keeps writes disabled and retires an editor when its conversation changes', async () => {
+    const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+    const dom = fixtureDom(), win = dom.globals.window, doc = dom.document, listeners = {};
+    doc.documentElement = doc.createElement('html'); doc.documentElement.lang = 'en';
+    win.FrostCalendarConfig = require('../public/js/frost/calendarConfig');
+    win.location = { origin: 'http://fixture.invalid' }; win.navigator = { language: 'en' };
+    win.crypto = require('node:crypto').webcrypto;
+    win.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    win.matchMedia = () => ({ matches: false });
+    win.MutationObserver = class { observe() {} disconnect() {} };
+    win.addEventListener = (name, listener) => { listeners[name] = listener; };
+    const create = doc.createElement;
+    doc.createElement = tag => {
+      const element = create(tag);
+      if (tag === 'iframe') element.contentWindow = { postMessage() {} };
+      if (tag === 'dialog') {
+        element.open = false;
+        element.showModal = () => { element.open = true; };
+        element.close = () => { element.open = false; element.fire('close'); };
+      }
+      return element;
+    };
+    const { createCalendarWidget } = dom.load('calendarWidget.js', ['createCalendarWidget']);
+    const entity = calendarEntityId('calendar-one', 'google');
+    let conversation = 'first', writes = 0;
+    const fetch = async (url, init) => {
+      if (url === '/api/communication/accounts') return { ok: true, json: async () => ({ accounts: [] }) };
+      const input = JSON.parse(init.body);
+      if (input.operation !== 'calendars') writes++;
+      return { ok: true, json: async () => ({ source: 'athena-communication-calendar',
+        operation: input.operation, provider: 'google', accountId: input.accountId, complete: true,
+        checkedAt: new Date().toISOString(), calendars: [{ id: 'calendar-one', entityId: entity,
+          name: 'Fixture calendar', canEdit: true }] }) };
+    };
+    const widget = createCalendarWidget({ document: doc, window: win, conversation: () => conversation,
+      randomUUID: () => '00000000-0000-4000-8000-000000000201', fetch });
+    widget.configure({ accountIds: ['personal'], entities: [entity] });
+    doc.body.append(widget.element);
+    widget.start(); await settle();
+    dom.button(widget.element, 'Add event').fire('click'); await settle();
+    const save = [...widget.element.querySelectorAll('button')].find(button => button.textContent === 'Save event');
+    assert.ok(save, widget.element.querySelector('.frost-native-message').textContent);
+    assert.equal(save.disabled, true);
+    const editor = [...widget.element.querySelectorAll('dialog')].find(dialog => dialog.open);
+    assert.ok(editor);
+    editor.querySelector('form').fire('submit'); await settle();
+    assert.equal(writes, 0, 'synthetic submission cannot dispatch a Frost write');
+    conversation = 'second';
+    listeners['snfx:native-conversation-changed']();
+    assert.equal(editor.open, false);
+    assert.equal(writes, 0);
+    widget.stop();
+    const page = createCalendarWidget({ document: doc, window: win, surface: 'page', fetch,
+      randomUUID: () => '00000000-0000-4000-8000-000000000202' });
+    page.configure({ accountIds: ['personal'], entities: [entity] });
+    doc.body.append(page.element);
+    page.start(); await settle();
+    dom.button(page.element, 'Add event').fire('click'); await settle();
+    const pageSave = [...page.element.querySelectorAll('button')].find(button => button.textContent === 'Save event');
+    assert.ok(pageSave);
+    assert.equal(pageSave.disabled, false, 'the authenticated Communication page retains its existing editor');
+    page.stop();
+  });
   await check('Refresh rediscovers partial failures and missing selections without rewriting saved configuration', async () => {
     const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
     const first = calendarEntityId('first'), second = calendarEntityId('second', 'google');

@@ -99,8 +99,8 @@ export function createCalendarWidget(options = {}) {
   views.addEventListener('change', () => changeView(views.value));
   function draft(action) {
     if (!active) return;
-    if (config.accountIds.length) { void editEvent(action); return; }
     if (selected && selected.conversationId !== (options.conversation?.() || '')) selected = null;
+    if (config.accountIds.length) { void editEvent(action); return; }
     if (action !== 'create' && !selected) { notice('Select an event first.'); return; }
     const target = selected ? calendars.find(calendar => calendar.entityId === selected.calendarId) : null;
     const instruction = action === 'create' ? 'Prepare a new calendar event. Ask me for its calendar, title and time.'
@@ -360,6 +360,8 @@ export function createCalendarWidget(options = {}) {
   }
   async function editEvent(action) {
     const token = generation;
+    const conversationId = options.conversation?.() || '';
+    if (options.surface !== 'page' && !conversationId) { notice('⚠', true); return; }
     const target = selected && calendars.find(calendar => calendar.entityId === selected.calendarId);
     if (action !== 'create' && !target?.accountId) { notice('Select an event from a connected account first.'); return; }
     const writable = calendars.filter(calendar => calendar.accountId && calendar.canEdit);
@@ -369,7 +371,8 @@ export function createCalendarWidget(options = {}) {
     try {
       if (action !== 'create') existing = (await request({ operation: 'event', accountId: calendar.accountId,
         calendarId: calendar.id, eventId: selected.eventId })).event;
-      if (!active || token !== generation) return;
+      if (!active || token !== generation
+          || options.surface !== 'page' && conversationId !== (options.conversation?.() || '')) return;
       if (action !== 'create') {
         if (!existing || existing.id !== selected.eventId) throw new Error('The selected event could not be loaded. Refresh before editing.');
         if (!calendar.canEdit || existing.canEdit === false) {
@@ -410,12 +413,15 @@ export function createCalendarWidget(options = {}) {
       const message = node('p', '', 'Review the account, calendar and exact event details before applying this change.');
       message.setAttribute('role', 'status');
       const submit = node('button', '', action === 'delete' ? 'Confirm deletion' : 'Save event'); submit.type = 'submit';
+      if (options.surface !== 'page') { message.textContent = '⚠'; submit.disabled = true; }
       form.append(message, submit); panel.append(dialog);
       eventDialogs.add(dialog);
       dialog.addEventListener('close', () => { eventDialogs.delete(dialog); dialog.remove(); });
       const actionId = (options.randomUUID || (() => globalThis.crypto.randomUUID()))();
       form.addEventListener('submit', async event => {
-        event.preventDefault(); submit.disabled = true;
+        event.preventDefault();
+        if (options.surface !== 'page') return;
+        submit.disabled = true;
         try {
           const destination = calendars.find(entry => entry.entityId === choice.value);
           const instant = value => allDay.checked ? { date: value } : { dateTime: new Date(value).toISOString() };
@@ -500,7 +506,13 @@ export function createCalendarWidget(options = {}) {
       }
     }
   }
+  function conversationChanged() {
+    if (options.surface === 'page') return;
+    selected = null;
+    for (const dialog of eventDialogs) dialog.close();
+  }
   win.addEventListener('message', connectFrame);
+  win.addEventListener('snfx:native-conversation-changed', conversationChanged);
   win.addEventListener('snfx:time-settings', sendConfig);
   const themeObserver = new win.MutationObserver(theme);
   themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode'] });
@@ -543,7 +555,9 @@ export function createCalendarWidget(options = {}) {
     if (options.surface === 'page' && !config.accountIds.length) notice('Choose a connected personal account in Settings.');
     else void discoverCalendars();
   }, stop, clear() { stop(); config = validate({}); renderSettings(); notice('Sign in to load your calendar.'); },
-  destroy() { stop(); themeObserver.disconnect(); win.removeEventListener('message', connectFrame); win.removeEventListener('snfx:time-settings', sendConfig); },
+  destroy() { stop(); themeObserver.disconnect(); win.removeEventListener('message', connectFrame);
+    win.removeEventListener('snfx:native-conversation-changed', conversationChanged);
+    win.removeEventListener('snfx:time-settings', sendConfig); },
   configure(value) {
     if (settingsDialog.open || [...eventDialogs].some(dialog => dialog.open)) return false;
     const next = validate(value || {});

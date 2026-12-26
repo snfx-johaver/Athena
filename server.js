@@ -4096,6 +4096,7 @@ app.use('/api/frost/calendar/approval', requireAuth, verifyCsrfUnsafe, createAdm
 }), require('./lib/frostWidgetCalendarApproval').createFrostWidgetCalendarApprovalRouter({
   service: communicationCalendarService,
   receipts: createFrostWidgetReceipts({ getPool: dal.getPool }),
+  readConversation: nativeConversations.get,
   enabled: () => productModules.isEnabled('communication') && frostEnabledWidgetIds().includes('calendar'),
   onError: details => logger.warn('app', 'Frost Calendar approval failed', details),
 }));
