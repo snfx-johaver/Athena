@@ -6,7 +6,7 @@
         "config": {
           "enabled": true,
           "provider": "twilio",
-          "agentId": "REPLACE_WITH_EXISTING_FROST_AGENT_ID",
+          "agentId": "nexus",
           "sessionScope": "per-call",
           "fromNumber": "${TWILIO_FROM_NUMBER}",
           "twilio": {

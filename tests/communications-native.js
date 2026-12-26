@@ -1105,7 +1105,7 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
     assert.equal(hooks.size, 1);
     assert.equal(hooks.has('message_sending'), false);
     assert.equal(hooks.has('before_tool_call'), false);
-    assert.equal(tools.size, 6);
+    assert.equal(tools.size, 7);
     assert.deepEqual([...tools.keys()].sort(), [...manifest.contracts.tools].sort());
     const sendTool = tools.get('messaging_send');
     assert.equal(typeof sendTool.prepareBeforeToolCallParams, 'function');
@@ -1178,4 +1178,86 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
     await assert.rejects(tools.get('messaging_dashboard').execute('dashboard', {}), /stale-native-invocation/);
     assert.equal(policies[0].evaluate({ toolName: 'signal__reply', params: {} }, f.context).block, true);
   } finally { delete globalThis[secretKey]; }
+});
+
+test('NEXUS messaging consumes its exact approval receipt before source dispatch and never retries unknown delivery', async () => {
+  const { bindNexusMessageTool, createNexusMessageSender } = await load('nexus-send.mjs');
+  const rootKey = 'agent:frost:owner-chat', childKey = 'agent:nexus:fixture-child';
+  const rootEntry = { sessionId: '00000000-0000-4000-8000-000000000031' };
+  const childEntry = { sessionId: '00000000-0000-4000-8000-000000000032', parentSessionKey: rootKey };
+  const getEntry = (agentId, key) => key === childKey && agentId === 'nexus' ? childEntry
+    : key === rootKey && agentId === 'frost' ? rootEntry : undefined;
+  const context = { agentId: 'nexus', sessionKey: childKey, sessionId: childEntry.sessionId,
+    assertInvocationCurrent() {} };
+  const grant = { agentId: 'nexus', signalSend: true, whatsappSend: true,
+    signalRecipients: ['+15555550123'] };
+  const store = { read: () => ({ revision: 'grant-v1', grant }) };
+  const calls = [], id = '00000000-0000-4000-8000-000000000033';
+  let effect;
+  const effects = {
+    async get(key) { calls.push('effect-read'); return effect?.idempotency_key === key ? effect : null; },
+    async settle(key, state, options) {
+      calls.push('settle');
+      effect = { ...effect, idempotency_key: key, state, external_ref: options.externalRef };
+    },
+  };
+  const canonicalOrigin = { conversationId: 'owner-conversation',
+    root: { agentId: 'frost', sessionKey: rootKey, sessionId: rootEntry.sessionId,
+      lifecycleRevision: 'root-generation', runId: 'root-run' },
+    child: { agentId: 'nexus', sessionKey: childKey, sessionId: childEntry.sessionId,
+      lifecycleRevision: 'child-generation', runId: '00000000-0000-4000-8000-000000000034' },
+    toolCallId: 'native-tool-call' };
+  const approvals = {
+    async stage(input) {
+      calls.push('stage');
+      assert.equal(input.tool, 'messaging.send');
+      return { intent: { id, tool: 'messaging.send', action: input.action,
+        origin: canonicalOrigin, brief_hash: 'a'.repeat(64) } };
+    },
+    async status(input) {
+      calls.push('status');
+      assert.equal(input.origin, canonicalOrigin);
+      return { source: 'frost-approval-receipts', id, state: 'approved' };
+    },
+    async claim(input) {
+      calls.push('claim');
+      assert.equal(input.origin, canonicalOrigin);
+      const argsHash = (await load('access.mjs')).effectHash(input.action);
+      effect = { action_id: id, idempotency_key: 'b'.repeat(64), tool: 'messaging.send',
+        state: 'attempting', args_hash: argsHash };
+      return { source: 'frost-approval-receipts', claim: { actionId: id,
+        idempotencyKey: effect.idempotency_key, state: 'attempting', tool: 'messaging.send', argsHash } };
+    },
+  };
+  const sources = {
+    describe: () => ({ hash: 'source-v1' }),
+    async validateDraft() { calls.push('validate'); },
+    async prepare(_source, _draft, _context, _signal, check) {
+      check();
+      calls.push('prepare');
+      return { async dispatch(assertCurrent) {
+        assertCurrent();
+        calls.push('dispatch');
+        return { messageId: 'provider-accepted' };
+      }, async close() { calls.push('close'); } };
+    },
+  };
+  const sender = createNexusMessageSender({ store, effects, approvals, sources, getEntry,
+    waitMs: 100, pollMs: 1 });
+  const input = { channel: 'signal', recipient: '+15555550123', message: 'Fixture message' };
+  const bound = bindNexusMessageTool({ execute: (params, boundContext) => sender.send(boundContext, params) }, context);
+  const hookContext = { agentId: context.agentId, sessionKey: context.sessionKey,
+    sessionId: context.sessionId, runId: '00000000-0000-4000-8000-000000000035' };
+  const prepared = bound.prepareBeforeToolCallParams(input, { toolCallId: 'native-tool-call', hookContext });
+  const finalized = bound.finalizeBeforeToolCallParams(prepared, prepared);
+  const result = await bound.execute('native-tool-call', finalized);
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.retryAllowed, false);
+  assert.deepEqual(calls, ['validate', 'stage', 'status', 'claim', 'effect-read', 'prepare', 'dispatch', 'settle', 'close']);
+  assert.equal(effect.state, 'unknown');
+  await assert.rejects(bound.execute('native-tool-call', finalized), /invocation-required/);
+  assert.equal(calls.filter(call => call === 'dispatch').length, 1);
+  assert.throws(() => bound.prepareBeforeToolCallParams(input, {
+    toolCallId: 'wrong-tool-call', hookContext: { ...hookContext, sessionId: 'retired' },
+  }), /invocation-required/);
 });

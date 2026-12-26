@@ -885,12 +885,15 @@ check('personal mail/calendar declaration belongs to NEXUS without moving other 
   assert.ok(contracts.agents.nexus.tools.openclaw.includes('communication_read'));
   assert.ok(contracts.agents.nexus.tools.openclaw.includes('messaging_send'));
   assert.ok(contracts.agents.nexus.tools.openclaw.includes('frost_call'));
+  assert.ok(contracts.agents.nexus.tools.openclaw.includes('nexus_call'));
+  assert.ok(contracts.agents.nexus.tools.openclaw.includes('nexus_messaging_send'));
   assert.strictEqual(contracts.agents.atlas.tools.openclaw.includes('messaging_send'), false);
   assert.strictEqual(contracts.agents.atlas.operations['message.send'], undefined);
   assert.ok(operationFor('nexus', 'openclaw', 'call.prepare'));
   assert.ok(operationFor('nexus', 'openclaw', 'call.inspect'));
   assert.strictEqual(operationFor('nexus', 'openclaw', 'call.start'), null);
   assert.match(contracts.agents.nexus.decisionBoundary, /effects-ledger receipt/);
+  assert.match(contracts.agents.nexus.decisionBoundary, /only Joris may initiate calls from the Calls widget/);
   const routes = new Map(contracts.agents.frost.handoffs.map(handoff => [handoff.to, handoff.when]));
   assert.match(routes.get('nexus'), /messaging, calls, executive tasks and brief/);
   assert.match(routes.get('atlas'), /research, influence, learning or social drafts/);

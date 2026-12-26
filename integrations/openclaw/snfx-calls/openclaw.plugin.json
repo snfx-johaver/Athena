@@ -6,7 +6,7 @@
   "enabledByDefault": false,
   "activation": { "onStartup": true },
   "contracts": {
-    "tools": ["frost_call"],
+    "tools": ["frost_call", "nexus_call"],
     "gatewayMethodDispatch": ["authenticated-request"]
   },
   "configSchema": {

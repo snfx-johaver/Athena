@@ -204,7 +204,8 @@ export default definePluginEntry({
         requests.fail('call-owner-unavailable', 'Use an authorized call conversation.', 409);
       }
       const session = (await call('sessions.describe', { key: identity.sessionKey, agentId: identity.agentId }))?.session;
-      if (session?.key !== identity.sessionKey || session.sessionId !== identity.sessionId || session.archived) {
+      if (session?.key !== identity.sessionKey || session.sessionId !== identity.sessionId || session.archived
+          || identity.lifecycleRevision && session.lifecycleRevision !== identity.lifecycleRevision) {
         requests.fail('call-session-retired', 'This native conversation changed. Reopen its current call brief.', 409);
       }
     }
@@ -287,12 +288,17 @@ export default definePluginEntry({
       };
       try {
         assertCurrent();
-        if (!params || Object.keys(params).some(key => !['identity', 'operation', 'request', 'id', 'revision', 'message', 'carrierVerifiedEnded', 'records', 'confirmLocalRemoval'].includes(key))
+        if (!params || Object.keys(params).some(key => !['identity', 'operation', 'request', 'id', 'revision', 'message',
+          'carrierVerifiedEnded', 'records', 'confirmLocalRemoval', 'approvalClaim'].includes(key))
             || !['prepare', 'start', 'snapshot', 'detail', 'end', 'steer', 'reconcile', 'remove-local'].includes(params.operation)) {
           requests.fail('invalid-call-operation', 'Choose a supported call operation.');
         }
         if (params.operation === 'start' && voiceConfig().agentId === 'nexus') {
           requests.fail('call-report-binding-unavailable', 'NEXUS calls are held until exact requester-generation delivery is supported.', 409);
+        }
+        if (params.operation === 'start' && (!params.approvalClaim || typeof params.approvalClaim !== 'object'
+            || Array.isArray(params.approvalClaim) || params.approvalClaim.origin?.kind !== 'calls-widget')) {
+          requests.fail('call-approval-receipt-required', 'The owner-approved call receipt is required.', 409);
         }
         await checkIdentity(params.identity || {});
         assertCurrent();
@@ -302,7 +308,7 @@ export default definePluginEntry({
         if (operation === 'remove-local' && params.confirmLocalRemoval !== true) requests.fail('call-removal-confirmation-required', 'Confirm removal of these local Athena records only.');
         const result = operation === 'remove-local' ? await engine.removeLocal(params.records, identity)
           : operation === 'prepare' ? await engine.prepare(params.request, identity)
-          : operation === 'start' ? await engine.start(params.id, params.revision, identity)
+          : operation === 'start' ? await engine.start(params.id, params.revision, identity, params.approvalClaim)
             : operation === 'end' ? await engine.end(params.id, identity)
               : operation === 'steer' ? await engine.steer(params.id, params.message, identity)
                 : operation === 'reconcile' ? await engine.reconcile(params.id, params.revision, identity)
@@ -314,12 +320,13 @@ export default definePluginEntry({
         options.respond(false, undefined, { code: 'UNAVAILABLE', message: error.code || 'native-call-unavailable' });
       }
     }, { scope: 'operator.write' });
-    api.registerTool({ contextVersion: 2, create: context => ({
-      name: 'frost_call', description: 'Prepare a reviewed telephone call in the existing Frost Calls widget, or inspect recent calls. '
+    const callTool = (context, name) => ({
+      name, description: 'Prepare a reviewed telephone call in the existing Calls widget, or inspect recent calls. '
         + 'Use only explicitly supplied/authorized profile facts. Resolve the real business and E.164 number with existing tools; '
         + 'ask for missing consequential details, not harmless conversational choices. Never invent booking dates or identity. '
-        + 'Prepare first and return the compact brief and approval boundaries. This tool cannot start a call; '
-        + 'leave the reviewed brief for the user in the Calls widget. Never retry an unconfirmed dial or bypass the lane with voice_call or CLI. '
+        + 'Prepare first and return the compact brief and approval boundaries. Briefs belong to this native conversation; '
+        + 'do not claim a brief appears in another conversation. This tool cannot start a call; '
+        + 'only the owner can start it from the Calls widget. Never retry an unconfirmed dial or bypass the lane with voice_call or CLI. '
         + requests.POLICY,
       parameters: { type: 'object', additionalProperties: false, required: ['operation'], properties: {
         operation: { type: 'string', enum: ['prepare', 'snapshot'] }, request: requests.requestSchema,
@@ -327,6 +334,9 @@ export default definePluginEntry({
       async execute(_id, input, signal) {
         signal?.throwIfAborted();
         context.assertInvocationCurrent();
+        if (name === 'nexus_call' && context.agentId !== 'nexus') {
+          requests.fail('call-owner-unavailable', 'Use an authorized NEXUS call conversation.', 409);
+        }
         if (!input || !['prepare', 'snapshot'].includes(input.operation)
             || Object.keys(input).some(key => !['operation', 'request'].includes(key))
             || input.operation === 'snapshot' && Object.hasOwn(input, 'request')) {
@@ -349,6 +359,10 @@ export default definePluginEntry({
         const receipt = { source: 'frost-calls', ...result };
         return { structuredContent: receipt, content: [{ type: 'text', text: JSON.stringify(receipt) }] };
       },
-    }) }, { optional: true, names: ['frost_call'] });
+    });
+    api.registerTool({ contextVersion: 2, create: context => callTool(context, 'frost_call') },
+      { optional: true, names: ['frost_call'] });
+    api.registerTool({ contextVersion: 2, create: context => callTool(context, 'nexus_call') },
+      { optional: true, names: ['nexus_call'] });
   },
 });
