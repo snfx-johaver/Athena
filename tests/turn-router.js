@@ -70,6 +70,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     aiLimiter() {}, requireAuth() {}, AbortController, AbortSignal, crypto,
     DIRECT_CHAT_TIMEOUT_MS: 1000, KEEPER_RECALL_TURN_TIMEOUT_MS: 1000,
     classifyTurn, handleFastPath: wiredHandle,
+    ...require('../lib/responseLanguage'),
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
     shouldRecall: () => false, safeRecallDiagnostic: () => null,
     bindClientAbandonment: () => () => {},
@@ -78,7 +79,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     setExecutionVisibilityHeaders(res, value) { res.visibility = value; },
     startStreamingAiResponse() {}, mcpContentChunk: text => `answer:${text}\n`,
     executionVisibility: () => ({}), getGatewayEnv: () => ({}),
-    async runOpenclawConversation() { nativeCalls++; return { ok: true, text: 'Frost response' }; },
+    async runOpenclawConversation() { nativeCalls++; return { ok: true, text: 'The requested action is complete.' }; },
   });
   async function chatTurn(text) {
     const req = { body: { messages: [{ role: 'user', content: text }] }, app: { locals: {} } };
@@ -103,12 +104,12 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     assert.match(response.output, /"terminalOutcome":"success"/);
     assert.equal(nativeCalls, 0, text);
   }
-  assert.match((await chatTurn(compound)).output, /Frost response/);
+  assert.match((await chatTurn(compound)).output, /The requested action is complete/);
   assert.equal(nativeCalls, 1, 'a combined request remains on the agent path');
   settings = { siteTimeZone: 'Invalid/Zone' };
   const invalidClock = await chatTurn('What time is it?');
   assert.equal(invalidClock.statusCode, 503);
-  assert.equal(invalidClock.body.error, 'Fast-path response unavailable');
+  assert.equal(invalidClock.body.error, 'The fast response is unavailable.');
   assert.equal(nativeCalls, 1, 'invalid clock settings do not dispatch a native turn');
   console.log('turn-router: PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -464,11 +464,21 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       });
       const deltas = [];
       const onLifecycleEvent = event => { if (event.type === 'runtime.answer_delta') deltas.push(event); };
-      const result = voice ? await runConversation({
-        ...f.options, agentId, sessionId: 'official-fixture', reservedRunId: 'reserved-run',
-        messages: [{ role: 'user', content: 'Check the number of trailing zeros.' }], onLifecycleEvent,
-      }, { sessionKeyFor, readAgentConfig: () => ({ configured: true, password: 'fixture' }) })
-        : await f.run(onLifecycleEvent);
+      const timing = [];
+      const originalLog = console.log;
+      console.log = (prefix, payload) => {
+        if (prefix === '[Frost] latency') timing.push(JSON.parse(payload));
+      };
+      let result;
+      try {
+        result = voice ? await runConversation({
+          ...f.options, agentId, sessionId: 'official-fixture', reservedRunId: 'reserved-run',
+          messages: [{ role: 'user', content: 'Check the number of trailing zeros.' }], onLifecycleEvent,
+        }, { sessionKeyFor, readAgentConfig: () => ({ configured: true, password: 'fixture' }) })
+          : await f.run(onLifecycleEvent);
+      } finally {
+        console.log = originalLog;
+      }
       assert.equal(result.ok, true, agentId);
       assert.equal(result.text, text);
       assert.equal(result.nativeOutcome.evidenceSource, 'stock-requester-completion');
@@ -476,6 +486,15 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(result.nativeOutcome.continuationRunId, 'requester-continuation');
       assert.ok(deltas.some(event => event.replace === true && event.text === text));
       assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+      const observed = timing.filter(row => row.event === 'delegation_child_completion_observed');
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0].turn, 'reserved-run');
+      assert.equal(observed[0].callId, 'fixture-call');
+      assert.equal(observed[0].tool, 'sessions_spawn');
+      assert.equal(observed[0].status, 'observed');
+      assert.equal(observed[0].boundaryKind, 'native_child_completion_observed_in_settled_continuation');
+      assert(Number.isInteger(observed[0].elapsedMs) && observed[0].elapsedMs >= 0);
+      assert.doesNotMatch(JSON.stringify(observed), /child-run|native-child|requester-continuation/);
     }
   });
   await check('delegated reply recovery rejects missing, hidden and foreign terminal receipts', async () => {
@@ -492,10 +511,19 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
         terminalOutcome: ({ runId }) => runId === 'reserved-run'
           ? { runId, status: 'ok', yielded: true } : terminalOutcome,
         spawnResult: { status: 'accepted', runId: 'child-run', childSessionKey: 'native-child' } });
-      const result = await f.run();
+      const timing = [];
+      const originalLog = console.log;
+      console.log = (prefix, payload) => {
+        if (prefix === '[Frost] latency') timing.push(JSON.parse(payload));
+      };
+      let result;
+      try { result = await f.run(); }
+      finally { console.log = originalLog; }
       assert.equal(result.ok, false, mutation);
       assert.equal(result.code, 'native_continuation_unavailable', mutation);
       assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1, mutation);
+      assert(!timing.some(row => row.event === 'delegation_child_completion_observed'),
+        'unverified continuation does not report child completion');
     }
   });
   await check('a spawn start or rejected spawn does not invalidate an ordinary native final reply', async () => {
