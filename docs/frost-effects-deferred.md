@@ -167,28 +167,28 @@ this is not server-attested active context and does not detect every new turn.
 
 The Frost Calendar editor displays localized fields only when an authenticated
 owner history yields a known language and stable turn ID. Its save and delete
-submissions remain disabled. For Microsoft create and qualified update only, it
-can display the action and provider request and record a one-use approval.
-When the server advertises execution as available, the owner can explicitly
-confirm and apply that exact reviewed action; the widget sends its receipt and
-bound provenance once and reports an unconfirmed outcome without retrying.
-Production dispatch remains disabled, so the existing approval-only review
-discards its receipt. Execution availability is bound into the receipt: an
-approval-only decision cannot later be upgraded into permission to dispatch.
-An uncertain decision is not automatically repeated.
+submissions remain disabled. An executable review requires a privately
+configured exact account ID, calendar ID and calendar name, the test event's
+exact title, and Microsoft create or a nonrecurring single-instance update
+with no attendees. Ineligible reviews offer no approval control and the
+decision endpoint refuses to issue a receipt. The optional target values are
+`FROST_OWNER_TEST_CALENDAR_ACCOUNT_ID`, `FROST_OWNER_TEST_CALENDAR_ID`, and
+`FROST_OWNER_TEST_CALENDAR_NAME`; no instance values belong in source or logs.
+**Production widget dispatch remains disabled even when these values are
+configured.** In isolated tests, an executable review can issue a one-use
+receipt and dispatch the bound action once; an uncertain outcome is not
+retried automatically.
 The ordinary event projection can omit attendees beyond its limit or without an
 identity. For Google event changes, the owner-only review source instead keeps
 the complete provider event response and, for an occurrence, its separately
 read series master. Missing participant identities, provider-reported omitted
 attendees, incomplete recurrence data and series-wide changes are rejected.
 Microsoft create and update reviews include the exact planned Graph method,
-path and body, as well as the effect that updating may notify attendees and
-replaces the body and locations. Existing-event review admits only a
-single-instance event with visible identified attendees, a verified organizer,
-no attachments and no online meeting. Hidden attendees, unknown fields,
-recurring events and Microsoft delete remain blocked. Apple event changes
-remain blocked. Graph update can remove an online meeting blob or replace
-other locations; it can also notify attendees. See
+path and body. Existing-event review requires a single-instance event with a
+verified organizer, no attachments and no online meeting; the executable test
+subset additionally requires an explicitly empty attendee list and no
+recurrence. Microsoft delete and Apple event changes remain blocked. Graph
+update replaces the body and locations. See
 [Microsoft's update contract](https://learn.microsoft.com/en-us/graph/api/event-update?view=graph-rest-1.0).
 Provider reads are not an atomic snapshot. Microsoft review labels and effect
 descriptions are localized; original event and request data are shown as
@@ -209,9 +209,15 @@ turn does not itself revoke an already issued owner decision. This endpoint
 does not authorize the native bridge. Widget dispatch is exercised only with
 test-only admission and a disposable provider, not in production.
 
+Each Calendar claim also locks a durable row for the owner and Calendar action
+type in the receipt/effect transaction. A previous intended, attempting or
+unknown action blocks a different Calendar action until independently resolved;
+the database transaction is not held across provider I/O.
+
 Before enabling production widget dispatch, the complete user-facing flow must
-use the owner's turn language and retain the same current HTTP session through
-consumption.
+use the owner's turn language. The surrounding shell and stock renderer do not
+yet meet that requirement. The owner confirmation control is not activated by
+automated tests, so its real end-to-end behavior remains unverified.
 The native Calls dispatch and Communication bridges do not carry that session
 authority, and a generation check at review is not an atomic dispatch or
 report-delivery guarantee. Do not pass an HTTP session ID through a bridge or

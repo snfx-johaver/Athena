@@ -32,7 +32,7 @@ async function main() {
     }
     for (const table of ['social_users', 'reader_feeds', 'reader_entries', 'reader_editions', 'reader_books', 'reader_book_notes', 'blog_posts', 'user_sessions', 'admin_users', 'audit_log', 'instance_settings',
       'admin_account_security', 'admin_passkeys', 'admin_auth_challenges', 'admin_access_tokens', 'system_access_tokens',
-      'frost_effect_approval_receipts']) {
+      'frost_effect_approval_receipts', 'frost_widget_receipts', 'frost_widget_effect_locks']) {
       const { rows } = await db.query('SELECT to_regclass($1)::text AS name', [table]);
       assert.equal(rows[0].name, table, `Migration did not create ${table}`);
     }

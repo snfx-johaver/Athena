@@ -2172,6 +2172,7 @@ snfx-online/
     frost-onboarding.js      Selected-job receipts, no-replay, shared locks and browser rejecting controls
     frost-hologram.js        Shared hologram rendering
     frost-effects.js         Effects ledger crash recovery, reconciliation and no-blind-retry controls
+    frost-widget-calendar-policy.js Owner test Calendar policy and transactional lock controls
     frost-native-entry.js   Native chat and voice admission
     frost-calendar.js       Calendar reads, settings, native commands and selection lifecycle
     frost-rebuild.js        Native guidance and staging

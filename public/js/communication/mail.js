@@ -1,5 +1,5 @@
 import { widgetIcon, widgetIconButton } from '../frost/widgetIcons.js?v=7';
-import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=4';
+import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=5';
 import { providerIcon } from './providerIcon.js?v=1';
 
 const MAX_FILES = 2 * 1024 * 1024;

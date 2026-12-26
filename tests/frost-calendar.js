@@ -556,8 +556,7 @@ async function main() {
     assert.equal(save.disabled, true);
     const editor = [...widget.element.querySelectorAll('dialog')].find(dialog => dialog.open);
     assert.ok(editor);
-    editor.querySelector('form').fire('submit'); await settle();
-    assert.equal(writes, 0, 'synthetic submission cannot dispatch a Frost write');
+    assert.equal(writes, 0, 'opening the held editor cannot dispatch a Frost write');
     conversation = '00000000-0000-4000-8000-000000000102';
     viewGeneration++;
     listeners['snfx:native-conversation-changed']();
@@ -570,7 +569,7 @@ async function main() {
     assert.equal(dutchSave.disabled, true);
     const dutchEditor = [...widget.element.querySelectorAll('dialog')].find(dialog => dialog.open);
     assert.equal(dutchEditor.getAttribute('aria-label'), 'Afspraak bewerken');
-    assert.match(dutchEditor.textContent, /Agendawijzigingen zijn niet beschikbaar/);
+    assert.match(dutchEditor.textContent, /Agendawijzigingen vereisen een controle/);
     listeners['snfx:native-conversation-changed']();
     language = null;
     dom.button(widget.element, 'Add event').fire('click'); await settle();
@@ -600,7 +599,7 @@ async function main() {
     assert.equal(pageSave.disabled, false, 'the authenticated Communication page retains its existing editor');
     page.stop();
   });
-  await check('Microsoft widget reviews exact actions and records one decision without dispatch', async () => {
+  await check('Microsoft widget reviews exact actions without activating owner confirmation', async () => {
     const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
     const { createCommunicationCalendarService } = require('../lib/communicationCalendar');
     const planner = createCommunicationCalendarService({ accounts: {} });
@@ -628,8 +627,7 @@ async function main() {
       const conversation = '00000000-0000-4000-8000-000000000101', turnRef = 'a'.repeat(64);
       const entity = calendarEntityId('calendar-one', 'microsoft', 'personal');
       let generation = 1, mismatch = false, oversized = false, wrongRevision = false;
-      let failDecision = false, delayReview = false, releaseReview, executionAvailable = false, failDispatch = false;
-      let mismatchDecisionMode = false;
+      let delayReview = false, releaseReview, executionAvailable = false;
       const currentEvent = { id: 'event-one', revision: 'W/"revision-one"', canEdit: true,
         summary: 'Existing fixture', location: '', description: '',
         start: { dateTime: '2027-01-01T10:00:00Z' }, end: { dateTime: '2027-01-01T11:00:00Z' } };
@@ -655,11 +653,9 @@ async function main() {
               mutationScope: 'event', ...(input.operation === 'update' ? { event: currentEvent } : {}),
               write } }) };
         }
-        if (url.endsWith('/approval/decision')) return { ok: !failDecision,
-          json: async () => ({ receipt: { id: 'synthetic' },
-            receiptExecutionAvailable: mismatchDecisionMode ? !executionAvailable : executionAvailable }) };
-        if (url.endsWith('/approval/dispatch')) return { ok: !failDispatch,
-          json: async () => ({ source: 'frost-widget-calendar', result: { verified: true } }) };
+        if (url.endsWith('/approval/decision') || url.endsWith('/approval/dispatch')) {
+          assert.fail('The owner action must not be simulated by this fixture');
+        }
         if (input.operation === 'event') return { ok: true, json: async () => ({ source: 'athena-communication-calendar',
           operation: 'event', provider: 'microsoft', accountId: input.accountId, complete: true,
           checkedAt: new Date().toISOString(), event: currentEvent }) };
@@ -684,35 +680,26 @@ async function main() {
       const find = (root, text) => [...root.querySelectorAll('button')].find(button => button.textContent === text);
       const inspect = language === 'en' ? 'Review Microsoft change' : 'Microsoft-wijziging bekijken';
       const decision = language === 'en' ? 'Record approval only' : 'Alleen goedkeuring vastleggen';
+      const apply = language === 'en' ? 'Confirm and apply change' : 'Wijziging bevestigen en uitvoeren';
       let { dialog, form, inputs } = await open();
       assert.equal(dialog.querySelector('header').getAttribute('aria-label'), language === 'en'
         ? 'Move window. Use Alt and arrow keys.' : 'Venster verplaatsen. Gebruik Alt en de pijltjestoetsen.');
       find(dialog, inspect).fire('click'); await settle();
-      assert.ok(find(dialog, decision));
+      assert.equal(find(dialog, decision), undefined);
+      assert.equal(find(dialog, apply), undefined, 'an unavailable action has no confirmation control');
       assert.equal(find(dialog, language === 'en' ? 'Alleen goedkeuring vastleggen' : 'Record approval only'), undefined);
       assert.match(dialog.textContent, /<script>fixture<\/script>/);
       assert.equal(dialog.querySelector('script'), null, 'provider text is never interpreted as HTML');
-      assert.match(dialog.textContent, language === 'en' ? /will not apply the change/ : /wijziging wordt niet uitgevoerd/);
-      const approve = find(dialog, decision);
-      approve.fire('click'); approve.fire('click'); await settle();
-      assert.equal(calls.filter(call => call.url.endsWith('/decision')).length, 1);
-      assert.match(dialog.textContent, language === 'en' ? /Approval recorded/ : /Goedkeuring vastgelegd/);
-      assert.equal(find(dialog, decision), undefined);
+      assert.match(dialog.textContent, language === 'en' ? /cannot be approved/ : /niet worden goedgekeurd/);
       assert.equal(calls.some(call => call.url.endsWith('/dispatch')), false);
-      find(dialog, inspect).fire('click'); await settle();
-      assert.ok(find(dialog, decision));
       inputs[0].value = 'Changed'; form.fire('input');
-      assert.equal(find(dialog, decision), undefined, 'editing retires the displayed review');
+      assert.equal(dialog.querySelector('dl'), null, 'editing retires the displayed review');
       mismatch = true; find(dialog, inspect).fire('click'); await settle();
       assert.equal(find(dialog, decision), undefined, 'a changed owner turn cannot be approved');
       mismatch = false; oversized = true; find(dialog, inspect).fire('click'); await settle();
       assert.equal(find(dialog, decision), undefined, 'oversized provider data cannot be silently truncated');
       oversized = false;
-      failDecision = true; find(dialog, inspect).fire('click'); await settle();
-      const uncertain = find(dialog, decision); uncertain.fire('click'); uncertain.fire('click'); await settle();
-      assert.equal(calls.filter(call => call.url.endsWith('/decision')).length, 2);
-      assert.equal(find(dialog, decision), undefined, 'an uncertain decision is not retried');
-      dialog.close(); failDecision = false;
+      dialog.close();
       const frame = widget.element.querySelector('iframe'), port = { postMessage() {}, close() {} };
       listeners.message({ source: frame.contentWindow, origin: 'null',
         data: { channel: 'frost-calendar', nonce: frame.src.split('#')[1] }, ports: [port] });
@@ -723,12 +710,10 @@ async function main() {
       assert.equal(find(dialog, decision), undefined, 'a changed conditional revision cannot be approved');
       wrongRevision = false;
       find(dialog, inspect).fire('click'); await settle();
-      assert.ok(find(dialog, decision), 'the qualified update is reviewable');
+      assert.equal(find(dialog, decision), undefined, 'an unavailable update cannot be approved');
       assert.match(dialog.textContent, /event-one/);
       assert.match(dialog.textContent, language === 'en' ? /may notify attendees/ : /kan deelnemers informeren/);
       assert.match(dialog.textContent, /If-Match/);
-      find(dialog, decision).fire('click'); await settle();
-      assert.equal(calls.filter(call => call.url.endsWith('/decision')).length, 3);
       dialog.close(); delayReview = true;
       ({ dialog } = await open()); find(dialog, inspect).fire('click'); await settle();
       assert.equal(typeof releaseReview, 'function');
@@ -739,35 +724,9 @@ async function main() {
       assert.equal(calls.some(call => call.url.endsWith('/dispatch')), false);
       delayReview = false; executionAvailable = true;
       ({ dialog } = await open()); find(dialog, inspect).fire('click'); await settle();
-      const apply = language === 'en' ? 'Confirm and apply change' : 'Wijziging bevestigen en uitvoeren';
       assert.ok(find(dialog, apply));
       assert.match(dialog.textContent, language === 'en' ? /will apply this exact change/ : /deze exacte wijziging/);
-      find(dialog, apply).fire('click'); find(dialog, apply).fire('click'); await settle();
-      const dispatches = calls.filter(call => call.url.endsWith('/dispatch'));
-      assert.equal(dispatches.length, 1, 'one owner decision dispatches only once');
-      assert.equal(dispatches[0].input.actionId, '00000000-0000-4000-8000-000000000203');
-      assert.equal(dispatches[0].input.origin.execution, true);
-      assert.equal(dispatches[0].input.origin.conversationId, conversation);
-      assert.equal(dispatches[0].input.receipt.id, 'synthetic');
-      const lastReviewed = calls.filter(call => call.url.endsWith('/review')).at(-1).input;
-      assert.deepEqual({ ...dispatches[0].input, actionId: undefined, origin: undefined, receipt: undefined },
-        { ...lastReviewed, actionId: undefined, origin: undefined, receipt: undefined });
-      assert.match(dialog.textContent, language === 'en' ? /calendar change was confirmed/ : /agendawijziging is bevestigd/);
-      assert.equal(find(dialog, inspect).disabled, true);
-      dialog.close();
-      mismatchDecisionMode = true;
-      ({ dialog } = await open()); find(dialog, inspect).fire('click'); await settle();
-      find(dialog, apply).fire('click'); await settle();
-      assert.equal(calls.filter(call => call.url.endsWith('/dispatch')).length, 1,
-        'a changed execution capability cannot dispatch');
-      dialog.close(); mismatchDecisionMode = false;
-      failDispatch = true;
-      ({ dialog } = await open()); find(dialog, inspect).fire('click'); await settle();
-      find(dialog, apply).fire('click'); await settle();
-      assert.match(dialog.textContent, language === 'en' ? /Check the calendar before trying again/ : /Controleer de agenda voordat je het opnieuw probeert/);
-      assert.equal(find(dialog, inspect).disabled, true);
-      find(dialog, inspect).fire('click'); await settle();
-      assert.equal(calls.filter(call => call.url.endsWith('/dispatch')).length, 2, 'uncertain dispatch is not retried');
+      assert.equal(calls.some(call => /\/(?:decision|dispatch)$/.test(call.url)), false);
       widget.stop();
     }
   });

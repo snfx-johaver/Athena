@@ -15,15 +15,13 @@ const editorCopy = {
     close: 'Close event editor', calendar: 'Calendar', title: 'Title', allDay: 'All day',
     start: 'Start', end: 'End (exclusive for all-day events)', location: 'Location', notes: 'Notes',
     review: 'Review the account, calendar and exact event details before applying this change.',
-    held: 'Calendar changes are unavailable. A review can record approval only.',
+    held: 'Calendar changes require review and are limited to the configured owner test.',
     delete: 'Confirm deletion', save: 'Save event',
     inspect: 'Review Microsoft change', inspectTitle: 'Review this exact change',
     unsupported: 'Only Microsoft event creation and eligible single-event updates can be reviewed here.',
     reviewFailed: 'The change could not be reviewed. Check the fields or reload.',
-    decision: 'Record approval only', decisionPending: 'Recording approval…',
-    decided: 'Approval recorded. The calendar was not changed; this approval cannot be used to apply it.',
     decisionUncertain: 'Approval could not be confirmed. Review again before another attempt; no change was sent.',
-    heldReview: 'This records approval only. It will not apply the change.',
+    heldReview: 'This change is unavailable and cannot be approved here.',
     apply: 'Confirm and apply change', applying: 'Applying the approved change…',
     applyReview: 'Confirming will apply this exact change to the calendar.',
     applied: 'The calendar change was confirmed.',
@@ -48,15 +46,13 @@ const editorCopy = {
     close: 'Agenda-editor sluiten', calendar: 'Agenda', title: 'Titel', allDay: 'Hele dag',
     start: 'Begin', end: 'Einde (exclusief bij afspraken voor de hele dag)', location: 'Locatie', notes: 'Notities',
     review: 'Controleer het account, de agenda en de volledige afspraak voordat je deze wijzigt.',
-    held: 'Agendawijzigingen zijn niet beschikbaar. Een beoordeling kan alleen goedkeuring vastleggen.',
+    held: 'Agendawijzigingen vereisen een controle en zijn beperkt tot de ingestelde eigenaarstest.',
     delete: 'Verwijdering bevestigen', save: 'Afspraak opslaan',
     inspect: 'Microsoft-wijziging bekijken', inspectTitle: 'Deze exacte wijziging bekijken',
     unsupported: 'Hier kunnen alleen nieuwe Microsoft-afspraken en geschikte losse afspraken worden beoordeeld.',
     reviewFailed: 'De wijziging kon niet worden beoordeeld. Controleer de velden of laad opnieuw.',
-    decision: 'Alleen goedkeuring vastleggen', decisionPending: 'Goedkeuring vastleggen…',
-    decided: 'Goedkeuring vastgelegd. De agenda is niet gewijzigd; deze goedkeuring kan de wijziging niet uitvoeren.',
     decisionUncertain: 'Goedkeuring kon niet worden bevestigd. Beoordeel opnieuw voordat je het weer probeert; er is niets gewijzigd.',
-    heldReview: 'Hiermee wordt alleen goedkeuring vastgelegd. De wijziging wordt niet uitgevoerd.',
+    heldReview: 'Deze wijziging is niet beschikbaar en kan hier niet worden goedgekeurd.',
     apply: 'Wijziging bevestigen en uitvoeren', applying: 'Goedgekeurde wijziging uitvoeren…',
     applyReview: 'Na bevestiging wordt deze exacte wijziging in de agenda uitgevoerd.',
     applied: 'De agendawijziging is bevestigd.',
@@ -590,7 +586,6 @@ export function createCalendarWidget(options = {}) {
             add(copy.calendarId, args.calendarId); add(copy.eventId, args.eventId);
             add(copy.revision, args.revision); add(copy.actionId, result.action.actionId);
             const executable = result.receiptExecutionAvailable;
-            const approve = node('button', '', executable ? copy.apply : copy.decision); approve.type = 'button';
             const proposed = node('dl');
             const addProposed = (label, value) => {
               const detail = node('dd', '', value || copy.none); detail.style.whiteSpace = 'pre-wrap';
@@ -609,6 +604,8 @@ export function createCalendarWidget(options = {}) {
               node('p', '', executable ? copy.applyReview : copy.heldReview));
             message.textContent = executable ? copy.review : copy.held;
             if (update) reviewArea.append(node('p', '', copy.updateEffects));
+            if (!executable) return;
+            const approve = node('button', '', copy.apply); approve.type = 'button';
             reviewArea.append(approve);
             approve.addEventListener('click', async () => {
               if (!current() || !dialog.open || pending || revision !== revisionAtStart) return;
@@ -616,24 +613,20 @@ export function createCalendarWidget(options = {}) {
               catch { invalidate(); return; }
               pending = true; approve.disabled = true; reviewButton.disabled = true;
               for (const element of [choice, summary, allDay, start, end, location, description]) element.disabled = true;
-              message.textContent = executable ? copy.applying : copy.decisionPending;
+              message.textContent = copy.applying;
               try {
                 const decision = await approvalRequest('decision', { reviewId: result.reviewId });
                 if (!current() || !dialog.open || revision !== revisionAtStart) return;
                 if (decision?.receiptExecutionAvailable !== executable || !decision.receipt) throw new Error('Decision unavailable');
-                if (!executable) {
-                  reviewArea.replaceChildren(); message.textContent = copy.decided;
-                } else {
-                  dispatchAttempted = true;
-                  const dispatched = await approvalRequest('dispatch', {
-                    ...input, conversationId, actionId: result.action.actionId, origin, receipt: decision.receipt,
-                  });
-                  if (!current() || !dialog.open) return;
-                  if (dispatched?.source !== 'frost-widget-calendar' || dispatched.result?.verified !== true) {
-                    throw new Error('Dispatch unconfirmed');
-                  }
-                  reviewArea.replaceChildren(); message.textContent = copy.applied;
+                dispatchAttempted = true;
+                const dispatched = await approvalRequest('dispatch', {
+                  ...input, conversationId, actionId: result.action.actionId, origin, receipt: decision.receipt,
+                });
+                if (!current() || !dialog.open) return;
+                if (dispatched?.source !== 'frost-widget-calendar' || dispatched.result?.verified !== true) {
+                  throw new Error('Dispatch unconfirmed');
                 }
+                reviewArea.replaceChildren(); message.textContent = copy.applied;
               } catch {
                 if (current() && dialog.open) {
                   reviewArea.replaceChildren(); message.textContent = dispatchAttempted ? copy.applyUncertain : copy.decisionUncertain;

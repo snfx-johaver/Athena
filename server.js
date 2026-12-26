@@ -4098,6 +4098,8 @@ app.use('/api/frost/calendar/approval', requireAuth, verifyCsrfUnsafe, createAdm
   receipts: createFrostWidgetReceipts({ getPool: dal.getPool }),
   readConversation: nativeConversations.get,
   enabled: () => productModules.isEnabled('communication') && frostEnabledWidgetIds().includes('calendar'),
+  ownerTestTarget: () => ({ accountId: process.env.FROST_OWNER_TEST_CALENDAR_ACCOUNT_ID,
+    calendarId: process.env.FROST_OWNER_TEST_CALENDAR_ID, name: process.env.FROST_OWNER_TEST_CALENDAR_NAME }),
   onError: details => logger.warn('app', 'Frost Calendar approval failed', details),
 }));
 const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({
