@@ -11,6 +11,7 @@ import { bindMessagingSendTool, createMessagingSender, createMessagingEffects } 
 import { createMessagingSources } from './sources.mjs';
 import { createMessagingReadiness } from './readiness.mjs';
 import { createMessagingPromptHook } from './prompt.mjs';
+import { bindNexusMessageTool, createNexusApprovalEffects, createNexusMessageSender } from './nexus-send.mjs';
 import guidance from './guidance.cjs';
 
 export default definePluginEntry({
@@ -30,15 +31,21 @@ export default definePluginEntry({
     const effectsBaseUrl = api.pluginConfig?.effectsBaseUrl || process.env.ATHENA_EFFECTS_BASE_URL;
     const effectsBearer = api.pluginConfig?.effectsBearer || process.env.ATHENA_MESSAGING_EFFECTS_BEARER;
     const effects = createMessagingEffects({ baseUrl: effectsBaseUrl, bearer: effectsBearer });
+    const messagingSources = createMessagingSources({ api, getEntry, origin: sessionDeliveryOrigin, isSignalSource,
+      channel: sessionDeliveryChannel, getConfig: getRuntimeConfig, resolveSendPolicy });
     const send = createMessagingSender({ store, effects, getEntry, normalizeChannel: normalizeChannelId,
-      sources: createMessagingSources({ api, getEntry, origin: sessionDeliveryOrigin, isSignalSource,
-        channel: sessionDeliveryChannel, getConfig: getRuntimeConfig, resolveSendPolicy }) });
+      sources: messagingSources });
+    const nexusApprovalEffects = createNexusApprovalEffects({ baseUrl: effectsBaseUrl, bearer: effectsBearer });
+    const nexusSend = createNexusMessageSender({ store, effects, sources: messagingSources, getEntry,
+      approvals: nexusApprovalEffects });
     if (typeof api.registerTrustedToolPolicy !== 'function') fail('trusted-message-policy-runtime-required');
     api.registerTrustedToolPolicy({ id: 'private-communications-draft-approval',
       description: 'Deny messaging writes until the app approval receipt is available.',
       evaluate: (event, context) => event.toolName === 'messaging_send'
         ? { block: true, blockReason: 'message-app-approval-receipt-required' }
-        : send.evaluate(event, context) });
+        : event.toolName === 'nexus_messaging_send'
+          ? context?.agentId === 'nexus' ? undefined : { block: true, blockReason: 'nexus-agent-only' }
+          : send.evaluate(event, context) });
     api.on('before_prompt_build', createMessagingPromptHook({ store, getEntry, logger: api.logger }));
     api.registerTool({ contextVersion: 2, create: context => ({
       name: 'messaging_dashboard',
@@ -116,6 +123,22 @@ export default definePluginEntry({
         fail('message-app-approval-receipt-required');
       },
     }, context) }, { optional: true, names: ['messaging_send'] });
+    api.registerTool({ contextVersion: 2, create: context => bindNexusMessageTool({
+      name: 'nexus_messaging_send',
+      description: 'Send one exact WhatsApp or Signal message through NEXUS only after Joris approves its immutable brief '
+        + 'in Frost. Approval is recorded and consumed in the effects ledger before the provider is contacted. '
+        + 'Unknown outcomes remain locked; never retry.',
+      parameters: { type: 'object', additionalProperties: false, required: ['channel', 'recipient', 'message'],
+        properties: {
+          channel: { type: 'string', enum: ['whatsapp', 'signal'] },
+          recipient: { type: 'string', minLength: 1, maxLength: 80 },
+          message: { type: 'string', minLength: 1, maxLength: 2000 },
+        } },
+      async execute(input, boundContext) {
+        const result = await nexusSend.send(boundContext, input);
+        return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
+      },
+    }, context) }, { optional: true, names: ['nexus_messaging_send'] });
     api.registerTool({ contextVersion: 2, create: context => ({
       name: 'signal_history_read',
       description: 'Read up to 20 text messages from explicitly owner-authorized personal Signal conversations '

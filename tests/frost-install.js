@@ -77,6 +77,8 @@ try {
   assert(config.agents.entries.frost.tools.allow.includes('homeassistant__ha_get_state'));
   assert(config.agents.entries.frost.tools.allow.includes('presentation_present_widget'));
   assert(config.agents.entries.nexus.tools.allow.includes('frost_call'));
+  assert(config.agents.entries.nexus.tools.allow.includes('nexus_call'));
+  assert(config.agents.entries.nexus.tools.allow.includes('nexus_messaging_send'));
   assert(!config.agents.entries.atlas.tools.allow.includes('messaging_send'));
   assert.equal(config.agents.defaults.workspace, '/home/node/.openclaw/workspace');
   assert.equal(config.agents.defaults.tools, undefined);
