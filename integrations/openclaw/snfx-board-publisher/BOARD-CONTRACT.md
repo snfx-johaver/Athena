@@ -46,17 +46,12 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   invocation context is an explicit publication failure. Existing Council UI
   tabs are lenses, not workers. ATLAS uses `research-learning`; ECHO uses
   `frost-health`. Former HUB people records never become ECHO telemetry.
-  For a new board that must not replace an existing one, set `create_only: true`.
-  This requires a matching current native run and one app-native allow-once
-  approval bound to the exact input. The ingest performs an atomic insert;
-  an existing or concurrently created slug is refused without updating it.
-  A successful receipt must say `created`; an uncertain response must be
-  reconciled against the exact saved board, not retried automatically. This
-  opt-in does not change ordinary upserts or validation-only behavior.
-  The installed native host must supply a current `getPermissionMode` callback
-  to the tool hook, including a retained `withCurrent` admission for async
-  reads; otherwise creation fails closed before approval or publication.
-  Qualify that host capability and the app approval flow before live use.
+  The opt-in `create_only: true` endpoint currently refuses every write. It
+  must not be enabled until authenticated owner approval is bound to the exact
+  operation and originating run at the database write boundary. The prepared
+  insert refuses existing or concurrently created slugs atomically. Ordinary
+  upserts and validation-only behavior are unchanged; the create-only hold
+  does not restrict the existing bearer-authorized publishing APIs.
 - `infrastructure_inspect` reads the app's configured infrastructure observations,
   preserving original observation times and explicit missing/stale sources.
   GRID's `infrastructure.inspect` board action uses this deterministic bounded

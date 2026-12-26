@@ -304,17 +304,29 @@ async function main() {
       const prepared = await createTool.prepareBeforeToolCallParams(value, { toolCallId: 'create', hookContext: hook });
       return createTool.execute('create', createTool.finalizeBeforeToolCallParams(prepared, prepared));
     };
-    const created = await invokeCreate(input);
-    assert.equal(created.details.action, 'created');
-    const stored = await store.getBoard(created.details.slug, { presentation: false });
-    assert.equal(stored.metadata.acting_agent_id, 'frost');
-    assert.equal(stored.metadata.runId, hook.runId);
-    assert.match(created.details.content_hash, /^[a-f0-9]{64}$/);
-    assert.equal(created.details.content_hash, boardContentHash(stored));
-    const snapshots = await store.publications(created.details.slug);
-    await assert.rejects(invokeCreate({ ...input, body_md: 'Cannot replace' }), /refused without overwriting/);
-    assert.deepEqual(await store.getBoard(created.details.slug, { presentation: false }), stored);
-    assert.deepEqual(await store.publications(created.details.slug), snapshots);
+    const beforeCreate = await snapshot();
+    const beforePublications = (await db.query('SELECT * FROM athena_board_publications ORDER BY id')).rows;
+    await assert.rejects(invokeCreate(input), /HTTP 503/);
+    const createRequest = (body, route = '/api/frost/boards/create-only') => fetch(origin + route, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json',
+        'x-test-owner': 'fixture-owner' },
+      body: JSON.stringify(body),
+    });
+    const attempts = [
+      [{ create_only: true, boards: [{ slug: slug(canonical), body_md: 'Must not replace' }] }],
+      [{ create_only: true, boards: [{ slug: slug(['grid', 'boundary-watch']) }],
+        ownerApproved: true, runId: hook.runId }],
+      [{ boards: [{ slug: slug(canonical), body_md: 'Must not replace' }] }, '/api/frost/boards/create-only/'],
+      [{ create_only: false, boards: [{ slug: slug(canonical), body_md: 'Must not replace' }] },
+        '/api/frost/boards/CREATE-ONLY'],
+    ];
+    for (const response of await Promise.all(attempts.map(([body, route]) => createRequest(body, route)))) {
+      assert.equal(response.status, 503);
+      assert.match((await response.json()).error, /authenticated owner approval/);
+    }
+    assert.deepEqual(await snapshot(), beforeCreate);
+    assert.deepEqual((await db.query('SELECT * FROM athena_board_publications ORDER BY id')).rows,
+      beforePublications);
     assert.equal((await fetch(origin + '/api/frost/boards/create-only', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ create_only: true, boards: [] }),

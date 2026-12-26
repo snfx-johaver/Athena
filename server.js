@@ -2580,6 +2580,9 @@ app.use('/api/boards', require('./lib/boardFrameworkRouter').createBoardFramewor
 // Ingest — bearer token only, no session, no CSRF (machine-to-machine).
 app.post(['/api/frost/boards', '/api/frost/boards/create-only'], frostIngestLimiter, requireFrostToken, async (req, res) => {
   try {
+    if (req.path.replace(/\/+$/, '').toLowerCase() === '/api/frost/boards/create-only') {
+      return res.status(503).json({ error: 'Create-only publication requires an authenticated owner approval and current-run admission at the write boundary' });
+    }
     const payload = req.body || {};
     if (Object.hasOwn(payload, 'validate_only') && typeof payload.validate_only !== 'boolean') {
       return res.status(400).json({ error: 'validate_only must be a boolean' });
