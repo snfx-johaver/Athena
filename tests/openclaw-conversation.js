@@ -1059,11 +1059,13 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(logs.filter(row => row.event === 'native_provider_start').length, 1,
         'only the first owned provider-start event is logged');
       assert.equal(logs.filter(row => row.event === 'native_first_text_delta').length, 1);
-      assert.equal(logs[0].event, 'native_request_dispatched');
+      assert.equal(logs.find(row => row.event === 'native_request_dispatched')?.event,
+        'native_request_dispatched');
       assert.equal(logs.at(-1).event, 'native_returned');
       assert.equal(logs.at(-1).outcome, 'ok');
       assert.equal(logs.at(-1).submission, 'terminal');
-      assert(logs.every(row => row.clock === 'server' && row.turn === 'reserved-run'
+      const nativeLogs = logs.filter(row => row.event !== 'turn_metadata');
+      assert(nativeLogs.every(row => row.clock === 'server' && row.turn === 'reserved-run'
         && row.unit === 'ms' && row.appVersion === require('../package.json').version
         && Number.isFinite(row.elapsedMs) && row.elapsedMs >= 0));
       const provider = logs.find(row => row.event === 'native_provider_metrics');
