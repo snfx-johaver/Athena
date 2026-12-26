@@ -4,6 +4,11 @@ name: Regression
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      existing_v2_reversion:
+        description: Run only the disposable existing-v2 reversion control
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,6 +20,7 @@ concurrency:
 
 jobs:
   full-regression:
+    if: ${{ inputs.existing_v2_reversion != true }}
     runs-on: ubuntu-latest
     # A normal run is ~8.5 minutes. This is not a performance target, it is a
     # ceiling on a HUNG run: without it a wedged job inherits the GitHub default
@@ -352,3 +358,23 @@ jobs:
           kill $SERVER_PID 2>/dev/null || true
           echo "test:site exit=$SITE  test:security exit=$SEC"
           [ "$SITE" -eq 0 ] && [ "$SEC" -eq 0 ]
+
+  existing-v2-reversion:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.existing_v2_reversion == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.15.1'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Synthetic existing-v2 review and restore
+        env:
+          ATHENA_DISPOSABLE_EXISTING_V2: 'yes'
+        run: |
+          sudo --preserve-env=RUNNER_TEMP,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,ATHENA_DISPOSABLE_EXISTING_V2 \
+            "$(command -v node)" tests/existing-v2-reversion-docker.js
