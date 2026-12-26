@@ -115,7 +115,7 @@
     },
     "nexus": {
       "mandate": "Mail, calendar, messaging, calls, executive operations, private brief, commitments and task tracking.",
-      "decisionBoundary": "Source-backed status only. Acknowledgement is not completion. Outbound messages and calls require Joris's app approval and an effects-ledger receipt; calls may be initiated only through the receipt-bound NEXUS call tool.",
+      "decisionBoundary": "Source-backed status only. Acknowledgement is not completion. Outbound messages and calls require Joris's app approval and an effects-ledger receipt; only Joris may initiate calls from the Calls widget. Model tools may prepare or inspect calls, never start them.",
       "runtimes": ["openclaw"],
       "operations": {
         "brief.prepare": { "capability": "draft.create", "approval": "observe" },
@@ -125,8 +125,7 @@
         "message.prepare": { "capability": "draft.create", "approval": "prepare", "runtimes": ["openclaw"] },
         "message.send": { "capability": "message.send", "approval": "execute" },
         "call.prepare": { "capability": "draft.create", "approval": "prepare", "runtimes": ["openclaw"] },
-        "call.inspect": { "capability": "investigation.run", "approval": "observe", "runtimes": ["openclaw"] },
-        "call.start": { "capability": "call.start", "approval": "execute", "runtimes": ["openclaw"] }
+        "call.inspect": { "capability": "investigation.run", "approval": "observe", "runtimes": ["openclaw"] }
       },
       "tools": { "openclaw": ["nexus_brief_inspect", "communication_read", "outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "messaging_draft", "messaging_send", "signal_history_read", "frost_call", "nexus_call", "nexus_messaging_send", "knowledge_search", "knowledge_get_document"] },
       "skills": { "openclaw": ["execution-contract"] },

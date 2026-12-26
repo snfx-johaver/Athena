@@ -274,13 +274,13 @@ async function checkApprovalReceipts() {
     assert.equal((await decision(denied.id, { briefHash: denied.brief_hash, decision: 'deny' })).status, 200);
     await assert.rejects(store.claim({ session, id: denied.id, tool: 'messaging.send', action, origin }),
       { code: 'approval-receipt-unavailable' });
-    const expired = await store.stage({ session, tool: 'twilio.call', action, origin });
+    const expired = await store.stage({ session, tool: 'messaging.send', action, origin });
     await db.query("UPDATE frost_approval_intents SET expires_at=clock_timestamp() - interval '1 second' WHERE id=$1", [expired.id]);
     assert.equal((await decision(expired.id, { briefHash: expired.brief_hash, decision: 'approve' })).status, 409);
-    const approvedExpired = await store.stage({ session, tool: 'twilio.call', action, origin });
+    const approvedExpired = await store.stage({ session, tool: 'messaging.send', action, origin });
     assert.equal((await decision(approvedExpired.id, { briefHash: approvedExpired.brief_hash, decision: 'approve' })).status, 200);
     await db.query("UPDATE frost_approval_intents SET expires_at=clock_timestamp() - interval '1 second' WHERE id=$1", [approvedExpired.id]);
-    await assert.rejects(store.claim({ session, id: approvedExpired.id, tool: 'twilio.call', action, origin }),
+    await assert.rejects(store.claim({ session, id: approvedExpired.id, tool: 'messaging.send', action, origin }),
       { code: 'approval-receipt-unavailable' });
     assert.equal((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1',
       [approvedExpired.id])).rows[0].consumed_at, null, 'An expired receipt stays unconsumed');
@@ -295,6 +295,14 @@ async function checkApprovalReceipts() {
     const callAction = { callId, revision: callRevision, effectArgs };
     const callOrigin = { kind: 'calls-widget', conversationId: 'owner-conversation', callId,
       callRevision, requestId, root: widgetRoot };
+    await assert.rejects(store.stage({ session, tool: 'twilio.call', action: callAction, origin }),
+      { code: 'call-widget-required' });
+    await assert.rejects(store.stageFromTool({ service: 'twilio.call', tool: 'twilio.call', action: callAction, origin }),
+      { code: 'call-widget-required' });
+    await assert.rejects(store.statusFromTool({ service: 'twilio.call', tool: 'twilio.call',
+      id: requestId, action: callAction, origin }), { code: 'call-widget-required' });
+    await assert.rejects(store.claimFromTool({ service: 'twilio.call', tool: 'twilio.call',
+      id: requestId, action: callAction, origin: callOrigin }), { code: 'call-widget-required' });
     const callIntent = await store.stage({ session, tool: 'twilio.call', action: callAction, origin: callOrigin });
     assert.equal((await decision(callIntent.id, { briefHash: callIntent.brief_hash, decision: 'approve' })).status, 200);
     await assert.rejects(store.claim({ session, id: callIntent.id, tool: 'twilio.call',

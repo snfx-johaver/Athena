@@ -5,15 +5,11 @@ const { test } = require('node:test');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
 const { validateRequest, toBrief, allowDestination } = require('../integrations/openclaw/snfx-calls/request.cjs');
 const { createCallEngine, deliveredMessages, projectReport } = require('../integrations/openclaw/snfx-calls/engine.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const { createFrostCallsRouter, projectCallReceipt } = require('../lib/frostCalls');
 const { reconcileTwilioCall, readTwilioCallEvidence } = require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs');
-const callPluginRoot = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-calls');
-const loadCallPlugin = name => import(pathToFileURL(path.join(callPluginRoot, name)).href);
-const callEffectKeys = require('../integrations/openclaw/snfx-calls/effect-key.cjs');
 
 const identity = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'fixture-session' };
 const request = { objective: 'Ask about appointment availability', destinationName: 'Fixture garage',
@@ -130,138 +126,6 @@ test('typed briefs reject consequential omissions, invalid dates, unsafe numbers
   assert.throws(() => allowDestination(request.telephoneNumber, { allowedNumbers: [] }), /allowlist/);
   assert.throws(() => allowDestination(request.telephoneNumber, { allowedPrefixes: ['+1'], blockedPrefixes: ['+1555'] }), /blocked/);
   assert.doesNotThrow(() => allowDestination(request.telephoneNumber, { allowedNumbers: [request.telephoneNumber] }));
-});
-test('NEXUS calls consume the exact owner receipt before dialing and return only the matching native report', async () => {
-  const { createNexusCallRunner } = await loadCallPlugin('nexus-call.mjs');
-  const rootKey = 'agent:frost:owner-chat', childKey = 'agent:nexus:fixture-child';
-  const rootEntry = { sessionId: randomUUID(), lifecycleRevision: 'root-generation' };
-  const childEntry = { sessionId: randomUUID(), lifecycleRevision: 'child-generation', parentSessionKey: rootKey };
-  const runId = randomUUID(), toolCallId = 'nexus-call-tool-invocation', callId = randomUUID();
-  const briefId = randomUUID(), revision = 'a'.repeat(64);
-  const origin = { conversationId: randomUUID(),
-    root: { agentId: 'frost', sessionKey: rootKey, sessionId: rootEntry.sessionId,
-      lifecycleRevision: rootEntry.lifecycleRevision, runId: 'root-run' },
-    child: { agentId: 'nexus', sessionKey: childKey, sessionId: childEntry.sessionId,
-      lifecycleRevision: childEntry.lifecycleRevision, runId },
-    toolCallId };
-  const events = [];
-  const getEntry = (agentId, key) => agentId === 'frost' && key === rootKey ? rootEntry
-    : agentId === 'nexus' && key === childKey ? childEntry : undefined;
-  const context = { agentId: 'nexus', sessionKey: childKey, sessionId: childEntry.sessionId,
-    runId, toolCallId, assertInvocationCurrent() {} };
-  const effectArgs = { to: request.telephoneNumber, mode: 'conversation',
-    message: request.openingMessage, brief: toBrief(validateRequest(request)) };
-  const idempotencyKey = callEffectKeys.effectKey({ taskId: briefId, step: 'voicecall.initiate', args: effectArgs });
-  const effect = { action_id: briefId, idempotency_key: idempotencyKey, task_id: runId,
-    tool_call_id: toolCallId, tool: 'twilio.call', args_hash: callEffectKeys.argsHash(effectArgs), state: 'attempting' };
-  let intentId;
-  const call = async (_method, params) => {
-    events.push(params.operation);
-    if (params.operation === 'snapshot') return { source: 'frost-calls', operation: 'snapshot', calls: [] };
-    if (params.operation === 'prepare') return { source: 'frost-calls', operation: 'prepare',
-      id: briefId, revision, request: validateRequest(params.request) };
-    if (params.operation === 'start') {
-      assert.ok(events.indexOf('claim') < events.indexOf('start'));
-      assert.ok(events.indexOf('effect-read') < events.indexOf('start'));
-      assert.equal(params.approvalClaim.idempotencyKey, idempotencyKey);
-      return { source: 'frost-calls', operation: 'start', id: briefId, callId,
-        ledger: { actionId: briefId } };
-    }
-    if (params.operation === 'detail') return { source: 'frost-calls', operation: 'detail',
-      id: briefId, terminal: true, state: 'completed', report: 'Fixture call report',
-      reportStatus: 'delivered', fallbackOutcome: 'follow-up-needed' };
-    throw new Error(`Unexpected call operation: ${params.operation}`);
-  };
-  const approvals = {
-    async stage(input) {
-      events.push('stage');
-      assert.equal(input.tool, 'twilio.call');
-      assert.deepEqual(input.action, { callId: briefId, revision, effectArgs });
-      assert.equal(input.origin.child.runId, runId);
-      intentId = randomUUID();
-      return { intent: { id: intentId, tool: 'twilio.call', action: input.action, origin, brief_hash: 'b'.repeat(64) } };
-    },
-    async status(input) {
-      events.push('status');
-      assert.equal(input.origin, origin);
-      return { source: 'frost-approval-receipts', id: intentId,
-        state: events.includes('start') ? 'consumed' : 'approved' };
-    },
-    async claim(input) {
-      events.push('claim');
-      assert.equal(input.origin, origin);
-      return { source: 'frost-approval-receipts', claim: { intentId, actionId: briefId,
-        idempotencyKey, state: 'attempting', tool: 'twilio.call', argsHash: effect.args_hash,
-        taskId: runId, toolCallId, origin } };
-    },
-  };
-  const effects = { async get(key) {
-    events.push('effect-read');
-    return key === idempotencyKey ? effect : null;
-  } };
-  const runner = createNexusCallRunner({ call, approvals, effects, getEntry,
-    waitMs: 100, pollMs: 1, completionWaitMs: 100, completionPollMs: 1 });
-  const result = await runner.run(context, request);
-  assert.equal(result.status, 'completed');
-  assert.equal(result.report, 'Fixture call report');
-  assert.equal(result.retryAllowed, false);
-  assert.deepEqual(events, ['snapshot', 'prepare', 'stage', 'status', 'claim', 'effect-read', 'start', 'status', 'detail']);
-});
-test('NEXUS call denial or an unconfirmed dial never triggers an automatic second start', async () => {
-  const { createNexusCallRunner } = await loadCallPlugin('nexus-call.mjs');
-  const rootKey = 'agent:frost:owner-chat', childKey = 'agent:nexus:fixture-child';
-  const rootEntry = { sessionId: randomUUID(), lifecycleRevision: 'root-generation' };
-  const childEntry = { sessionId: randomUUID(), lifecycleRevision: 'child-generation', parentSessionKey: rootKey };
-  const runId = randomUUID(), toolCallId = 'nexus-call-tool-invocation';
-  const getEntry = (agentId, key) => agentId === 'frost' && key === rootKey ? rootEntry
-    : agentId === 'nexus' && key === childKey ? childEntry : undefined;
-  const context = { agentId: 'nexus', sessionKey: childKey, sessionId: childEntry.sessionId,
-    runId, toolCallId, assertInvocationCurrent() {} };
-  const calls = [], intentId = randomUUID(), briefId = randomUUID(), revision = 'c'.repeat(64);
-  let approvalState = 'denied', claims = 0;
-  const action = { callId: briefId, revision, effectArgs: { to: request.telephoneNumber, mode: 'conversation',
-    message: request.openingMessage, brief: toBrief(validateRequest(request)) } };
-  const origin = { conversationId: randomUUID(),
-    root: { agentId: 'frost', sessionKey: rootKey, sessionId: rootEntry.sessionId,
-      lifecycleRevision: rootEntry.lifecycleRevision, runId: 'root-run' },
-    child: { agentId: 'nexus', sessionKey: childKey, sessionId: childEntry.sessionId,
-      lifecycleRevision: childEntry.lifecycleRevision, runId }, toolCallId };
-  const call = async (_method, params) => {
-    calls.push(params.operation);
-    if (params.operation === 'snapshot') return { source: 'frost-calls', operation: 'snapshot', calls: [] };
-    if (params.operation === 'prepare') return { source: 'frost-calls', operation: 'prepare',
-      id: briefId, revision, request: validateRequest(params.request) };
-    if (params.operation === 'start') return { source: 'frost-calls', operation: 'start',
-      id: briefId, callId: null };
-    throw new Error(`Unexpected call operation: ${params.operation}`);
-  };
-  const approvals = {
-    async stage() { return { intent: { id: intentId, tool: 'twilio.call', action, origin, brief_hash: 'd'.repeat(64) } }; },
-    async status() { return { source: 'frost-approval-receipts', id: intentId, state: approvalState }; },
-    async claim() {
-      claims++;
-      return { source: 'frost-approval-receipts', claim: {
-        intentId, actionId: briefId, idempotencyKey: callEffectKeys.effectKey({
-          taskId: briefId, step: 'voicecall.initiate', args: action.effectArgs }),
-        state: 'attempting', tool: 'twilio.call', argsHash: callEffectKeys.argsHash(action.effectArgs),
-        taskId: runId, toolCallId, origin } };
-    },
-  };
-  const effects = { async get(key) { return { action_id: briefId, idempotency_key: key, task_id: runId,
-    tool_call_id: toolCallId, tool: 'twilio.call', args_hash: callEffectKeys.argsHash(action.effectArgs),
-    state: 'attempting' }; } };
-  const runner = createNexusCallRunner({ call, approvals, effects, getEntry,
-    waitMs: 100, pollMs: 1, completionWaitMs: 5, completionPollMs: 1 });
-  const denied = await runner.run(context, request);
-  assert.equal(denied.status, 'denied');
-  assert.equal(claims, 0);
-  assert.equal(calls.includes('start'), false);
-  approvalState = 'approved';
-  const result = await runner.run(context, request);
-  assert.equal(result.status, 'unknown');
-  assert.equal(result.retryAllowed, false);
-  assert.equal(calls.filter(operation => operation === 'start').length, 1);
-  assert.equal(claims, 1);
 });
 test('concurrent starts admit exactly one dial and later replay reads the receipt', async () => {
   const f = fixture();
@@ -684,13 +548,14 @@ test('NEXUS Calls widget preserves conversation history but blocks starts withou
   assert.deepEqual(requests.slice(0, 2).map(({ params }) => params.operation), ['snapshot', 'prepare']);
   assert.deepEqual(approvals, [], 'Unqualified delivery must fail before owner approval or ledger consumption');
 });
-test('NEXUS widget starts through operator admission while the model tool cannot start a call', async () => {
-  const identity = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'nexus-session' };
+test('Frost widget starts with NEXUS as call owner while the NEXUS tool cannot start a call', async () => {
+  const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'frost-session' };
+  const nexusIdentity = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'nexus-session' };
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
   const effectKeys = require('../integrations/openclaw/snfx-calls/effect-key.cjs');
-  const f = fixture({ identity, callOwner: 'nexus' }); let factory, execute, getReadiness;
+  const f = fixture({ identity, callOwner: 'nexus' }); let factory, nexusFactory, execute, getReadiness;
   const originalFetch = globalThis.fetch;
   const effectRows = new Map();
   globalThis.fetch = async (_target, options) => {
@@ -725,7 +590,8 @@ test('NEXUS widget starts through operator admission while the model tool cannot
       authority.signal?.throwIfAborted();
       if (method === 'sessions.describe') {
         if (retireDuringRead) current = false;
-        return { session: { key: identity.sessionKey, sessionId: retiredSession ? 'retired' : identity.sessionId } };
+        const owner = params.key === nexusIdentity.sessionKey ? nexusIdentity : identity;
+        return { session: { key: owner.sessionKey, sessionId: retiredSession ? 'retired' : owner.sessionId } };
       }
       return f.engineRpc(method, params);
     }, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
@@ -738,13 +604,24 @@ test('NEXUS widget starts through operator admission while the model tool cannot
       if (name === 'snfx.calls.execute') execute = handler;
       if (name === 'snfx.calls.readiness') getReadiness = handler;
     },
-    registerTool(value, options) { if (options?.names?.includes('frost_call')) factory = value.create; },
+    registerTool(value, options) {
+      if (options?.names?.includes('frost_call')) factory = value.create;
+      if (options?.names?.includes('nexus_call')) nexusFactory = value.create;
+    },
     runtime: { config: { current: () => config },
       state: { openKeyedStoreV2: (_options, authority) => { authority.assertCurrent(); return f.store; } },
       gateway: { request: async () => { throw new Error('external plugin Gateway API rejects snfx-calls'); } },
       subagent: { complete: async () => { throw new Error('no extraction is needed to prepare a brief'); } } },
   });
   const tool = factory({ ...identity, assertInvocationCurrent() { if (!current) throw new Error('retired invocation'); } });
+  const nexusTool = nexusFactory({ ...nexusIdentity, assertInvocationCurrent() { if (!current) throw new Error('retired invocation'); } });
+  assert.deepEqual(nexusTool.parameters.properties.operation.enum, ['prepare', 'snapshot']);
+  const nexusBrief = await nexusTool.execute('nexus-prepare', { operation: 'prepare', request });
+  assert.equal(nexusBrief.structuredContent.request.telephoneNumber, request.telephoneNumber);
+  await assert.rejects(nexusTool.execute('nexus-start', { operation: 'start',
+    id: nexusBrief.structuredContent.id, revision: nexusBrief.structuredContent.revision }), /only prepare or inspect/);
+  await assert.rejects(nexusTool.execute('nexus-legacy-start', { request }), /only prepare or inspect/);
+  assert.equal(f.initiations(), 0, 'NEXUS tool execution cannot start a call');
   const result = await tool.execute('fixture', { operation: 'prepare', request });
   assert.equal(result.structuredContent.request.telephoneNumber, request.telephoneNumber);
   assert.equal(f.initiations(), 0);
@@ -956,6 +833,20 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     const approvalClaim = { intentId: randomUUID(), actionId: brief.id, idempotencyKey: approvalKey,
       state: 'attempting', tool: 'twilio.call', argsHash: effectIdentity.argsHash(effectArgs),
       taskId: brief.id, toolCallId, origin };
+    const modelOrigin = { conversationId: randomUUID(),
+      root: { ...origin.root, runId: randomUUID() },
+      child: { ...origin.root, runId: randomUUID() }, toolCallId };
+    const modelClaim = { ...approvalClaim, taskId: modelOrigin.child.runId, origin: modelOrigin };
+    await db.query('UPDATE frost_effects SET task_id=$1 WHERE idempotency_key=$2',
+      [modelClaim.taskId, approvalKey]);
+    const rejectedModelStart = await start(brief, { params: { approvalClaim: modelClaim } });
+    assert.equal(rejectedModelStart.ok, false);
+    assert.equal(rejectedModelStart.error.message, 'call-approval-receipt-required');
+    await assert.rejects(nativeEngine.start(brief.id, brief.revision,
+      { ...callIdentity, runId: modelOrigin.child.runId, toolCallId }, modelClaim),
+    { code: 'call-approval-receipt-required' });
+    assert.equal(dispatches, 0, 'Even an approved model-origin claim cannot authorize a dial');
+    await db.query('UPDATE frost_effects SET task_id=$1 WHERE idempotency_key=$2', [brief.id, approvalKey]);
     const startedResult = await start(brief, { params: { approvalClaim } });
     assert.equal(startedResult.ok, true, JSON.stringify({ startedResult, pluginWarnings }));
     const started = startedResult.payload;
