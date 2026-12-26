@@ -386,19 +386,32 @@ function fake(entities, states = {}) {
     const calendarFastPath = createCalendarFastPath({ lookup, sourceKey: () => 'native',
       now: () => stamp, waitMs: 1500, logger: { warn() {} } });
     const handle = createFastPathHandler({ calendarFastPath });
-    const prompt = 'What is on my calendar today?';
-    assert.equal(classifyTurn(prompt).reason, 'calendar-read');
-    for (let pass = 0; pass < 2; pass++) {
+    for (const [prompt, expected] of [
+      ['What is on my calendar today?', /^Today: 6 events\./],
+      ['Heb ik vandaag afspraken?', /^Vandaag: 6 afspraken\./],
+      ['Wat staat er vandaag in mijn agenda?', /^Vandaag: 6 afspraken\./],
+      ['Wat staat er vandaag op mijn agenda?', /^Vandaag: 6 afspraken\./],
+      ['Do I have any events today?', /^Today: 6 events\./],
+    ]) {
+      assert.equal(classifyTurn(prompt).reason, 'calendar-read', prompt);
       const result = await handle(classifyTurn(prompt), prompt);
-      assert.match(result.text, /^Today: 6 events\./);
+      assert.match(result.text, expected, prompt);
       stamp += 60001;
     }
-    assert.equal(stopped, 2);
-    assert.equal(calls.length, 16, 'two calendar pages and six event pages per refresh');
+    assert.equal(stopped, 5);
+    assert.equal(calls.length, 40, 'two calendar pages and six event pages per refresh');
     assert.deepEqual([...new Set(calls.filter(call => call.params.args.action === 'list_events')
       .map(call => call.params.args.calendarId))].sort(), Array.from({ length: 5 }, (_, i) => `calendar-${i}`));
-    assert.equal(await calendarFastPath('add an event to my calendar'), null);
-    assert.equal(calls.length, 16);
+    for (const prompt of [
+      'add an event to my calendar', 'Verplaats mijn afspraak vandaag',
+      'Heb ik vandaag afspraken en zet het licht aan?',
+      'Do I have any events today and send an email?',
+      'Are my events today conflicting?', 'Wat staat er vandaag in mijn agenda en waarom?',
+    ]) {
+      assert.equal(classifyTurn(prompt).route, 'frost', prompt);
+      assert.equal(await calendarFastPath(prompt), null, prompt);
+    }
+    assert.equal(calls.length, 40);
     const server = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
     const wiring = server.slice(server.indexOf('const calendarFastPath ='), server.indexOf('const weatherSourceCache ='));
     assert.match(wiring, /lookup: createNativeCalendarLookup/);

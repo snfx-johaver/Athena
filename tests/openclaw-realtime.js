@@ -56,6 +56,79 @@ class FakeSocket extends EventEmitter {
   }
 }
 
+async function testTalkTiming() {
+  const taskId = '00000000-0000-4000-8000-000000000999';
+  const rows = [];
+  let outcome = 'pending';
+  const client = new FakeSocket();
+  client.readyState = 1;
+  const session = createOpenclawRealtimeSession({
+    clientWs: client, sessionId: 'talk-timing-fixture',
+    createWhisperSocket: () => new FakeSocket(),
+    runAgentTurn: async request => {
+      if (!request.taskId) throw new Error('PRIVATE_INPUT');
+      if (outcome === 'pending') return { ok: false, taskId, reason: 'talk_task_running' };
+      if (outcome === 'failed') return { ok: false, taskId, reason: 'talk_task_failed' };
+      if (outcome === 'abandoned') return new Promise(() => {});
+      return { ok: true, taskId, text: 'PRIVATE_ANSWER' };
+    },
+    synthesize: () => { throw new Error('Unexpected audio'); },
+    logger: { warn() {}, error() {} },
+    logTiming: row => rows.push(row),
+  });
+  session.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  for (outcome of ['pending', 'failed', 'completed']) await session.recoverTextTask(taskId);
+  outcome = 'abandoned';
+  void session.recoverTextTask(taskId);
+  await new Promise(resolve => setImmediate(resolve));
+  session.close();
+  assert.deepStrictEqual(rows.map(row => [row.status, row.boundaryKind, row.censored]), [
+    ['pending', 'talk_recovery_pending', false],
+    ['failed', 'talk_recovery_error_send', false],
+    ['delivered', 'talk_recovery_response_done_send', false],
+    ['unknown', 'talk_recovery_abandoned', true],
+  ]);
+  assert.equal(new Set(rows.map(row => row.attemptId)).size, 4);
+  assert.equal(new Set(rows.map(row => row.turn)).size, 4);
+  assert(rows.every(row => row.event === 'talk_recovery_terminal'
+    && Number.isInteger(row.elapsedMs) && row.elapsedMs >= 0));
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE_|00000000-0000-4000-8000-000000000999/);
+
+  const failedRows = [];
+  const failedClient = new FakeSocket();
+  failedClient.readyState = 1;
+  const failedSession = createOpenclawRealtimeSession({
+    clientWs: failedClient, createWhisperSocket: () => new FakeSocket(),
+    runAgentTurn: async () => { throw new Error('PRIVATE_INPUT'); },
+    logger: { warn() {}, error() {} }, logTiming: row => failedRows.push(row),
+  });
+  failedSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  await failedSession.commitTextTurn('Private prompt', 'en');
+  assert.equal(failedRows[0].event, 'talk_turn_failed');
+  assert.equal(failedRows[0].boundaryKind, 'talk_text_error_send');
+  assert.equal(failedRows[0].status, 'failed');
+  assert.doesNotMatch(JSON.stringify(failedRows), /PRIVATE_|Private prompt/);
+
+  const audioRows = [];
+  const audioClient = new FakeSocket();
+  audioClient.readyState = 1;
+  const whisper = new FakeSocket();
+  const audioSession = createOpenclawRealtimeSession({
+    clientWs: audioClient, createWhisperSocket: () => whisper,
+    runAgentTurn: async () => ({ ok: true, text: 'Private answer' }),
+    synthesize: async () => { throw new Error('PRIVATE_AUDIO_FAILURE'); },
+    logger: { warn() {}, error() {} }, logTiming: row => audioRows.push(row),
+  });
+  audioSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  whisper.emit('message', Buffer.from('{"text":"Private audio question","language":"en"}'));
+  await audioSession.commitTurn();
+  assert.equal(audioRows[0].event, 'talk_turn_failed');
+  assert.equal(audioRows[0].boundaryKind, 'talk_audio_error_send');
+  assert.equal(audioRows[0].status, 'failed');
+  assert.doesNotMatch(JSON.stringify(audioRows), /PRIVATE_|Private/);
+  audioSession.close();
+}
+
 async function testVoiceControllerReconnect() {
   const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8')
     .replace(/^import .*;\r?\n/gm, '')
@@ -204,6 +277,7 @@ async function testVoiceControllerReconnect() {
 }
 
 async function main() {
+  await testTalkTiming();
   await testVoiceControllerReconnect();
   assert.strictEqual(parseTranscript('{"text":" hello  world "}'), 'hello  world');
   assert.strictEqual(parseTranscript('plain text'), 'plain text');
@@ -223,6 +297,7 @@ async function main() {
   const textClient = new FakeSocket();
   textClient.readyState = 1;
   const textRequests = [];
+  const textTimings = [];
   let textSyntheses = 0;
   const textSession = createOpenclawRealtimeSession({
     clientWs: textClient,
@@ -235,6 +310,7 @@ async function main() {
       textSyntheses++;
       throw new Error('Text Talk must not synthesize audio');
     },
+    logTiming: row => textTimings.push(row),
     logger: { warn() {}, error() {} },
   });
   textSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
@@ -261,6 +337,9 @@ async function main() {
   assert.equal(textRequests[1].messages[0].content, 'What time is it?');
   assert.equal(textRequests[0].sessionId, textRequests[1].sessionId);
   assert.equal(textSyntheses, 0);
+  assert.equal(textTimings.filter(row => row.event === 'talk_answer_delivered').length, 2);
+  assert.equal(new Set(textTimings.map(row => row.turn)).size, 2,
+    'each Talk input gets a separate opaque timing turn');
   const textFrames = textClient.sent.map(value => JSON.parse(value));
   assert(textFrames.some(frame => frame.type === 'conversation.item.input_text.completed'));
   assert(textFrames.some(frame => frame.type === 'response.text.done'
@@ -495,6 +574,7 @@ async function main() {
     assert.strictEqual(audioOutput.readInt16LE(offset), 1000, 'resampling preserves PCM sample amplitude');
   }
   assert(events.some((event) => event.type === 'response.done'));
+  assert(!events.some((event) => event.type === 'error'), 'successful audio completion emits no error');
   assert.strictEqual(whisperSockets.length, 2);
   session.close();
 
