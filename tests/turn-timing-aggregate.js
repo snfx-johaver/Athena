@@ -78,6 +78,9 @@ function group(summary, stage, category = 'home-state') {
   }
   assert.match(report, /home-state/);
   assert.match(report, /request_to_route/);
+  assert.match(report, /first `callTool` wrapper await and its effective timeout/);
+  assert.match(report, /status` reflects the final result after recovery\/verification/);
+  assert.match(report, /wrapper may reject by policy before network transport/);
   assert.match(report, /Slowest measured stages[\s\S]*route_to_model_start/);
 }
 

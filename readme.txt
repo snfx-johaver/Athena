@@ -91,6 +91,10 @@ Turn-stage category attribution uses the server route-stage category when presen
 then turn metadata; MCP tool category is a fallback when turn category is unknown.
 `task_creation_to_adapter_metadata` is separate from the server
 `request_to_route` timer.
+For MCP rows, `elapsedMs` and `budgetMs` describe only the first `callTool`
+wrapper await and its effective timeout. The wrapper may reject by policy before
+network transport. `status` reflects the final result after recovery/verification,
+so it may describe a later stage than the measured interval.
 Chat final-content writes and Talk text/audio response-done boundaries are reported
 separately. Holding-to-native-result timing is Promise resolution, not proof that
 the final answer reached the client; legacy handoff acknowledgements are separate.

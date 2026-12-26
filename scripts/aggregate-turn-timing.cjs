@@ -709,6 +709,7 @@ function renderReport(summary) {
     'p50 is the median; p95 uses nearest rank. Quantiles use completed observations only. '
       + 'Timed-out/censored observations remain counted with their observed lower bounds; missing timings are N/A.',
     'MCP `censored:true` denotes withheld content, not timing censoring. For Talk recovery/failure events, `censored:true` with `status:unknown` marks a right-censored lower bound.',
+    'For MCP rows, `elapsedMs` and `budgetMs` describe only the first `callTool` wrapper await and its effective timeout. The wrapper may reject by policy before network transport. `status` reflects the final result after recovery/verification, so it may describe a later stage than the measured interval.',
     '',
     '| Category | Language | Ingress | Version | Stage / tool | Measure | n | Complete | Failed | Timed out / censored | Timing unavailable | Outcome unknown | Budget values | p50 ms | p95 ms | Censor lower bounds |',
     '|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---|',
