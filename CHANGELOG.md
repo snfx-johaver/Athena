@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.142.2](https://github.com/snfx-johaver/Athena/compare/v5.142.1...v5.142.2) (2026-12-26)
+
+
+### Fixed
+
+* restore clock routing and local model admission ([#980](https://github.com/snfx-johaver/Athena/issues/980)) ([4ba439f](https://github.com/snfx-johaver/Athena/commit/4ba439f43c4422228e07edddf9e6f324e8bfe765))
+
 ## [5.142.1](https://github.com/snfx-johaver/Athena/compare/v5.142.0...v5.142.1) (2026-12-26)
 
 
