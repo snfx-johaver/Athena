@@ -17,6 +17,10 @@ for (const text of ['What is the date today?', 'Welke datum is het vandaag?', 'H
 assert.equal(classifyTurn('what’s the weather going to be tomorrow').route, 'fast-path');
 assert.equal(classifyTurn('Do I need an umbrella tomorrow?').route, 'fast-path');
 assert.equal(classifyTurn('What is the temperature in the office?').route, 'fast-path');
+assert.equal(classifyTurn('Are the lights on in my office?').reason, 'household-state');
+assert.equal(classifyTurn('Zijn de lampen aan in mijn kantoor?').reason, 'household-state');
+assert.equal(classifyTurn('Are the lights on in my offkce?').reason, 'household-state');
+assert.equal(classifyTurn('Wat voor weer wordt het morgen?').reason, 'weather');
 assert.equal(classifyTurn('What’s on my calendar tomorrow?').route, 'fast-path');
 assert.equal(classifyTurn("What's my next event?").reason, 'calendar-read');
 assert.equal(classifyTurn("What's my next appointment?").reason, 'calendar-read');
@@ -38,6 +42,17 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     now: () => new Date('2026-09-30T22:00:00Z'),
   });
   const handle = createFastPathHandler({ clockFastPath });
+  let observedReadOnly = false;
+  const safeHome = createFastPathHandler({
+    householdFastPath: async (_text, options) => {
+      observedReadOnly = options.readOnly === true;
+      return null;
+    },
+  });
+  const failedHome = await safeHome(classifyTurn('Are the lights on in my office?'),
+    'Are the lights on in my office?', { language: 'en', readOnly: false });
+  assert.equal(observedReadOnly, true);
+  assert.match(failedHome.text, /read stage is unavailable/);
   for (const [text, expected] of [
     ['What time is it?', 'It is 00:00 (Europe/Amsterdam).'],
     ['Current time', 'It is 00:00 (Europe/Amsterdam).'],
@@ -60,7 +75,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     createClockFastPath: ({ settings }) => createClockFastPath({
       settings, now: () => new Date('2026-09-30T22:00:00Z'),
     }),
-    createFastPathHandler, calendarFastPath() {}, weatherFastPath() {},
+    createFastPathHandler, calendarFastPath() {}, weatherFastPath() {}, householdFastPath() {},
     readJSON: () => settings,
   });
   let chat;
