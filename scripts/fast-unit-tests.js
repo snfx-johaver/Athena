@@ -42,6 +42,7 @@ const suites = [
   'frost-background-tasks-flag.js',
   'frost-background-task-speech.js',
   'frost-background-tasks-wiring.js',
+  'turn-timing-aggregate.js',
 ];
 const start = performance.now();
 const budgetMs = 100000;

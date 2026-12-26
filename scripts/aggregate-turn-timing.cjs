@@ -1,0 +1,591 @@
+'use strict';
+
+const readline = require('node:readline');
+
+const FROST_PREFIX = '[Frost] latency ';
+const MCP_PREFIX = '[MCP] ';
+const MAX_RECORDS = 250000;
+const MAX_LINE_LENGTH = 65536;
+const MAX_DURATION_MS = 86400000;
+const CATEGORIES = new Set([
+  'home-state', 'calendar', 'mail', 'todo', 'onedrive', 'web', 'delegation',
+  'keeper', 'clock', 'weather', 'chat', 'call-history', 'unknown',
+]);
+const LANGUAGES = new Set(['en', 'nl', 'unknown']);
+const INGRESSES = new Set(['chat', 'talk', 'unknown']);
+const MCP_STATUSES = new Set(['ok', 'error', 'timeout', 'unknown']);
+const FROST_EVENTS = new Set([
+  'turn_metadata', 'foreground_cap', 'household_fast_path', 'native_request_dispatched',
+  'native_provider_start', 'native_accepted', 'native_first_status',
+  'native_first_tool', 'native_first_text_delta', 'native_terminal',
+  'native_provider_metrics', 'native_returned', 'final_pass',
+]);
+const EVENT_LATENCIES = new Map([
+  ['native_request_dispatched', 'time_to_native_dispatch'],
+  ['native_provider_start', 'time_to_provider_start'],
+  ['native_accepted', 'time_to_native_acceptance'],
+  ['native_first_status', 'time_to_first_status'],
+  ['native_first_tool', 'time_to_first_tool'],
+  ['native_first_text_delta', 'time_to_first_text_delta'],
+  ['native_terminal', 'time_to_native_terminal'],
+]);
+const DERIVED_INTERVALS = [
+  ['native_request_dispatched', 'native_provider_start', 'dispatch_to_provider_start'],
+  ['native_request_dispatched', 'native_first_text_delta', 'dispatch_to_first_text_delta'],
+  ['native_provider_start', 'native_first_text_delta', 'provider_start_to_first_text_delta'],
+  ['native_request_dispatched', 'native_first_status', 'dispatch_to_first_status'],
+  ['native_request_dispatched', 'native_first_tool', 'dispatch_to_first_tool'],
+  ['native_accepted', 'native_terminal', 'accepted_to_terminal'],
+  ['native_request_dispatched', 'native_returned', 'dispatch_to_native_return'],
+];
+const NATIVE_PROVIDER_METRICS = new Map([
+  ['processingMs', 'provider_processing_combined'],
+  ['loadMs', 'provider_load'],
+  ['prefillMs', 'provider_prefill'],
+  ['firstTokenMs', 'provider_first_token'],
+]);
+const SAFE_ID = /^[A-Za-z0-9_.:-]{1,256}$/;
+const SAFE_TOOL = /^[A-Za-z0-9_.:-]{1,128}$/;
+const SAFE_VERSION = /^v?\d{1,3}\.\d{1,3}\.\d{1,3}(?:[-+][A-Za-z0-9.-]{1,24})?$/;
+
+function validMilliseconds(value) {
+  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_DURATION_MS ? value : null;
+}
+
+function parseMilliseconds(value) {
+  if (typeof value !== 'string' || !/^\d{1,10}$/.test(value)) return null;
+  const number = Number(value);
+  return validMilliseconds(number);
+}
+
+function safeContext(value) {
+  const category = CATEGORIES.has(value?.category) ? value.category
+    : value?.category === undefined ? 'unclassified' : 'unknown';
+  const language = LANGUAGES.has(value?.language) ? value.language : 'unknown';
+  const ingress = INGRESSES.has(value?.ingress) ? value.ingress : 'unknown';
+  const rawVersion = value?.version ?? value?.appVersion;
+  const version = rawVersion === 'unavailable' ? 'unavailable'
+    : typeof rawVersion === 'string' && SAFE_VERSION.test(rawVersion) ? rawVersion : 'unavailable';
+  const rawTurn = value?.turn;
+  const turn = rawTurn === 'unavailable' || rawTurn === null || rawTurn === undefined
+    ? null : typeof rawTurn === 'string' && SAFE_ID.test(rawTurn) ? rawTurn : null;
+  return { category, language, ingress, version, turn };
+}
+
+function withoutTimestamp(line) {
+  const trimmed = line.trimStart();
+  return trimmed.replace(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+/, '');
+}
+
+function parseFrost(line) {
+  let value;
+  try {
+    value = JSON.parse(line.slice(FROST_PREFIX.length));
+  } catch {
+    return { kind: 'invalid', source: 'frost' };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || value.clock !== 'server' || value.unit !== 'ms'
+      || typeof value.event !== 'string') {
+    return { kind: 'invalid', source: 'frost' };
+  }
+  if (!FROST_EVENTS.has(value.event)) return { kind: 'ignored', source: 'frost' };
+  if ((value.timedOut !== undefined && typeof value.timedOut !== 'boolean')
+      || (value.censored !== undefined && typeof value.censored !== 'boolean')) {
+    return { kind: 'invalid', source: 'frost' };
+  }
+  const context = safeContext(value);
+  if (value.turn !== undefined && value.turn !== null && value.turn !== 'unavailable'
+      && context.turn === null) return { kind: 'invalid', source: 'frost' };
+  if (value.event === 'turn_metadata' && context.turn === null) {
+    return { kind: 'invalid', source: 'frost' };
+  }
+  const elapsedMs = value.event === 'turn_metadata'
+      && (value.elapsedMs === undefined || value.elapsedMs === null)
+    ? null : validMilliseconds(value.elapsedMs);
+  if ((value.event !== 'turn_metadata' && elapsedMs === null)
+      || (value.event === 'turn_metadata' && elapsedMs === null
+        && value.elapsedMs !== undefined && value.elapsedMs !== null)) {
+    return { kind: 'invalid', source: 'frost' };
+  }
+
+  const metrics = {};
+  if (value.event === 'native_provider_metrics') {
+    for (const [field, stage] of NATIVE_PROVIDER_METRICS) {
+      const durationMs = validMilliseconds(value[field]);
+      metrics[stage] = durationMs;
+    }
+  }
+  return {
+    kind: 'frost',
+    context,
+    event: value.event,
+    elapsedMs,
+    outcome: ['ok', 'failed', 'timeout'].includes(value.outcome) ? value.outcome : 'unknown',
+    timedOut: value.timedOut === true,
+    capMs: validMilliseconds(value.capMs),
+    status: ['ok', 'error', 'timeout', 'unknown', 'handover'].includes(value.status)
+      ? value.status : 'unknown',
+    metrics,
+  };
+}
+
+function parseMcp(line) {
+  const fields = Object.create(null);
+  for (const token of line.slice(MCP_PREFIX.length).trim().split(/\s+/)) {
+    const separator = token.indexOf('=');
+    if (separator < 1) return { kind: 'invalid', source: 'mcp' };
+    const key = token.slice(0, separator);
+    if (Object.hasOwn(fields, key)) return { kind: 'invalid', source: 'mcp' };
+    fields[key] = token.slice(separator + 1);
+  }
+  if (fields.stage !== 'tool') return { kind: 'ignored', source: 'mcp' };
+  if (typeof fields.callId !== 'string' || !SAFE_ID.test(fields.callId)
+      || typeof fields.tool !== 'string' || !SAFE_TOOL.test(fields.tool)
+      || !MCP_STATUSES.has(fields.status)) return { kind: 'invalid', source: 'mcp' };
+  const context = safeContext(fields);
+  if (fields.turn && fields.turn !== 'unavailable' && context.turn === null) {
+    return { kind: 'invalid', source: 'mcp' };
+  }
+  const elapsedMs = fields.elapsedMs === undefined ? null : parseMilliseconds(fields.elapsedMs);
+  const budgetMs = fields.budgetMs === undefined ? null : parseMilliseconds(fields.budgetMs);
+  if ((fields.elapsedMs !== undefined && elapsedMs === null)
+      || (fields.budgetMs !== undefined && budgetMs === null)) return { kind: 'invalid', source: 'mcp' };
+  if ((fields.timedOut !== undefined && !['true', 'false'].includes(fields.timedOut))
+      || (fields.censored !== undefined && !['true', 'false'].includes(fields.censored))) {
+    return { kind: 'invalid', source: 'mcp' };
+  }
+  const timedOut = fields.timedOut === 'true';
+  if ((timedOut && fields.status !== 'timeout')
+      || (fields.status === 'timeout' && fields.timedOut === 'false')) {
+    return { kind: 'invalid', source: 'mcp' };
+  }
+  return {
+    kind: 'mcp',
+    context,
+    callId: fields.callId,
+    tool: fields.tool,
+    status: fields.status,
+    elapsedMs,
+    budgetMs,
+    timedOut,
+    timingCensored: fields.status === 'timeout' || timedOut,
+  };
+}
+
+function parseTimingLine(rawLine) {
+  if (typeof rawLine !== 'string' || rawLine.length > MAX_LINE_LENGTH) {
+    return { kind: 'invalid', source: 'line' };
+  }
+  const line = withoutTimestamp(rawLine);
+  if (line.startsWith(FROST_PREFIX)) return parseFrost(line);
+  if (line.startsWith(MCP_PREFIX)) return parseMcp(line);
+  return null;
+}
+
+function contextKey(context) {
+  return JSON.stringify([context.category, context.language, context.ingress, context.version]);
+}
+
+function mergeContext(left, right) {
+  const result = {};
+  const conflicts = [];
+  for (const key of ['category', 'language', 'ingress', 'version']) {
+    const missingValues = key === 'category' ? new Set(['unclassified', 'unknown'])
+      : key === 'version' ? new Set(['unavailable']) : new Set(['unknown']);
+    const missing = key === 'category' ? 'unclassified'
+      : key === 'version' ? 'unavailable' : 'unknown';
+    const a = left?.[key] || missing;
+    const b = right?.[key] || missing;
+    if (a === b) result[key] = a;
+    else if (missingValues.has(a)) result[key] = b;
+    else if (missingValues.has(b)) result[key] = a;
+    else {
+      result[key] = missing;
+      conflicts.push(key);
+    }
+  }
+  return { context: result, conflicts };
+}
+
+function applyContextConflicts(context, conflicts) {
+  const result = { ...context };
+  for (const key of conflicts) {
+    result[key] = key === 'category' ? 'unclassified'
+      : key === 'version' ? 'unavailable' : 'unknown';
+  }
+  return result;
+}
+
+function createGroup(context, stage, measure) {
+  return {
+    context: {
+      category: context.category,
+      language: context.language,
+      ingress: context.ingress,
+      version: context.version,
+    },
+    stage, measure, n: 0, completedN: 0, failedN: 0, censoredN: 0,
+    unavailableN: 0, unknownOutcomeN: 0, durations: [], censorBounds: new Map(),
+    budgets: new Map(),
+  };
+}
+
+function addObservation(groups, context, stage, measure, details = {}) {
+  const key = JSON.stringify([contextKey(context), stage, measure]);
+  let group = groups.get(key);
+  if (!group) {
+    group = createGroup(context, stage, measure);
+    groups.set(key, group);
+  }
+  group.n++;
+  const { durationMs, status = 'ok', censored = false, budgetMs = null } = details;
+  if (budgetMs !== null) group.budgets.set(budgetMs, (group.budgets.get(budgetMs) || 0) + 1);
+  if (status === 'error' || status === 'failed') group.failedN++;
+  if (censored) {
+    group.censoredN++;
+    if (durationMs !== null) group.censorBounds.set(durationMs, (group.censorBounds.get(durationMs) || 0) + 1);
+    else group.unavailableN++;
+    return;
+  }
+  if (durationMs === null) {
+    group.unavailableN++;
+    return;
+  }
+  if (status === 'unknown') {
+    group.unknownOutcomeN++;
+    return;
+  }
+  group.completedN++;
+  group.durations.push(durationMs);
+}
+
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function nearestRank(values, percentile) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.max(0, Math.ceil(percentile * sorted.length) - 1)];
+}
+
+function sameEvent(left, right) {
+  return left.elapsedMs === right.elapsedMs
+    && left.outcome === right.outcome
+    && left.status === right.status
+    && contextKey(left.context) === contextKey(right.context)
+    && JSON.stringify(left.metrics) === JSON.stringify(right.metrics);
+}
+
+function summarize(records, counters = {}) {
+  const groups = new Map();
+  const turnEvents = new Map();
+  const turnContexts = new Map();
+  const turnContextConflicts = new Map();
+  let duplicateRecords = 0;
+  let ambiguousEvents = 0;
+  let metadataConflicts = 0;
+  const seenCalls = new Map();
+
+  for (const record of records) {
+    if (record.kind === 'frost') {
+      if (!record.context.turn) {
+        addFrostObservations(groups, record);
+        continue;
+      }
+      const context = turnContexts.get(record.context.turn);
+      if (!context) turnContexts.set(record.context.turn, record.context);
+      else {
+        const merged = mergeContext(context, record.context);
+        turnContexts.set(record.context.turn, merged.context);
+        if (merged.conflicts.length) {
+          metadataConflicts++;
+          const conflicts = turnContextConflicts.get(record.context.turn) || new Set();
+          for (const key of merged.conflicts) conflicts.add(key);
+          turnContextConflicts.set(record.context.turn, conflicts);
+        }
+      }
+      let events = turnEvents.get(record.context.turn);
+      if (!events) {
+        events = new Map();
+        turnEvents.set(record.context.turn, events);
+      }
+      if (events.has(record.event)) {
+        const prior = events.get(record.event);
+        if (prior && sameEvent(prior, record)) duplicateRecords++;
+        else {
+          events.set(record.event, null);
+          ambiguousEvents++;
+        }
+      } else events.set(record.event, record);
+    } else if (record.kind === 'mcp' && record.context.turn) {
+      const context = turnContexts.get(record.context.turn);
+      if (!context) turnContexts.set(record.context.turn, record.context);
+      else {
+        const merged = mergeContext(context, record.context);
+        turnContexts.set(record.context.turn, merged.context);
+        if (merged.conflicts.length) {
+          metadataConflicts++;
+          const conflicts = turnContextConflicts.get(record.context.turn) || new Set();
+          for (const key of merged.conflicts) conflicts.add(key);
+          turnContextConflicts.set(record.context.turn, conflicts);
+        }
+      }
+    }
+  }
+
+  const uncorrelatedCalls = [];
+  for (const record of records) {
+    if (record.kind !== 'mcp') continue;
+    const dedupeKey = record.context.turn ? `${record.context.turn}:${record.callId}` : null;
+    if (!dedupeKey) {
+      uncorrelatedCalls.push(record);
+      continue;
+    }
+    if (!seenCalls.has(dedupeKey)) {
+      seenCalls.set(dedupeKey, record);
+      continue;
+    }
+    const prior = seenCalls.get(dedupeKey);
+    if (!prior) continue;
+    if (prior.tool === record.tool && prior.elapsedMs === record.elapsedMs
+        && prior.status === record.status && prior.budgetMs === record.budgetMs
+        && prior.timedOut === record.timedOut) duplicateRecords++;
+    else {
+      seenCalls.set(dedupeKey, null);
+      ambiguousEvents++;
+    }
+  }
+  const uniqueCalls = [...uncorrelatedCalls, ...[...seenCalls.values()].filter(Boolean)];
+  for (const record of uniqueCalls) {
+    const parentContext = record.context.turn ? turnContexts.get(record.context.turn) : null;
+    const merged = parentContext ? mergeContext(parentContext, record.context)
+      : { context: record.context, conflicts: [] };
+    if (merged.conflicts.length) metadataConflicts++;
+    const context = applyContextConflicts(merged.context,
+      turnContextConflicts.get(record.context.turn) || []);
+    const status = record.status === 'ok' ? 'ok' : record.status === 'error' ? 'error' : 'unknown';
+    addObservation(groups, context, `tool:${record.tool}`, 'duration', {
+      durationMs: record.elapsedMs,
+      status,
+      censored: record.timingCensored,
+      budgetMs: record.budgetMs,
+    });
+  }
+
+  for (const [turn, events] of turnEvents) {
+    const context = turnContexts.get(turn) || safeContext({});
+    for (const record of events.values()) {
+      if (record) addFrostObservations(groups, { ...record, context });
+    }
+    for (const [startName, endName, stage] of DERIVED_INTERVALS) {
+      const start = events.get(startName), end = events.get(endName);
+      if (!start || !end) continue;
+      const durationMs = end.elapsedMs - start.elapsedMs;
+      if (durationMs < 0) {
+        ambiguousEvents++;
+        continue;
+      }
+      addObservation(groups, context, stage, 'duration', { durationMs });
+    }
+  }
+
+  const resultGroups = [...groups.values()].map(group => ({
+    ...group,
+    p50Ms: median(group.durations),
+    p95Ms: nearestRank(group.durations, 0.95),
+    durations: undefined,
+    censorBounds: [...group.censorBounds.entries()].sort((a, b) => a[0] - b[0]),
+    budgets: [...group.budgets.entries()].sort((a, b) => a[0] - b[0]),
+  })).sort((a, b) => contextKey(a.context).localeCompare(contextKey(b.context))
+    || a.stage.localeCompare(b.stage) || a.measure.localeCompare(b.measure));
+
+  const categories = new Map();
+  const eventCounts = new Map([...FROST_EVENTS].map(event => [event, 0]));
+  for (const record of records) {
+    if (record.kind === 'frost') eventCounts.set(record.event, eventCounts.get(record.event) + 1);
+  }
+  for (const context of turnContexts.values()) {
+    const key = JSON.stringify([context.category, context.language, context.ingress, context.version]);
+    categories.set(key, (categories.get(key) || 0) + 1);
+  }
+  const toolTurnCount = new Set(records.filter(record => record.kind === 'mcp' && record.context.turn)
+    .map(record => record.context.turn)).size;
+
+  return {
+    counters: {
+      frostRecords: records.filter(record => record.kind === 'frost').length,
+      mcpRecords: records.filter(record => record.kind === 'mcp').length,
+      invalidRecords: counters.invalidRecords || 0,
+      ignoredEvents: counters.ignoredEvents || 0,
+      duplicateRecords,
+      ambiguousEvents,
+      metadataConflicts,
+      turns: turnContexts.size,
+      turnsWithTools: toolTurnCount,
+      uncorrelatedToolRecords: records.filter(record => record.kind === 'mcp' && !record.context.turn).length,
+    },
+    eventCoverage: [...eventCounts.entries()].map(([event, count]) => ({ event, count })),
+    categoryCoverage: [...categories.entries()].map(([key, count]) => ({ dimensions: JSON.parse(key), count })),
+    groups: resultGroups,
+  };
+}
+
+function addFrostObservations(groups, record) {
+  const { context, event, elapsedMs } = record;
+  if (EVENT_LATENCIES.has(event)) {
+    addObservation(groups, context, EVENT_LATENCIES.get(event), 'latency', { durationMs: elapsedMs });
+  } else if (event === 'native_returned') {
+    addObservation(groups, context, 'native_conversation_to_return', 'latency', {
+      durationMs: elapsedMs,
+      status: record.outcome === 'ok' ? 'ok' : record.outcome === 'failed' ? 'failed' : 'unknown',
+      censored: record.timedOut || record.status === 'timeout' || record.status === 'censored',
+    });
+  } else if (event === 'final_pass') {
+    addObservation(groups, context, 'final_pass', 'duration', {
+      durationMs: elapsedMs,
+      status: record.outcome === 'ok' ? 'ok' : record.outcome === 'failed' ? 'failed' : 'unknown',
+      censored: record.timedOut || record.status === 'timeout' || record.status === 'censored',
+    });
+  } else if (event === 'foreground_cap') {
+    addObservation(groups, context, 'foreground_handover', 'duration', {
+      durationMs: elapsedMs, status: 'ok', budgetMs: record.capMs,
+    });
+  } else if (event === 'household_fast_path') {
+    addObservation(groups, context, 'household_fast_path', 'duration', { durationMs: elapsedMs });
+  } else if (event === 'native_provider_metrics') {
+    for (const [stage, durationMs] of Object.entries(record.metrics)) {
+      addObservation(groups, context, stage, 'duration', {
+        durationMs,
+        status: durationMs === null ? 'unknown' : 'ok',
+      });
+    }
+  }
+}
+
+function formatMs(value) {
+  if (value === null || value === undefined) return 'N/A';
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+function formatCounts(entries) {
+  return entries.length ? entries.map(([ms, count]) => `>=${ms} ms x ${count}`).join(', ') : '-';
+}
+
+function formatBudgets(entries) {
+  return entries.length ? entries.map(([ms, count]) => `${ms} ms x ${count}`).join(', ') : '-';
+}
+
+function renderReport(summary) {
+  const { counters, groups } = summary;
+  const observedCategories = new Set(summary.categoryCoverage.map(({ dimensions }) => dimensions[0]));
+  const allowedCategories = [...CATEGORIES].filter(category => category !== 'unknown');
+  const lines = [
+    '# Turn timing aggregate',
+    '',
+    `Records: ${counters.frostRecords} Frost, ${counters.mcpRecords} MCP; invalid: ${counters.invalidRecords}; `
+      + `ignored event types: ${counters.ignoredEvents}.`,
+    `Correlated turns: ${counters.turns}; turns with tools: ${counters.turnsWithTools}; `
+      + `uncorrelated tool records: ${counters.uncorrelatedToolRecords}; duplicate records: ${counters.duplicateRecords}; `
+      + `ambiguous events: ${counters.ambiguousEvents}; metadata conflicts: ${counters.metadataConflicts}.`,
+    'p50 is the median; p95 uses nearest rank. Quantiles use completed observations only. '
+      + 'Timed-out/censored observations remain counted with their observed lower bounds; missing timings are N/A.',
+    '`censored:true` denotes withheld content, not a censored timing; only explicit timeout/censor status affects timing quantiles.',
+    '',
+    '| Category | Language | Ingress | Version | Stage / tool | Measure | n | Complete | Failed | Timed out / censored | Timing unavailable | Outcome unknown | Budget values | p50 ms | p95 ms | Censor lower bounds |',
+    '|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---|',
+  ];
+  for (const group of groups) {
+    lines.push(`| ${group.context.category} | ${group.context.language} | ${group.context.ingress} | ${group.context.version} `
+      + `| ${group.stage} | ${group.measure} | ${group.n} | ${group.completedN} | ${group.failedN} `
+      + `| ${group.censoredN} | ${group.unavailableN} | ${group.unknownOutcomeN} `
+      + `| ${formatBudgets(group.budgets)} | ${formatMs(group.p50Ms)} | ${formatMs(group.p95Ms)} `
+      + `| ${formatCounts(group.censorBounds)} |`);
+  }
+  const slow = groups.filter(group => group.measure === 'duration' && group.p95Ms !== null)
+    .sort((a, b) => b.p95Ms - a.p95Ms || b.n - a.n).slice(0, 3);
+  lines.push('', '## Slowest measured duration stages');
+  if (!slow.length) lines.push('', 'No completed stage-duration observations were available to rank.');
+  else {
+    lines.push('', '| Rank | Category | Language | Ingress | Stage / tool | n | p95 ms | Censored |',
+      '|---:|---|---|---|---|---:|---:|---:|');
+    slow.forEach((group, index) => lines.push(`| ${index + 1} | ${group.context.category} | ${group.context.language} `
+      + `| ${group.context.ingress} | ${group.stage} | ${group.n} | ${formatMs(group.p95Ms)} | ${group.censoredN} |`));
+  }
+  lines.push('', '## Category coverage', '');
+  if (summary.categoryCoverage.length) {
+    lines.push('| Category | Language | Ingress | Version | Correlated turns |',
+      '|---|---|---|---|---:|');
+    for (const { dimensions, count } of summary.categoryCoverage) {
+      lines.push(`| ${dimensions[0]} | ${dimensions[1]} | ${dimensions[2]} | ${dimensions[3]} | ${count} |`);
+    }
+  } else {
+    lines.push('No turn IDs were available to count categorized turns.');
+  }
+  const missingCategories = allowedCategories.filter(category => !observedCategories.has(category));
+  lines.push('', `Allowed categories with no tagged correlated turns: ${missingCategories.join(', ') || 'none'}.`,
+    '', '## Frost event coverage', '',
+    '| Event | Records |', '|---|---:|');
+  for (const { event, count } of summary.eventCoverage) lines.push(`| ${event} | ${count} |`);
+  lines.push('', 'No route-duration event is defined in this log schema. A `sessions_spawn` tool timing is only the spawn call, not delegated work completion.',
+    '', 'Raw prompts, replies, tool call IDs, arguments, results, model names and other unapproved fields are omitted.');
+  return lines.join('\n');
+}
+
+function createCollector() {
+  const records = [];
+  const counters = { invalidRecords: 0, ignoredEvents: 0 };
+  let overflow = false;
+  return {
+    addLine(line) {
+      const parsed = parseTimingLine(line);
+      if (!parsed) return;
+      if (parsed.kind === 'invalid') {
+        counters.invalidRecords++;
+        return;
+      }
+      if (parsed.kind === 'ignored') {
+        counters.ignoredEvents++;
+        return;
+      }
+      if (records.length >= MAX_RECORDS) {
+        overflow = true;
+        return;
+      }
+      records.push(parsed);
+    },
+    finish() {
+      if (overflow) throw new Error('Timing record limit exceeded; narrow the input window.');
+      if (!records.length) throw new Error('No recognized timing records were found.');
+      return summarize(records, counters);
+    },
+  };
+}
+
+async function main() {
+  if (process.stdin.isTTY) {
+    process.stderr.write('Pipe server log lines to this command; it writes only an aggregate report.\n');
+    process.exitCode = 2;
+    return;
+  }
+  const collector = createCollector();
+  const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  try {
+    for await (const line of input) collector.addLine(line);
+    const summary = collector.finish();
+    process.stdout.write(`${renderReport(summary)}\n`);
+    if (summary.counters.invalidRecords > 0 || summary.counters.ambiguousEvents > 0
+        || summary.counters.metadataConflicts > 0) process.exitCode = 2;
+  } catch (error) {
+    process.stderr.write(`Timing report unavailable: ${error.message}\n`);
+    process.exitCode = 2;
+  }
+}
+
+if (require.main === module) main();
+
+module.exports = { createCollector, renderReport };

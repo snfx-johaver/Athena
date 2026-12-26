@@ -1,0 +1,166 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { createCollector, renderReport } = require('../scripts/aggregate-turn-timing.cjs');
+
+const turn = '7f3a2d18-6b6b-4e50-9d14-69cc21415d21';
+const context = {
+  turn,
+  category: 'home-state',
+  language: 'en',
+  ingress: 'chat',
+  version: '5.142.0',
+};
+
+function frost(event, fields = {}) {
+  return `[Frost] latency ${JSON.stringify({
+    clock: 'server',
+    unit: 'ms',
+    event,
+    ...context,
+    ...fields,
+  })}`;
+}
+
+function mcp(fields = {}) {
+  return `[MCP] stage=tool ${Object.entries({
+    turn,
+    callId: 'opaque-call-id',
+    tool: 'homeassistant.get_state',
+    category: 'home-state',
+    language: 'en',
+    ingress: 'chat',
+    version: '5.142.0',
+    status: 'ok',
+    timedOut: 'false',
+    censored: 'false',
+    elapsedMs: '80',
+    budgetMs: '500',
+    ...fields,
+  }).map(([key, value]) => `${key}=${value}`).join(' ')}`;
+}
+
+function collect(lines) {
+  const collector = createCollector();
+  for (const line of lines) collector.addLine(line);
+  return collector.finish();
+}
+
+function group(summary, stage, category = 'home-state') {
+  return summary.groups.find(item => item.stage === stage && item.context.category === category);
+}
+
+{
+  const summary = collect([
+    frost('turn_metadata', { elapsedMs: undefined }),
+    frost('native_request_dispatched', { elapsedMs: 100, model: 'MODEL_PRIVATE_SENTINEL' }),
+    frost('native_provider_start', { elapsedMs: 300 }),
+    frost('native_first_text_delta', { elapsedMs: 700, prompt: 'PROMPT_PRIVATE_SENTINEL' }),
+    frost('final_pass', { elapsedMs: 1200, outcome: 'ok' }),
+    mcp({ censored: 'true', arguments: 'ARGUMENT_PRIVATE_SENTINEL' }),
+  ]);
+  assert.equal(summary.counters.turns, 1);
+  assert.equal(summary.counters.turnsWithTools, 1);
+  assert.equal(summary.eventCoverage.find(item => item.event === 'turn_metadata').count, 1);
+  assert.equal(group(summary, 'provider_start_to_first_text_delta').p50Ms, 400);
+  assert.equal(group(summary, 'final_pass').p95Ms, 1200);
+  assert.equal(group(summary, 'tool:homeassistant.get_state').completedN, 1);
+  assert.equal(group(summary, 'tool:homeassistant.get_state').censoredN, 0);
+  assert.equal(Object.hasOwn(group(summary, 'final_pass').context, 'turn'), false);
+  const report = renderReport(summary);
+  for (const secret of ['MODEL_PRIVATE_SENTINEL', 'PROMPT_PRIVATE_SENTINEL', 'ARGUMENT_PRIVATE_SENTINEL', 'opaque-call-id']) {
+    assert.equal(report.includes(secret), false, `report must omit ${secret}`);
+  }
+  assert.match(report, /home-state/);
+  assert.match(report, /No route-duration event is defined/);
+}
+
+{
+  const summary = collect([
+    mcp({ callId: 'call-one', elapsedMs: '100' }),
+    mcp({ callId: 'call-two', status: 'error', elapsedMs: '200' }),
+    mcp({ callId: 'call-three', status: 'timeout', timedOut: 'true', elapsedMs: '300', budgetMs: '300' }),
+  ]);
+  const result = group(summary, 'tool:homeassistant.get_state');
+  assert.equal(result.n, 3);
+  assert.equal(result.completedN, 2);
+  assert.equal(result.failedN, 1);
+  assert.equal(result.censoredN, 1);
+  assert.equal(result.p50Ms, 150);
+  assert.equal(result.p95Ms, 200);
+  assert.deepEqual(result.censorBounds, [[300, 1]]);
+}
+
+{
+  const summary = collect([
+    '[MCP] stage=tool callId=call-unknown tool=mail.read status=unknown budgetMs=1000',
+    '[MCP] stage=tool callId=call-redacted tool=mail.read status=ok elapsedMs=50 budgetMs=1000 result=PRIVATE_RESULT accountId=PRIVATE_ACCOUNT',
+    '[Frost] latency {"clock":"server","unit":"ms","event":"unlisted_event","prompt":"PRIVATE_PROMPT"}',
+    '[Frost] latency {"clock":"server","unit":"ms","event":"final_pass","prompt":"MALFORMED_PRIVATE',
+  ]);
+  const result = group(summary, 'tool:mail.read', 'unclassified');
+  assert.equal(result.n, 2);
+  assert.equal(result.unavailableN, 1);
+  assert.equal(result.p50Ms, 50);
+  assert.equal(summary.counters.ignoredEvents, 1);
+  assert.equal(summary.counters.invalidRecords, 1);
+  const report = renderReport(summary);
+  for (const secret of ['PRIVATE_RESULT', 'PRIVATE_ACCOUNT', 'PRIVATE_PROMPT', 'MALFORMED_PRIVATE']) {
+    assert.equal(report.includes(secret), false, `report must omit ${secret}`);
+  }
+  assert.match(report, /unclassified/);
+}
+
+{
+  const summary = collect([
+    frost('native_request_dispatched', { elapsedMs: 100 }),
+    frost('native_provider_start', {
+      ...context,
+      turn: 'ea44886a-c561-4a18-9b11-bbad821f04d3',
+      elapsedMs: 300,
+    }),
+  ]);
+  assert.equal(group(summary, 'dispatch_to_provider_start'), undefined);
+}
+
+{
+  const summary = collect([
+    frost('turn_metadata'),
+    frost('foreground_cap', { elapsedMs: 20000, status: 'handover', timedOut: true, capMs: 20000 }),
+  ]);
+  const handover = group(summary, 'foreground_handover');
+  assert.equal(handover.completedN, 1);
+  assert.equal(handover.censoredN, 0);
+}
+
+{
+  const summary = collect([
+    frost('turn_metadata', { category: 'home-state' }),
+    mcp({ tool: 'mail.read', category: 'mail', elapsedMs: '60' }),
+  ]);
+  assert.equal(group(summary, 'tool:mail.read', 'unclassified').p50Ms, 60);
+  assert.equal(group(summary, 'tool:mail.read', 'mail'), undefined);
+  assert.equal(summary.counters.metadataConflicts > 0, true);
+}
+
+{
+  const summary = collect([
+    mcp({ callId: 'duplicate-call', elapsedMs: '90' }),
+    mcp({ callId: 'duplicate-call', elapsedMs: '91' }),
+  ]);
+  assert.equal(group(summary, 'tool:homeassistant.get_state'), undefined);
+  assert.equal(summary.counters.ambiguousEvents, 1);
+}
+
+{
+  const summary = collect([
+    mcp({ callId: 'bad-timeout', status: 'error', timedOut: 'true' }),
+    frost('final_pass', { elapsedMs: 100, timedOut: 'true', outcome: 'failed' }),
+    mcp({ callId: 'valid-call', elapsedMs: '80' }),
+  ]);
+  assert.equal(summary.counters.invalidRecords, 2);
+  assert.equal(group(summary, 'tool:homeassistant.get_state').n, 1);
+  assert.equal(group(summary, 'final_pass'), undefined);
+}
+
+console.log('turn-timing-aggregate: all checks passed');
