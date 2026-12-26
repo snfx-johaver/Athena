@@ -527,10 +527,17 @@ async function main() {
     };
     const { createCalendarWidget } = dom.load('calendarWidget.js', ['createCalendarWidget']);
     const entity = calendarEntityId('calendar-one', 'google');
-    let conversation = 'first', writes = 0;
+    let conversation = '00000000-0000-4000-8000-000000000101', viewGeneration = 1, writes = 0;
+    let language = 'en', turnRef = 'a'.repeat(64), releaseContext = null, blockContext = false;
+    const approvalCalls = [];
     const fetch = async (url, init) => {
       if (url === '/api/communication/accounts') return { ok: true, json: async () => ({ accounts: [] }) };
       const input = JSON.parse(init.body);
+      if (url.startsWith('/api/frost/calendar/approval/')) approvalCalls.push(url);
+      if (url === '/api/frost/calendar/approval/context') {
+        if (blockContext) await new Promise(resolve => { releaseContext = resolve; });
+        return { ok: true, json: async () => ({ conversationId: input.conversationId, language, turnRef }) };
+      }
       if (input.operation !== 'calendars') writes++;
       return { ok: true, json: async () => ({ source: 'athena-communication-calendar',
         operation: input.operation, provider: 'google', accountId: input.accountId, complete: true,
@@ -538,6 +545,7 @@ async function main() {
           name: 'Fixture calendar', canEdit: true }] }) };
     };
     const widget = createCalendarWidget({ document: doc, window: win, conversation: () => conversation,
+      conversationContext: () => ({ id: conversation, generation: viewGeneration }),
       randomUUID: () => '00000000-0000-4000-8000-000000000201', fetch });
     widget.configure({ accountIds: ['personal'], entities: [entity] });
     doc.body.append(widget.element);
@@ -550,10 +558,36 @@ async function main() {
     assert.ok(editor);
     editor.querySelector('form').fire('submit'); await settle();
     assert.equal(writes, 0, 'synthetic submission cannot dispatch a Frost write');
-    conversation = 'second';
+    conversation = '00000000-0000-4000-8000-000000000102';
+    viewGeneration++;
     listeners['snfx:native-conversation-changed']();
     assert.equal(editor.open, false);
     assert.equal(writes, 0);
+    language = 'nl';
+    dom.button(widget.element, 'Add event').fire('click'); await settle();
+    const dutchSave = [...widget.element.querySelectorAll('button')].find(button => button.textContent === 'Afspraak opslaan');
+    assert.ok(dutchSave);
+    assert.equal(dutchSave.disabled, true);
+    const dutchEditor = [...widget.element.querySelectorAll('dialog')].find(dialog => dialog.open);
+    assert.equal(dutchEditor.getAttribute('aria-label'), 'Afspraak bewerken');
+    assert.match(dutchEditor.textContent, /Goedkeuring en agendawijzigingen zijn niet beschikbaar/);
+    listeners['snfx:native-conversation-changed']();
+    language = null;
+    dom.button(widget.element, 'Add event').fire('click'); await settle();
+    assert.equal([...widget.element.querySelectorAll('dialog')].filter(dialog => dialog.open).length, 0);
+    language = 'en'; turnRef = null;
+    dom.button(widget.element, 'Add event').fire('click'); await settle();
+    assert.equal([...widget.element.querySelectorAll('dialog')].filter(dialog => dialog.open).length, 0);
+    turnRef = 'a'.repeat(64);
+    language = 'en'; blockContext = true;
+    dom.button(widget.element, 'Add event').fire('click'); await settle();
+    assert.equal(typeof releaseContext, 'function');
+    viewGeneration++;
+    releaseContext(); await settle();
+    assert.equal([...widget.element.querySelectorAll('dialog')].filter(dialog => dialog.open).length, 0,
+      'a same-conversation generation change must discard a late context response');
+    assert.ok(approvalCalls.length > 0);
+    assert.ok(approvalCalls.every(url => url.endsWith('/context')), 'the held editor never reviews, approves or dispatches');
     widget.stop();
     const page = createCalendarWidget({ document: doc, window: win, surface: 'page', fetch,
       randomUUID: () => '00000000-0000-4000-8000-000000000202' });

@@ -3,6 +3,37 @@ import { widgetIconButton } from './widgetIcons.js?v=7';
 import { enhanceFrostDialog } from './dialogWindow.js?v=4';
 import './calendarConfig.js?v=5';
 
+const editorCopy = {
+  en: {
+    choose: 'Select an event from a connected account first.',
+    writable: 'Load and choose a writable connected calendar in Settings.',
+    unavailable: 'The selected event could not be loaded. Refresh before editing.',
+    readonly: 'This event is read-only. Its provider does not allow a verified change.',
+    failed: 'The calendar editor could not be loaded.',
+    deleteReview: 'Review event deletion', editor: 'Event editor',
+    deleteTitle: 'Delete event', createTitle: 'New event', editTitle: 'Edit event',
+    close: 'Close event editor', calendar: 'Calendar', title: 'Title', allDay: 'All day',
+    start: 'Start', end: 'End (exclusive for all-day events)', location: 'Location', notes: 'Notes',
+    review: 'Review the account, calendar and exact event details before applying this change.',
+    held: 'Calendar approval and changes are unavailable.',
+    delete: 'Confirm deletion', save: 'Save event',
+  },
+  nl: {
+    choose: 'Selecteer eerst een afspraak uit een gekoppeld account.',
+    writable: 'Laad en kies een bewerkbare agenda in Instellingen.',
+    unavailable: 'De geselecteerde afspraak kon niet worden geladen. Vernieuw voordat je deze bewerkt.',
+    readonly: 'Deze afspraak is alleen-lezen. De aanbieder staat geen gecontroleerde wijziging toe.',
+    failed: 'De agenda-editor kon niet worden geladen.',
+    deleteReview: 'Verwijdering van afspraak bekijken', editor: 'Afspraak bewerken',
+    deleteTitle: 'Afspraak verwijderen', createTitle: 'Nieuwe afspraak', editTitle: 'Afspraak bewerken',
+    close: 'Agenda-editor sluiten', calendar: 'Agenda', title: 'Titel', allDay: 'Hele dag',
+    start: 'Begin', end: 'Einde (exclusief bij afspraken voor de hele dag)', location: 'Locatie', notes: 'Notities',
+    review: 'Controleer het account, de agenda en de volledige afspraak voordat je deze wijzigt.',
+    held: 'Goedkeuring en agendawijzigingen zijn niet beschikbaar.',
+    delete: 'Verwijdering bevestigen', save: 'Afspraak opslaan',
+  },
+};
+
 export function calendarPresentationIntent(text) {
   const value = typeof text === 'string' ? text.replace(/"[^"]*"|`[^`]*`/g, ' ').slice(0, 10000) : '';
   return !/\b(?:do not|don't|never|niet)\b/i.test(value)
@@ -327,6 +358,18 @@ export function createCalendarWidget(options = {}) {
       return result;
     } finally { clearTimeout(timer); controllers.delete(controller); }
   }
+  async function approvalRequest(path, body) {
+    const controller = new AbortController(); controllers.add(controller);
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await fetcher(`/api/frost/calendar/approval/${path}`, {
+        method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: controller.signal,
+      });
+      if (!response.ok) throw new Error('Calendar approval request unavailable');
+      return await response.json();
+    } finally { clearTimeout(timer); controllers.delete(controller); }
+  }
   async function discoverCalendars() {
     if (!active || discoveryPending) return;
     discoveryPending = true; discover.disabled = true;
@@ -361,40 +404,60 @@ export function createCalendarWidget(options = {}) {
   async function editEvent(action) {
     const token = generation;
     const conversationId = options.conversation?.() || '';
-    if (options.surface !== 'page' && !conversationId) { notice('⚠', true); return; }
-    const target = selected && calendars.find(calendar => calendar.entityId === selected.calendarId);
-    if (action !== 'create' && !target?.accountId) { notice('Select an event from a connected account first.'); return; }
-    const writable = calendars.filter(calendar => calendar.accountId && calendar.canEdit);
-    if (action === 'create' && !writable.length) { notice('Load and choose a writable connected calendar in Settings.'); return; }
-    const calendar = target || writable[0];
+    const context = options.surface === 'page' ? null : options.conversationContext?.();
+    if (options.surface !== 'page' && (!conversationId || context?.id !== conversationId
+        || !Number.isSafeInteger(context?.generation))) { notice('⚠', true); return; }
+    const current = () => {
+      if (!active || token !== generation) return false;
+      if (options.surface === 'page') return true;
+      const latest = options.conversationContext?.();
+      return latest?.id === conversationId && latest.generation === context.generation
+        && (options.conversation?.() || '') === conversationId;
+    };
+    let copy = editorCopy.en;
     let existing;
     try {
+      if (options.surface !== 'page') {
+        let contextResult;
+        try { contextResult = await approvalRequest('context', { conversationId }); }
+        catch { if (current()) notice('⚠', true); return; }
+        if (!current()) return;
+        if (contextResult?.conversationId !== conversationId || !Object.hasOwn(editorCopy, contextResult.language)
+            || !/^[a-f0-9]{64}$/.test(contextResult.turnRef || '')) {
+          notice('⚠', true); return;
+        }
+        copy = editorCopy[contextResult.language];
+      }
+      const target = selected && calendars.find(calendar => calendar.entityId === selected.calendarId);
+      if (action !== 'create' && !target?.accountId) { notice(copy.choose, true); return; }
+      const writable = calendars.filter(calendar => calendar.accountId && calendar.canEdit);
+      if (action === 'create' && !writable.length) { notice(copy.writable, true); return; }
+      const calendar = target || writable[0];
       if (action !== 'create') existing = (await request({ operation: 'event', accountId: calendar.accountId,
         calendarId: calendar.id, eventId: selected.eventId })).event;
-      if (!active || token !== generation
-          || options.surface !== 'page' && conversationId !== (options.conversation?.() || '')) return;
+      if (!current()) return;
       if (action !== 'create') {
-        if (!existing || existing.id !== selected.eventId) throw new Error('The selected event could not be loaded. Refresh before editing.');
+        if (!existing || existing.id !== selected.eventId) throw new Error(copy.unavailable);
         if (!calendar.canEdit || existing.canEdit === false) {
-          notice('This event is read-only. Its provider does not allow a verified change.', true); return;
+          notice(copy.readonly, true); return;
         }
       }
       const dialog = node('dialog', 'frost-calendar-settings-dialog');
-      dialog.setAttribute('aria-label', action === 'delete' ? 'Review event deletion' : 'Event editor');
+      dialog.setAttribute('aria-label', action === 'delete' ? copy.deleteReview : copy.editor);
       const form = node('form');
       const eventWindow = enhanceFrostDialog(dialog, {
-        title: action === 'delete' ? 'Delete event' : action === 'create' ? 'New event' : 'Edit event',
-        content: form, close: () => dialog.close(), closeLabel: 'Close event editor', document: doc,
+        title: action === 'delete' ? copy.deleteTitle : action === 'create' ? copy.createTitle : copy.editTitle,
+        content: form, close: () => dialog.close(), closeLabel: copy.close, document: doc,
       });
       const choice = node('select');
       for (const entry of action === 'create' ? writable : [calendar]) {
         const option = node('option', '', entry.name); option.value = entry.entityId; choice.append(option);
       }
-      field('Calendar', choice, form);
-      const summary = field('Title', node('input'), form); summary.required = true; summary.maxLength = 1000;
+      field(copy.calendar, choice, form);
+      const summary = field(copy.title, node('input'), form); summary.required = true; summary.maxLength = 1000;
       summary.value = existing?.summary || '';
-      const allDay = field('All day', node('input'), form); allDay.type = 'checkbox'; allDay.checked = Boolean(existing?.start?.date);
-      const start = field('Start', node('input'), form), end = field('End (exclusive for all-day events)', node('input'), form);
+      const allDay = field(copy.allDay, node('input'), form); allDay.type = 'checkbox'; allDay.checked = Boolean(existing?.start?.date);
+      const start = field(copy.start, node('input'), form), end = field(copy.end, node('input'), form);
       start.required = true; end.required = true;
       function populateDates() {
         const dateValue = value => {
@@ -407,35 +470,40 @@ export function createCalendarWidget(options = {}) {
         start.value = dateValue(existing?.start); end.value = dateValue(existing?.end);
       }
       populateDates(); allDay.addEventListener('change', populateDates);
-      const location = field('Location', node('input'), form); location.maxLength = 2000; location.value = existing?.location || '';
-      const description = field('Notes', node('textarea'), form); description.maxLength = 16000; description.value = existing?.description || '';
+      const location = field(copy.location, node('input'), form); location.maxLength = 2000; location.value = existing?.location || '';
+      const description = field(copy.notes, node('textarea'), form); description.maxLength = 16000; description.value = existing?.description || '';
       if (action === 'delete') for (const input of [choice, summary, allDay, start, end, location, description]) input.disabled = true;
-      const message = node('p', '', 'Review the account, calendar and exact event details before applying this change.');
+      const message = node('p', '', copy.review);
       message.setAttribute('role', 'status');
-      const submit = node('button', '', action === 'delete' ? 'Confirm deletion' : 'Save event'); submit.type = 'submit';
-      if (options.surface !== 'page') { message.textContent = '⚠'; submit.disabled = true; }
-      form.append(message, submit); panel.append(dialog);
+      const submit = node('button', '', action === 'delete' ? copy.delete : copy.save); submit.type = 'submit';
+      if (options.surface !== 'page') { message.textContent = copy.held; submit.disabled = true; }
+      form.append(message);
+      form.append(submit); panel.append(dialog);
       eventDialogs.add(dialog);
       dialog.addEventListener('close', () => { eventDialogs.delete(dialog); dialog.remove(); });
       const actionId = (options.randomUUID || (() => globalThis.crypto.randomUUID()))();
+      function actionInput() {
+        const destination = calendars.find(entry => entry.entityId === choice.value);
+        if (!destination?.accountId) throw new Error('Calendar selection unavailable');
+        const instant = value => allDay.checked ? { date: value } : { dateTime: new Date(value).toISOString() };
+        return { operation: action === 'edit' ? 'update' : action,
+          accountId: destination.accountId, calendarId: destination.id,
+          ...(existing ? { eventId: existing.id, revision: existing.revision } : {}),
+          ...(action === 'delete' ? {} : { event: { summary: summary.value, location: location.value,
+            description: description.value, start: instant(start.value), end: instant(end.value) } }) };
+      }
       form.addEventListener('submit', async event => {
         event.preventDefault();
         if (options.surface !== 'page') return;
         submit.disabled = true;
         try {
-          const destination = calendars.find(entry => entry.entityId === choice.value);
-          const instant = value => allDay.checked ? { date: value } : { dateTime: new Date(value).toISOString() };
-          const result = await request({ operation: action === 'edit' ? 'update' : action,
-            accountId: destination.accountId, calendarId: destination.id, confirmed: true, actionId,
-            ...(existing ? { eventId: existing.id, revision: existing.revision } : {}),
-            ...(action === 'delete' ? {} : { event: { summary: summary.value, location: location.value,
-              description: description.value, start: instant(start.value), end: instant(end.value) } }) });
+          const result = await request({ ...actionInput(), confirmed: true, actionId });
           if (!result.verified) throw new Error('The provider change was not verified. Inspect the calendar before repeating it.');
           dialog.close(); selected = null; post('refresh'); notice('Calendar change confirmed.');
         } catch (failure) { message.textContent = failure.message + ' Close and reload before another attempt. No automatic retry was made.'; }
       });
       eventWindow.show();
-    } catch (failure) { if (active && token === generation) notice(failure.message, true); }
+    } catch (failure) { if (current()) notice(options.surface === 'page' ? failure.message : copy.failed, true); }
   }
   function createFrame() {
     frameNonce = [...win.crypto.getRandomValues(new Uint8Array(16))]

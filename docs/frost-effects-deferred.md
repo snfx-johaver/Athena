@@ -154,11 +154,23 @@ A separate Calendar review and decision endpoint requires the same owner,
 administrator and CSRF controls. It reads the selected account and writable
 calendar, rechecks the exact event and provider revision where applicable, and
 reads the authenticated owner's selected native conversation history. The
-receipt binds that conversation ID and the server-resolved turn language
-(`en`, `nl` or `null`); an unavailable history, changed conversation or
-changed language fails closed at decision or dispatch. Ownership of a
-client-selected conversation does not independently prove it is the active
-browser conversation.
+receipt binds that conversation ID, the server-resolved turn language
+(`en`, `nl` or `null`), and a hash of the latest owner turn's server-provided
+ID and text. A missing turn ID, unavailable history, changed conversation,
+turn or language fails closed when the review is rechecked at decision or
+dispatch. These rechecks do not atomically prevent a new turn after the check.
+Ownership of a client-selected conversation does not independently prove it is
+the active browser conversation. The Frost editor compares the local browser
+conversation generation when opening and closes on conversation changes;
+this is not server-attested active context and does not detect every new turn.
+
+The Frost Calendar editor displays localized fields only when an authenticated
+owner history yields a known language and stable turn ID. Its save and delete
+submissions remain disabled and it does not offer a receipt review or approval.
+The existing event projection can omit attendees beyond its limit or without an
+identity, and provider recurrence details are not fully represented. A complete
+exact-action review must resolve those gaps and stale-context handling before
+the widget can be offered for owner testing.
 
 The app-only dispatch endpoint is disabled in production. Its synthetic
 test-only admission exercises rechecking the action, atomically consuming its

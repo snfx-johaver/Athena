@@ -370,7 +370,7 @@ async function checkWidgetReceipts() {
     const calendar = { actionId: '00000000-0000-4000-8000-000000000202', idempotencyKey: 'widget-calendar-one',
       taskId: 'calendar-one', tool: 'calendar.update', args: { eventId: 'event-one', revision: 'r1', title: 'fixture' },
       guardArgs: { accountId: 'account-one', eventId: 'event-one' } };
-    const calendarOrigin = { widget: 'calendar', conversationId: '00000000-0000-4000-8000-000000000205', language: null };
+    const calendarOrigin = { widget: 'calendar', conversationId: '00000000-0000-4000-8000-000000000205', language: null, turnRef: 'a'.repeat(64) };
     const calendarReceipt = await receipts.issue(request, calendar, calendarOrigin);
     await assert.rejects(effects.beginWithWidgetReceipt({ ...calendar, guardArgs: { ...calendar.guardArgs, eventId: 'event-two' } },
       { request, receipt: calendarReceipt, origin: calendarOrigin }), { code: 'widget-receipt-unavailable' });
@@ -495,6 +495,7 @@ async function checkWidgetCalendarHttpReceipt() {
   const conversationId = require('node:crypto').randomUUID();
   let revision = '"revision-one"', editable = true, readCount = 0, existingSummary = 'Fixture';
   let historyAvailable = true, historyFails = false, ownerTurn = 'Are the lights on in my office?', previousTurn = null;
+  let ownerTurnId = 'turn-one:user';
   const event = { summary: 'Fixture', description: '', location: '',
     start: { date: '2027-01-01' }, end: { date: '2027-01-02' } };
   const service = { async execute(input) {
@@ -523,7 +524,7 @@ async function checkWidgetCalendarHttpReceipt() {
       if (!historyAvailable || id !== conversationId) return null;
       return { id, messages: [
         ...(previousTurn ? [{ role: 'user', content: previousTurn }] : []),
-        { role: 'user', content: ownerTurn }, { role: 'assistant', content: 'Hello, what is the weather?' },
+        { role: 'user', id: ownerTurnId, content: ownerTurn }, { role: 'assistant', content: 'Hello, what is the weather?' },
       ] };
     } }));
   const server = app.listen(0, '127.0.0.1');
@@ -540,6 +541,17 @@ async function checkWidgetCalendarHttpReceipt() {
     assert.equal((await post('/review', input, { 'x-not-admin': '1' })).status, 403);
     assert.equal((await post('/review', input, { 'x-not-owner': '1' })).status, 403);
     assert.equal(readCount, 0);
+    assert.equal((await post('/context', { conversationId }, { 'x-unauthenticated': '1' })).status, 401);
+    assert.equal((await post('/context', { conversationId }, { 'x-csrf-token': 'invalid' })).status, 403);
+    assert.equal((await post('/context', { conversationId }, { 'x-not-owner': '1' })).status, 403);
+    assert.equal((await post('/context', { conversationId, language: 'nl' })).status, 400);
+    assert.equal((await post('/context', { conversationId: require('node:crypto').randomUUID() })).status, 409);
+    assert.deepEqual(await (await post('/context', { conversationId })).json(),
+      { conversationId, language: 'en', turnRef: argsHash({ id: ownerTurnId, content: ownerTurn }) });
+    ownerTurnId = null;
+    assert.equal((await (await post('/context', { conversationId })).json()).turnRef, null);
+    assert.equal((await post('/review', input)).status, 409);
+    ownerTurnId = 'turn-one:user';
     const withoutConversation = { ...input };
     delete withoutConversation.conversationId;
     assert.equal((await post('/review', withoutConversation)).status, 400);
@@ -576,7 +588,8 @@ async function checkWidgetCalendarHttpReceipt() {
       assert.equal(response.status, 200);
       const result = await response.json();
       assert.equal(result.language, 'en');
-      assert.deepEqual(result.origin, { widget: 'calendar', conversationId, language: 'en' });
+      assert.deepEqual(result.origin, { widget: 'calendar', conversationId, language: 'en',
+        turnRef: argsHash({ id: ownerTurnId, content: ownerTurn }) });
       assert.equal(result.receiptExecutionAvailable, false);
       assert.equal(result.action.args.accountId, input.accountId);
       assert.equal(result.action.args.eventId, input.eventId);
@@ -598,6 +611,10 @@ async function checkWidgetCalendarHttpReceipt() {
     ownerTurn = 'Is het licht aan in mijn kantoor?';
     assert.equal((await post('/decision', { reviewId: changedLanguage.reviewId })).status, 409);
     ownerTurn = 'Are the lights on in my office?';
+    const repeatedTurn = await review();
+    ownerTurnId = 'turn-two:user';
+    assert.equal((await post('/decision', { reviewId: repeatedTurn.reviewId })).status, 409);
+    assert.equal((await post('/decision', { reviewId: repeatedTurn.reviewId })).status, 409);
     const changed = await review();
     existingSummary = 'Changed independently';
     assert.equal((await post('/decision', { reviewId: changed.reviewId })).status, 409);
@@ -691,7 +708,7 @@ async function checkWidgetCalendarDispatch() {
   const readConversation = async (owner, id, options) => {
     assert.equal(owner, 'owner'); assert.deepEqual(options, { offset: 0 });
     if (!historyAvailable || ![conversationId, otherConversation].includes(id)) return null;
-    return { id, messages: [{ role: 'user', content: ownerTurn }] };
+    return { id, messages: [{ role: 'user', id: 'fixture-turn:user', content: ownerTurn }] };
   };
   app.use('/approval', requireAuth, csrf, createAdministratorGuard({
     users: { getByUsername: async () => ({ role: 'admin' }) },
