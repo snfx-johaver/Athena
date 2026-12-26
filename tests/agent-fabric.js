@@ -360,6 +360,101 @@ function memoryRepository() {
     assert.equal(starts[1].timestamp, undefined);
   });
 
+  await check('cold calendar and weather answers stay with their original native tasks', async () => {
+    const crypto = require('node:crypto');
+    const { createRuntimeAdapters } = require('../lib/agentRuntimeAdapters');
+    const { createCalendarFastPath } = require('../lib/householdFastPath');
+    const { createWeatherFastPath, createWeatherSourceCache } = require('../lib/weather');
+    const repository = memoryRepository();
+    let finish;
+    let notice;
+    const holding = new Promise(resolve => { notice = resolve; });
+    let lookups = 0;
+    let modelCalls = 0;
+    let weatherReady;
+    let weatherCalls = 0;
+    const weatherCache = createWeatherSourceCache({ sourceKey: () => 'fixture', timeoutMs: 5000,
+      load: () => { weatherCalls++; return new Promise(resolve => { weatherReady = resolve; }); },
+      logger: { warn() {} } });
+    const adapters = createRuntimeAdapters({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      calendarFastPath: createCalendarFastPath({
+        sourceKey: () => 'fixture', waitMs: 10, refreshMs: 2000, logger: { warn() {} },
+        lookup: () => { lookups++; return new Promise(resolve => { finish = resolve; }); },
+      }),
+      weatherFastPath: createWeatherFastPath({
+        loadForecast: (signal, { onWaiting }) => weatherCache.readWhenReady(signal, onWaiting),
+        timeoutMs: 5500, logger: { warn() {} },
+      }),
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
+    });
+    const service = createAgentFabric({ repository, adapters, readConversation: async () => ({ mode: 'agent' }) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => true });
+    const conversationId = crypto.randomUUID();
+    const created = await service.createTask({
+      mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+      objective: 'What is on my calendar today?', conversationId, turnId: crypto.randomUUID(),
+    }, 'alice');
+    assert.equal(created.ok, true);
+    const deltas = [];
+    service.events.on(created.task.id, event => {
+      if (event.event_type === 'task.answer_delta') {
+        deltas.push(event.metadata);
+        if (event.metadata.holding) notice();
+      }
+    });
+    const execution = service.executeTask(created.task.id);
+    await holding;
+    assert.equal((await service.readTask(created.task.id, 'alice')).status, 'running');
+    assert.equal(lookups, 1);
+    finish({ text: 'Today: 1 event.' });
+    await execution;
+    const completed = await service.readTask(created.task.id, 'alice');
+    assert.equal(completed.status, 'completed');
+    assert.equal(completed.result_summary, 'Today: 1 event.');
+    assert.equal(completed.repository_context.answerSource, 'household-fast-path');
+    assert.deepEqual(deltas.map(event => [event.runtimeRunId, event.holding, event.text]),
+      [[created.task.repository_context.nativeAgent.runId, true,
+        'I am continuing this in the background. I will deliver the final result here.'],
+      [created.task.repository_context.nativeAgent.runId, false, 'Today: 1 event.']]);
+    assert.equal(lookups, 1);
+    assert.equal(modelCalls, 0);
+    try {
+      const weather = await service.createTask({
+        mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+        objective: "What's the weather today?", conversationId, turnId: crypto.randomUUID(),
+      }, 'alice');
+      assert.equal(weather.ok, true);
+      let weatherNotice;
+      const weatherHolding = new Promise(resolve => { weatherNotice = resolve; });
+      const weatherDeltas = [];
+      service.events.on(weather.task.id, event => {
+        if (event.event_type === 'task.answer_delta') {
+          weatherDeltas.push(event.metadata);
+          if (event.metadata.holding) weatherNotice();
+        }
+      });
+      const weatherExecution = service.executeTask(weather.task.id);
+      await weatherHolding;
+      assert.equal((await service.readTask(weather.task.id, 'alice')).status, 'running');
+      assert.equal(weatherCalls, 1);
+      weatherReady({ enabled: true, location: 'Fixture', current: { temperatureC: 20,
+        condition: 'Clear', apparentC: 20, humidityPercent: 50, windKmh: 5 } });
+      await weatherExecution;
+      const finished = await service.readTask(weather.task.id, 'alice');
+      assert.equal(finished.status, 'completed');
+      assert.match(finished.result_summary, /Fixture.*20 °C/);
+      assert.equal(finished.repository_context.answerSource, 'weather-fast-path');
+      assert.deepEqual(weatherDeltas.map(event => [event.runtimeRunId, event.holding]),
+        [[weather.task.repository_context.nativeAgent.runId, true],
+          [weather.task.repository_context.nativeAgent.runId, false]]);
+      assert.equal(weatherCalls, 1);
+      assert.equal(modelCalls, 0);
+    } finally {
+      weatherCache.close();
+    }
+  });
+
   await check('retired split task IDs are admitted only as canonical Frost tasks', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {

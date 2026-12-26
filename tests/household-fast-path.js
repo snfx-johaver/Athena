@@ -439,6 +439,70 @@ function fake(entities, states = {}) {
     assert.doesNotMatch(JSON.stringify(warnings), /PRIVATE_EVENT_OR_CREDENTIAL/);
   });
 
+  await check('slow calendar reads finish in the original native conversation without replay', async () => {
+    const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+    let finish;
+    let lookupCalls = 0;
+    let modelCalls = 0;
+    let pendingNotice;
+    const noticed = new Promise(resolve => { pendingNotice = resolve; });
+    const events = [];
+    const calendarFastPath = createCalendarFastPath({
+      sourceKey: () => 'fixture', waitMs: 1500, refreshMs: 5000, logger: { warn() {} },
+      lookup: () => { lookupCalls++; return new Promise(resolve => { finish = resolve; }); },
+    });
+    const adapter = createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }), calendarFastPath,
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected model answer' }; },
+    });
+    const task = { objective: 'What is on my calendar today?', repository_context: { nativeAgent: {
+      origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost',
+      sessionSeed: 'fixture', sessionKey: 'agent:frost:fixture', sessionId: 'session',
+      runId: 'calendar-run', envelope: { experience: 'chat' },
+    } } };
+    let settled = false;
+    const result = adapter.startNativeTurn(task, { onLifecycleEvent: event => {
+      events.push(event);
+      if (event.holding) pendingNotice();
+    } }).then(value => { settled = true; return value; });
+    await noticed;
+    await new Promise(resolve => setTimeout(resolve, 1550));
+    assert.equal(settled, false, 'the 1.5-second wait must not settle the turn');
+    assert.equal(lookupCalls, 1);
+    finish({ text: 'Today: 1 event.' });
+    const answer = await result;
+    assert.equal(answer.text, 'Today: 1 event.');
+    assert.equal(answer.nativeSubmission.state, 'not_submitted');
+    assert.equal(answer.answerSource, 'household-fast-path');
+    assert.deepEqual(events.map(event => [event.runtimeRunId, event.holding === true, event.text]),
+      [['calendar-run', true, 'I am continuing this in the background. I will deliver the final result here.'],
+        ['calendar-run', false, 'Today: 1 event.']]);
+    assert.equal((await adapter.startNativeTurn(task)).text, 'Today: 1 event.');
+    assert.equal(lookupCalls, 1, 'cached reads do not replay the lookup');
+    assert.equal(modelCalls, 0, 'a pending calendar read never invokes the model');
+  });
+
+  await check('continued calendar reads remain bounded and cancellable', async () => {
+    let aborted = false;
+    const run = createCalendarFastPath({ sourceKey: () => 'fixture', waitMs: 5, refreshMs: 30,
+      logger: { warn() {} }, lookup: (_text, { signal }) => new Promise(resolve => {
+        signal.addEventListener('abort', () => { aborted = true; resolve(null); }, { once: true });
+      }) });
+    let notices = 0;
+    const result = await run('What is on my calendar today?', {
+      waitForRefresh: true, onWaiting: () => { notices++; },
+    });
+    assert.match(result.text, /cannot check/);
+    assert.equal(notices, 1);
+    assert.equal(aborted, true);
+
+    const controller = new AbortController();
+    const cancelled = run('What is on my calendar today?', {
+      signal: controller.signal, waitForRefresh: true, onWaiting: () => controller.abort(),
+    });
+    await assert.rejects(cancelled, { name: 'AbortError' });
+  });
+
   await check('cancellation interrupts the caller and refresh deadlines abort native work', async () => {
     let finish;
     const run = createCalendarFastPath({ sourceKey: () => 'fixture', waitMs: 1000, logger: { warn() {} },

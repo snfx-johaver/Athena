@@ -397,6 +397,71 @@ async function fastPathCases() {
   source = 'second';
   assert.equal(sourceCache.read(), null, 'a changed source never serves the old location');
   sourceCache.close();
+  {
+    let finish;
+    let fetches = 0;
+    let notice;
+    const pendingNotice = new Promise(resolve => { notice = resolve; });
+    const cache = createWeatherSourceCache({ sourceKey: () => 'fixture', timeoutMs: 5000,
+      load: () => { fetches++; return new Promise(resolve => { finish = resolve; }); },
+      logger: { warn() {} } });
+    const read = createWeatherFastPath({
+      loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
+        ? cache.readWhenReady(signal, onWaiting) : cache.read(),
+      timeoutMs: 5500, logger: { warn() {} }, now: () => new Date('2026-09-25T20:15:00Z'),
+    });
+    try {
+      let settled = false;
+      const answer = read("What's the weather today?", { waitForRefresh: true, onWaiting: notice })
+        .then(value => { settled = true; return value; });
+      await pendingNotice;
+      assert.equal(settled, false, 'the holding notice must not settle a cold weather turn');
+      assert.equal(fetches, 1);
+      finish(forecast);
+      assert.match((await answer).text, /14 °C/);
+      assert.match((await read("What's the weather today?", { waitForRefresh: true })).text, /14 °C/);
+      assert.equal(fetches, 1, 'cached weather does not replay the source');
+    } finally {
+      cache.close();
+    }
+  }
+  {
+    let aborted = false;
+    const cache = createWeatherSourceCache({ sourceKey: () => 'fixture', timeoutMs: 20,
+      load: signal => new Promise(resolve => {
+        signal.addEventListener('abort', () => { aborted = true; resolve(null); }, { once: true });
+      }), logger: { warn() {} } });
+    const read = createWeatherFastPath({
+      loadForecast: signal => cache.readWhenReady(signal), timeoutMs: 100,
+      logger: { warn() {} },
+    });
+    try {
+      assert.match((await read("What's the weather today?", { waitForRefresh: true })).text, /cannot check/i);
+      assert.equal(aborted, true, 'the source deadline aborts a stalled refresh');
+    } finally {
+      cache.close();
+    }
+  }
+  {
+    let source = 'old';
+    let finish;
+    const cache = createWeatherSourceCache({ sourceKey: () => source, timeoutMs: 2000,
+      load: () => new Promise(resolve => { finish = resolve; }), logger: { warn() {} } });
+    try {
+      const controller = new AbortController();
+      const cancelled = cache.readWhenReady(controller.signal);
+      await new Promise(resolve => setImmediate(resolve));
+      controller.abort();
+      await assert.rejects(cancelled, { name: 'AbortError' });
+      const old = cache.readWhenReady();
+      source = 'new';
+      assert.equal(cache.read(), null);
+      finish(forecast);
+      assert.equal(await old, null, 'a source change cannot deliver an old forecast');
+    } finally {
+      cache.close();
+    }
+  }
   let aborted = false;
   const slow = createWeatherFastPath({ loadForecast: signal => new Promise(() => {
     signal.addEventListener('abort', () => { aborted = true; });

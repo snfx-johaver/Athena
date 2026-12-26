@@ -491,10 +491,24 @@ async function withFetch(fake, fn) {
   const nativeChatRoute = serverSource.slice(serverSource.indexOf("app.post('/api/ai/chat'"),
     serverSource.indexOf("app.post('/api/frost/voice/events'"));
   assert.ok(nativeChatRoute.length > 200, 'actual native chat route extracted');
-  assert.match(nativeChatRoute, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';/);
-  assert.match(nativeChatRoute, /runOpenclawConversation\(\{[\s\S]*agentId: routedAgentId/);
-  assert.doesNotMatch(nativeChatRoute, /withSiteRag\(|withAgentBoardContext\(|withMcpToolInstructions\(/,
-    'site references are not injected into the native Chat turn by ATHENA');
+  function assertNativeChatRouting(route) {
+    assert.match(route, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';/);
+    assert.match(route, /const modelInput = \{[^}]*agentId: routedAgentId,/);
+    assert.match(route, /runOpenclawConversation\(modelInput\)/);
+    assert.doesNotMatch(route, /withSiteRag\(|withAgentBoardContext\(|withMcpToolInstructions\(/,
+      'site references are not injected into the native Chat turn by ATHENA');
+  }
+  assertNativeChatRouting(nativeChatRoute);
+  for (const [original, replacement] of [
+    ["'fast-path' : 'frost'", "'fast-path' : 'grid'"],
+    ['agentId: routedAgentId,\n        reservedRunId', "agentId: 'grid',\n        reservedRunId"],
+    ['runOpenclawConversation(modelInput)', 'runOpenclawConversation({})'],
+    ['let turnMessages = messages.slice(-13);', 'let turnMessages = await withSiteRag(messages, req, res);'],
+  ]) {
+    const mutated = nativeChatRoute.replace(original, replacement);
+    assert.notStrictEqual(mutated, nativeChatRoute, 'mutation must change the route');
+    assert.throws(() => assertNativeChatRouting(mutated), assert.AssertionError);
+  }
   assert.match(serverSource, /async function withSiteRag\(messages, req, res\)/);
 
   assert.match(appSource, /function appendRagCitations/);
