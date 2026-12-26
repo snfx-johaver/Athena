@@ -122,3 +122,25 @@ It requires the existing disposable test database configuration and a database
 named `keeper_test_*`; `node tests/frost-effects.js --require-receipt-postgres`
 fails instead of skipping when that configuration is absent. The test creates
 and removes only its own uniquely named schema.
+
+## Widget receipt foundation
+
+The internal widget receipt store is separate from native tool approvals. It
+binds a two-minute, single-use opaque receipt to the configured owner, current
+persisted HTTP session, widget action ID, conversation identifier and exact
+ledger arguments and guard arguments. The receipt is consumed transactionally
+with a new effects row; a conflicting row, expired receipt, changed action or
+changed session fails closed. Only hashes of the token, session ID and action
+binding are retained. The owner session and credential version are checked
+under database locks before committing. A receipt is not evidence that an effect
+was dispatched or completed.
+
+There is deliberately no HTTP issuer or widget integration yet. A future
+integration must authenticate and CSRF-protect the owner decision, display and
+independently validate the exact complete action and origin, retain the same
+current HTTP session through consumption, and preserve the existing widget and
+provider admission checks. The native Communication bridge does not carry that
+session authority. Do not pass an HTTP session ID through the bridge or treat a
+bridge bearer, browser-supplied receipt fields or `confirmed` flag as approval.
+Calls and Calendar are not made ready by this foundation; the NEXUS
+generation-bound report hold remains unchanged.
