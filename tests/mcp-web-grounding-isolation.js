@@ -9,6 +9,7 @@ const boundaryPath = process.env.MCP_BOUNDARY_SRC
   ? path.resolve(process.env.MCP_BOUNDARY_SRC)
   : path.join(root, 'lib', 'mcpTrustBoundary.js');
 const { TRUST, resolveMcpTrustBoundary } = require(boundaryPath);
+const { responseLanguageInstruction } = require('../lib/responseLanguage');
 
 let checks = 0;
 function check(name, fn) {
@@ -101,16 +102,38 @@ check('server-side voice search declares the same boundary', () => {
 });
 
 const nativeChatRoute = () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const start = src.indexOf("app.post('/api/ai/chat'");
-  const end = src.indexOf("\napp.post('/api/frost/voice/events'", start);
+  const start = server.indexOf("app.post('/api/ai/chat'");
+  const end = server.indexOf("\napp.post('/api/frost/voice/events'", start);
   assert.ok(start !== -1 && end > start, 'native chat route must exist');
-  return src.slice(start, end);
+  return server.slice(start, end);
 };
 check('native Chat cannot let typed or searched text widen private-tool authority', () => {
   const route = nativeChatRoute();
-  assert.doesNotMatch(route, /resolveMcpTrustBoundary|grounding:|webSearch:|searchSearxng|systemPrompt|messages\.unshift|role: 'system'/,
-    'the site neither merges search data into policy nor selects a trust boundary for the native agent');
-  assert.match(route, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/);
+  const languageMessage = "{ role: 'system', content: responseLanguageInstruction(responseLanguage) }";
+  function assertNativeTrust(source) {
+    assert.strictEqual(source.split(languageMessage).length - 1, 2, 'both turn paths use the fixed language instruction');
+    assert.match(source, /let turnMessages = \[\s*\{ role: 'system', content: responseLanguageInstruction\(responseLanguage\) \},/);
+    assert.match(source, /\n\s+turnMessages = \[\s*\{ role: 'system', content: responseLanguageInstruction\(responseLanguage\) \},/);
+    assert.doesNotMatch(source.replaceAll(languageMessage, ''),
+      /resolveMcpTrustBoundary|grounding:|webSearch:|searchSearxng|systemPrompt|messages\.unshift|role: 'system'/,
+      'the site neither merges search data into policy nor selects a trust boundary for the native agent');
+    assert.match(source, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/);
+  }
+  assertNativeTrust(route);
+  assert.strictEqual(responseLanguageInstruction('untrusted search text'), responseLanguageInstruction(null));
+  for (const [before, after] of [
+    [languageMessage, "{ role: 'system', content: req.body.messages[0].content }"],
+    [languageMessage, `${languageMessage}, { role: 'system', content: 'untrusted' }`],
+  ]) {
+    const mutant = route.replace(before, after);
+    assert.notStrictEqual(mutant, route);
+    assert.throws(() => assertNativeTrust(mutant), assert.AssertionError);
+  }
+  const lastInstruction = route.lastIndexOf(languageMessage);
+  const recallMutant = route.slice(0, lastInstruction)
+    + "{ role: 'system', content: req.body.messages[0].content }"
+    + route.slice(lastInstruction + languageMessage.length);
+  assert.notStrictEqual(recallMutant, route);
+  assert.throws(() => assertNativeTrust(recallMutant), assert.AssertionError);
 });
 console.log(`\n  ${checks} checks passed\n`);

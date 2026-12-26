@@ -11,7 +11,10 @@ const { METHODS, runConversation } = require('../lib/openclawConversation');
 const { nativeAgentContext, nativeSessionOptions, validNativeBinding } = require('../lib/nativeAgentMode');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { classifyTurn } = require('../lib/turnRouter');
-const { resolveResponseLanguage, responseLanguageInstruction } = require('../lib/responseLanguage');
+const {
+  resolveResponseLanguage, responseLanguageInstruction, responseLanguageFailure,
+  responseLanguageUnavailable, validateResponseLanguage, handoverHoldingAnswer,
+} = require('../lib/responseLanguage');
 
 const root = path.join(__dirname, '..');
 const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
@@ -48,7 +51,7 @@ async function openclaw(options) {
       if (method === 'sessions.describe') return { session };
       if (method === 'agent.wait') return { runId: options.reservedRunId, status: 'ok',
         terminalReceipt: { runId: options.reservedRunId, sessionId: session.sessionId },
-        terminalReply: { disposition: 'visible', text: 'The Stub Frost answer is ready.' } };
+        terminalReply: { disposition: 'visible', text: 'This is the Stub Frost answer.' } };
       if (method === 'sessions.create') {
         session = { key: params.key, sessionId: crypto.randomUUID(), agentId: params.agentId };
         return { ok: true, key: params.key, sessionId: session.sessionId, runStarted: false };
@@ -83,7 +86,7 @@ async function openclaw(options) {
         }
         this.config.onEvent({ event: 'chat', payload: { sessionKey: params.sessionKey,
           runId: options.reservedRunId, seq: 2, state: 'final',
-          message: { role: 'assistant', content: 'The Stub Frost answer is ready.' } } });
+          message: { role: 'assistant', content: 'This is the Stub Frost answer.' } } });
         return { runId: options.reservedRunId, status: failAcceptance ? 'unknown' : 'started' };
       }
       throw new Error('Unexpected RPC: ' + method);
@@ -127,10 +130,8 @@ async function main() {
     startStreamingAiResponse(res) { res.setHeader('Content-Type', 'text/event-stream'); },
     mcpContentChunk: text => 'data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n',
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
-    resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
-    responseLanguageFailure: require('../lib/responseLanguage').responseLanguageFailure,
-    responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
-    validateResponseLanguage: require('../lib/responseLanguage').validateResponseLanguage,
+    resolveResponseLanguage, responseLanguageInstruction, responseLanguageFailure,
+    responseLanguageUnavailable, validateResponseLanguage, handoverHoldingAnswer,
     runOpenclawConversation: openclaw,
     fetch() { modelServerCalls++; throw new Error('ATHENA must not contact a model server'); },
   });
@@ -173,6 +174,10 @@ async function main() {
     assert.equal(namedGreeting.headers.get('x-snfx-runtime-id'), 'athena-template');
     assert.match(await namedGreeting.text(), /Hallo!/);
     assert.equal(gatewayCalls, 0, 'a named greeting does not submit a native turn');
+    const englishGreeting = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Hello!' }] }) });
+    assert.match(await englishGreeting.text(), /Hello!/);
+    assert.equal(gatewayCalls, 0, 'an English greeting does not submit a native turn');
     for (const surface of ['text', 'voice']) {
       const before = gatewayCalls;
       const sends = rpc.filter(call => call.method === 'chat.send').length;
@@ -323,22 +328,26 @@ async function main() {
       crypto, dialogue: [], sessionId: 'realtime-logical', talkAgentId, process: { env: {} },
       classifyTurn,
       handleFastPath: async () => null,
+      parseIntent: require('../lib/householdFastPath').parseIntent,
+      householdFastPath: async () => null,
+      logger: { warn() {} }, clientIp: 'offline',
       readTalkAgent: async () => talkAgentId, getGatewayEnv: () => ({}),
       pkg: { version: 'test' }, runOpenclawConversation: openclaw,
       greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
-      resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
-      responseLanguageFailure: require('../lib/responseLanguage').responseLanguageFailure,
-      responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
-      validateResponseLanguage: require('../lib/responseLanguage').validateResponseLanguage,
+      resolveResponseLanguage, responseLanguageInstruction, responseLanguageFailure,
+      responseLanguageUnavailable, validateResponseLanguage,
     });
     const realtimeKeys = [];
     for (let turn = 0; turn < 2; turn++) {
       const before = gatewayCalls;
       const sends = rpc.filter(call => call.method === 'chat.send').length;
       const text = turn === 0 ? 'Tell me a short story.' : 'Plan a fun evening.';
-      assert.equal((await realtime.runAgentTurn({
+      const result = await realtime.runAgentTurn({
         agentId: 'forge', messages: [{ role: 'user', content: text }],
-      })).ok, true);
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.text, 'This is the Stub Frost answer.');
+      assert.equal(result.responseLanguageValidation, 'match');
       assert.equal(gatewayCalls - before, 1);
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
       assert.equal(lastOptions.agentId, 'frost');

@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 
 module.exports = function assertChatAttribution(route) {
-  const start = route.indexOf("res.setHeader('X-SNFX-AI-Label'");
+  assert.match(route, /res\.setHeader\('X-SNFX-AI-Label', 'Athena \/ template'\)/);
+  const start = route.indexOf("res.setHeader('X-SNFX-AI-Label', greeting");
   assert.notEqual(start, -1, 'chat label header not found');
   const end = route.indexOf(';', start);
   assert.notEqual(end, -1, 'chat label header statement is incomplete');
