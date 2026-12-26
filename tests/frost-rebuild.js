@@ -174,7 +174,9 @@ check('personas compose context without tool authority or worker claims', () => 
 });
 check('Frost policy is goal-led and preserves the native authority boundary', () => {
   assert.match(ROUTING_CONTRACT, /Option B is the binding target architecture/);
-  assert.match(ROUTING_CONTRACT, /Current runtime follows Option B/);
+  assert.match(ROUTING_CONTRACT, /Checked-in source contracts route supported fast paths deterministically and\s+other turns to `frost`/);
+  assert.match(ROUTING_CONTRACT, /Talk configuration guard rejects any agent other\s+than `frost`/);
+  assert.match(ROUTING_CONTRACT, /Full Option B—including NEXUS ownership, explicit slot selection and other\s+runtime boundaries—remains a target and is not deployment-qualified/);
   assert.match(ROUTING_CONTRACT, /Retained\s+v4 staging, legacy identity aliases and split-era records exist for recovery or\s+compatibility/);
   assert.match(NATIVE_ROUTING_GUIDANCE, /One Frost, all channels, voice included/);
   assert.match(FROST_GUIDANCE, /ATHENA owns authentication, transport, presentation, voice and approvals/);

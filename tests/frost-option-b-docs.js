@@ -38,8 +38,9 @@ assert.match(operatingContract, /single `frost` agent/);
 assert.doesNotMatch(operatingContract, /\b4B\b|qwen3-4b|frost-(?:voice|mind)/i);
 
 const repositoryInstructions = read('AGENTS.md');
-assert.match(repositoryInstructions, /Current runtime follows Option B/);
-assert.doesNotMatch(repositoryInstructions, /Current runtime \(until PR 1 merges\)/);
+assert.match(repositoryInstructions, /Checked-in source contracts route supported fast paths deterministically and\s+other turns to `frost`/);
+assert.match(repositoryInstructions, /Talk configuration guard rejects any agent other\s+than `frost`/);
+assert.match(repositoryInstructions, /Full Option B—including NEXUS ownership, explicit slot selection and other\s+runtime boundaries—remains a target and is not deployment-qualified/);
 
 for (const full of walk(root)) {
   const relative = path.relative(root, full).split(path.sep).join('/');

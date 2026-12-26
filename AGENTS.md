@@ -52,10 +52,13 @@ Target (Option B):
 - Skill Workshop: stock plugin, auto-learn on, procedures only; facts go to Keeper.
 - Agent web research fetches the source, cites the final URL and ends with `Source: <URL>`.
 
-Current runtime follows Option B: `lib/turnRouter.js`, the canonical `frost`
-agent and `integrations/openclaw/native-guidance/AGENTS.md` are active. Retained
+Checked-in source contracts route supported fast paths deterministically and
+other turns to `frost`; the Talk configuration guard rejects any agent other
+than `frost`. This establishes source behavior, not deployed configuration.
+Full Option B—including NEXUS ownership, explicit slot selection and other
+runtime boundaries—remains a target and is not deployment-qualified. Retained
 v4 staging, legacy identity aliases and split-era records exist for recovery or
-compatibility; do not treat them as active routing or model-selection policy.
+compatibility; do not treat them as active policy or deployment evidence.
 
 ## Deployment and onboarding
 
