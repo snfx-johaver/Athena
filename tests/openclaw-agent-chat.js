@@ -4764,6 +4764,25 @@ async function httpTurnFixture(options = {}) {
       { status: 'match', detectedLanguage: 'en' });
     assert.deepEqual(validateResponseLanguage('De lichten zijn aan.', 'nl'),
       { status: 'match', detectedLanguage: 'nl' });
+    for (const [text, language] of [
+      ['The lamp is on.', 'en'],
+      ['The lamp is off.', 'en'],
+      ['De lamp is aan.', 'nl'],
+      ['De lamp is uit.', 'nl'],
+      ['The agenda is ready.', 'en'],
+      ['De agenda is klaar.', 'nl'],
+      ['The meeting is on.', 'en'],
+      ['De meeting is aan.', 'nl'],
+      ['The email is ready.', 'en'],
+      ['De email is klaar.', 'nl'],
+      ['The switch is on.', 'en'],
+      ['De switch is aan.', 'nl'],
+    ]) {
+      assert.deepEqual(validateResponseLanguage(text, language),
+        { status: 'match', detectedLanguage: language }, text);
+    }
+    assert.equal(resolveResponseLanguage('Lamp.', 'Is het licht aan?'), 'nl');
+    assert.equal(resolveResponseLanguage('Lamp.', 'Is the light on?'), 'en');
     assert.deepEqual(validateResponseLanguage('The lights are on.', 'nl'),
       { status: 'mismatch', detectedLanguage: 'en' });
     assert.deepEqual(validateResponseLanguage(
@@ -4771,6 +4790,7 @@ async function httpTurnFixture(options = {}) {
       'nl',
     ), { status: 'bilingual', detectedLanguage: null });
     assert.equal(validateResponseLanguage('Dat duurt te lang. That took too long.', 'en').status, 'bilingual');
+    assert.equal(validateResponseLanguage('The lamp is on. De lamp is uit.', 'en').status, 'bilingual');
     assert.equal(validateResponseLanguage('The lights are on in De Pijp.', 'en').status, 'match');
     assert.equal(validateResponseLanguage('The source is https://example.test/de/aan.', 'en').status, 'match');
     assert.deepEqual(validateResponseLanguage('Ready.', 'en'),
@@ -4923,6 +4943,29 @@ async function httpTurnFixture(options = {}) {
     const background = await createOpenClawRuntimeAdapter(options).startNativeTurn(backgroundTask);
     assert.equal(background.text, 'De lichten zijn aan.');
     assert.equal(calls[2].messages[0].content, responseLanguageInstruction('nl'));
+    for (const text of ['The lamp is on.', 'The lamp is off.']) {
+      const events = [];
+      const result = await createOpenClawRuntimeAdapter({
+        ...options,
+        runConversation: input => {
+          input.onLifecycleEvent({ type: 'runtime.answer_delta', text });
+          return Promise.resolve({ ok: true, text, nativeSubmission: { state: 'terminal' } });
+        },
+      }).startNativeTurn(taskFor('What is the lamp status?'), {
+        onLifecycleEvent: event => events.push(event),
+      });
+      assert.equal(result.ok, true);
+      assert.equal(result.text, text);
+      assert.equal(result.responseLanguageValidation, 'match');
+      assert.equal(events.at(-1).text, text);
+    }
+    const mixed = await createOpenClawRuntimeAdapter({
+      ...options,
+      runConversation: async () => ({ ok: true, text: 'The lamp is on. De lamp is uit.' }),
+    }).startNativeTurn(taskFor('What is the lamp status?'));
+    assert.equal(mixed.ok, false);
+    assert.equal(mixed.responseLanguageValidation, 'bilingual');
+    assert.equal(mixed.text, responseLanguageFailure('en'));
     const streamed = [];
     const guarded = await createOpenClawRuntimeAdapter({
       ...options,
