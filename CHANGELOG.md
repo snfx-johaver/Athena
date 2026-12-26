@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.142.1](https://github.com/snfx-johaver/Athena/compare/v5.142.0...v5.142.1) (2026-12-26)
+
+
+### Fixed
+
+* guard backup admission with current journal ([#979](https://github.com/snfx-johaver/Athena/issues/979)) ([7f8b662](https://github.com/snfx-johaver/Athena/commit/7f8b662141da731d00d0a925ecf1fd64e5bc2d61))
+
 ## [5.142.0](https://github.com/snfx-johaver/Athena/compare/v5.141.4...v5.142.0) (2026-12-26)
 
 
