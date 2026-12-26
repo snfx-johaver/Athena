@@ -655,13 +655,75 @@ function harness(responses, options = {}) {
   ok(/not available/i.test(results[2].content), 'an unknown tool becomes a readable refusal', results[2].content);
   ok(results.map((r) => r.tool_call_id).join(',') === 'a,b,c', 'ids are preserved in order');
 
-  // Every call is logged with its name and arguments, regardless of outcome.
-  // WhatsApp, Signal, the LAN and the cameras sit behind this hub; "which tool
-  // ran, with what, and did it work" has to exist somewhere durable.
+  // Every call is logged with privacy-safe stage timing, regardless of outcome.
+  // WhatsApp, Signal, the LAN and the cameras need stage and elapsed time,
+  // without arguments or returned content.
   ok(logged.length === 3, 'every call is logged, successes and failures alike', String(logged.length));
-  ok(logged.every((line) => line.startsWith('[MCP] call ')), 'log lines are tagged for grepping', JSON.stringify(logged[0]));
+  ok(logged.every((line) => line.startsWith('[MCP] stage=tool ')), 'log lines are tagged for grepping', JSON.stringify(logged[0]));
   ok(logged[0].includes('homeassistant__get_version') && logged[0].includes('ok'), 'a success logs its name and outcome', logged[0]);
   ok(logged[2].includes('invented__tool') && logged[2].includes('error'), 'a refusal logs as an error', logged[2]);
+  ok(logged.slice(1).every(line => !/\b(?:elapsedMs|budgetMs)=/.test(line)),
+    'pre-dispatch refusals do not claim a tool duration or budget');
+
+  {
+    let clock = 100;
+    const originalNow = Date.now;
+    const stageLogs = [];
+    try {
+      Date.now = () => clock;
+      await executeToolCalls([{ id: 'timed', name: 'homeassistant__entity_action',
+        arguments: '{"entity_id":"light.fixture","action":"turn_on"}' }], {
+        routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+        knownEntityIds: new Set(['light.fixture']),
+        timeoutMs: 20,
+        perToolTimeoutMs: 50,
+        callTool: async (_server, name, _args, callOptions) => {
+          if (name === 'homeassistant__entity_action') {
+            ok(callOptions.timeoutMs === 20, 'the dispatched timeout uses the clamped budget');
+            clock += 7;
+            return { ok: true, text: 'accepted' };
+          }
+          clock += 100;
+          return { ok: true, text: JSON.stringify({ entity_id: 'light.fixture', state: 'on' }) };
+        },
+        logger: { log: line => stageLogs.push(line), warn() {} },
+      });
+    } finally {
+      Date.now = originalNow;
+    }
+    const stage = stageLogs.find(line => line.startsWith('[MCP] stage=tool '));
+    ok(!!stage && /\belapsedMs=7\b/.test(stage) && /\bbudgetMs=20\b/.test(stage),
+      'stage timing measures only initial dispatch and records its effective budget', stage);
+  }
+
+  const slow = await executeToolCalls(
+    [{ id: 'slow', name: 'homeassistant__get_version', arguments: '{}' }],
+    {
+      routes: { homeassistant__get_version: { id: 'hub', url: 'http://hub/mcp' } },
+      perToolTimeoutMs: 25,
+      timeoutMs: 120000,
+      callTool: async (_server, _name, _args, callOptions) => {
+        ok(callOptions.timeoutMs === 25, 'each tool receives its own bounded timeout', String(callOptions.timeoutMs));
+        throw new Error('fixture tool timeout');
+      },
+      logger: silent,
+    },
+  );
+  ok(/timed out within 25 ms.*Missing result/i.test(slow[0].content),
+    'a slow tool names the missing result instead of failing the whole turn', slow[0].content);
+
+  const failed = await executeToolCalls(
+    [{ id: 'failed', name: 'homeassistant__get_version', arguments: '{}' }],
+    {
+      routes: { homeassistant__get_version: { id: 'hub', url: 'http://hub/mcp' } },
+      perToolTimeoutMs: 25,
+      timeoutMs: 120000,
+      callTool: async () => { throw new Error('connection refused'); },
+      logger: silent,
+    },
+  );
+  ok(/failed before returning a result.*Missing result/i.test(failed[0].content),
+    'an immediate tool failure is distinct from an explicit timeout', failed[0].content);
 
   // A huge tool result is bounded before it becomes a message. The hub's
   // tools/list alone is 254717 bytes; an unbounded result would be resent on
@@ -895,7 +957,7 @@ function harness(responses, options = {}) {
       const projected = frames.join('');
       ok(turns === 1 && res.writableEnded && projected.includes('"status":424')
         && projected.includes('"reason":"' + reason + '"') && projected.endsWith('data: [DONE]\n\n'),
-      `CONTRACT: ${name} native chat projection is one terminal 424 error frame without a retry`);
+      `CONTRACT: ${name} native chat projection is one terminal 424 error frame without a retry\n${projected}`);
     }
   }
   console.log(`\npassed ${pass}   failed ${fail}\n`);
