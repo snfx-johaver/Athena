@@ -926,6 +926,52 @@ async function testNativeRootRecovery() {
         terminalReply: { disposition: 'visible', text: answer } }), null);
     assert.equal((await repository.get('alice', continuationTask.conversation.id)).messages.length, 1);
 
+    const stockTask = await fixture({ missingEvent: true });
+    const stockSession = 'agent:frost:fixture';
+    await db.query(`UPDATE frost_agent_tasks SET status='running', error_code='native_continuation_unavailable',
+      repository_context = repository_context || $2::jsonb WHERE id=$1`,
+    [stockTask.id, JSON.stringify({ nativeAgent: { origin: 'openclaw-native-v1',
+      transport: 'openclaw-chat-v1', binding: 'native-chat-turn-v1', conversationId: stockTask.conversation.id,
+      runId: stockTask.runId, sessionKey: stockSession } })]);
+    await db.query("UPDATE frost_agent_runs SET status='running', completed_at=NULL WHERE task_id=$1", [stockTask.id]);
+    const stockProof = {
+      status: 'continuation_observed', evidenceSource: 'stock-requester-completion',
+      runId: stockTask.runId, sessionKey: stockSession, sessionId: 'physical',
+      continuationRunId: 'successor-b', text: answer,
+      receipt: { runId: 'successor-b', sessionId: 'physical', terminalDisposition: 'visible' },
+      terminalReply: { disposition: 'visible', text: answer },
+      delegation: { status: 'settled', attribution: 'native-completion', children: [
+        { runId: 'child-a', sessionKey: 'child-session-a', requesterRunId: stockTask.runId,
+          continuationRunId: 'successor-a', outcome: 'completed' },
+        { runId: 'child-b', sessionKey: 'child-session-b', requesterRunId: 'successor-a',
+          continuationRunId: 'successor-b', outcome: 'completed' },
+      ] },
+    };
+    const forged = structuredClone(stockProof);
+    forged.delegation.children[1].requesterRunId = 'foreign';
+    await assert.rejects(fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, forged), /exact finalized/);
+    const wrongSession = { ...stockProof, sessionKey: 'foreign' };
+    assert.equal(await fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, wrongSession), null);
+    await db.query("UPDATE frost_agent_tasks SET status='cancellation_requested' WHERE id=$1", [stockTask.id]);
+    assert.equal(await fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, stockProof), null,
+      'a concurrent stop cannot be overwritten by a completed stock answer');
+    await db.query("UPDATE frost_agent_tasks SET status='running' WHERE id=$1", [stockTask.id]);
+    const captured = await fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, stockProof);
+    assert.equal(captured.status, 'completed');
+    assert.equal(captured.result_summary, answer);
+    const storedEvidence = await db.query(`SELECT e.metadata->'nativeOutcome' AS outcome, r.status
+      FROM frost_agent_events e JOIN frost_agent_runs r ON r.task_id=e.task_id
+      WHERE e.task_id=$1 AND e.event_type='task.native_projection'`, [stockTask.id]);
+    assert.equal(storedEvidence.rows.length, 1);
+    assert.deepEqual(storedEvidence.rows[0].outcome, stockProof);
+    assert.equal(storedEvidence.rows[0].status, 'completed');
+    const recoveredStock = await createChatHistoryRepository(pool).get('alice', stockTask.conversation.id);
+    assert.equal(recoveredStock.messages.length, 1);
+    assert.equal(recoveredStock.messages[0].id, stockTask.id);
+    assert.equal(recoveredStock.messages[0].content, answer);
+    assert.equal(recoveredStock.messages[0].metadata.nativeRunId, stockTask.runId);
+    assert.equal(await fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, stockProof), null);
+
     for (const changes of [
       { status: 'failed' }, { answer: '' }, { eventRunId: crypto.randomUUID() }, { submission: 'submission_unknown' },
       { duplicateRun: true }, { summaryMismatch: true },

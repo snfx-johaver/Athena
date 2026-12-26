@@ -12,8 +12,9 @@ including successive completion batches and further requester delegation.
 
 A completion card is not an answer. All observed children must have returned,
 and `agent.wait` must retain the requester's visible final reply and matching
-physical-session terminal receipt. Only then is that answer delivered under the
-original ATHENA turn ID. Requester text is buffered until this decision to keep
+physical-session terminal receipt. Only then is the answer emitted under the
+original ATHENA turn ID; emission does not prove a browser rendered it or that
+the outcome has already been durably captured. Requester text is buffered until this decision to keep
 an interim delegation bridge from becoming another spoken answer. No OpenClaw
 core patch, inferred run-ID naming scheme or model call is involved.
 
@@ -24,7 +25,12 @@ Child outcomes remain explicit; a completed requester reply does not certify
 physical effects. Missing, truncated, mismatched or expired observations leave
 the task awaiting reconciliation, never complete and never automatically
 resubmitted. Recovery reads the same retained history/receipts, including when
-the original yielded run's volatile wait entry has expired.
+the original yielded run's volatile wait entry has expired, when the caller
+already knows that a continuation is required. ATHENA atomically stores a
+validated stock outcome with its task and run, subject to a cancellation-state
+check. The stock wait receipt and reply are volatile: a crash before capture,
+expiry, or Gateway restart can leave the result unknown without replay. A
+restored root status alone does not establish that the turn yielded.
 
 ## Frost routing target
 

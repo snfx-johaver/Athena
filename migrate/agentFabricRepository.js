@@ -1,6 +1,6 @@
 'use strict';
 
-const { nativeContinuation } = require('../lib/nativeAgentProjection');
+const { nativeContinuation, validStockConversationContinuation } = require('../lib/nativeAgentProjection');
 const { settleNativeOrphan } = require('../lib/nativeOrphanReconciliation');
 const { FORGE_DRAFT_APPROVAL } = require('../lib/forgeDelivery');
 
@@ -741,11 +741,13 @@ function createAgentFabricRepository(pool) {
     async settleNativeConversation(taskId, runId, turn) {
       const continued = turn?.status === 'continuation_observed';
       if (continued) {
-        const proof = nativeContinuation({ runId, continuation: turn.continuation }, {
+        const stock = turn.evidenceSource === 'stock-requester-completion';
+        const proof = stock ? null : nativeContinuation({ runId, continuation: turn.continuation }, {
           runId, sessionKey: turn.sessionKey, sessionId: turn.sessionId,
           sessionLifecycleRevision: turn.sessionLifecycleRevision,
         });
-        if (proof.status !== 'visible' || proof.terminalReply.text !== turn.text) {
+        if (stock ? !validStockConversationContinuation(turn, { runId, sessionKey: turn.sessionKey })
+          : proof.status !== 'visible' || proof.terminalReply.text !== turn.text) {
           throw new TypeError('Native conversation continuation requires an exact finalized successor receipt');
         }
       }
@@ -757,7 +759,7 @@ function createAgentFabricRepository(pool) {
         throw new TypeError('Native conversation recovery requires a bound runtime outcome');
       }
       const status = continued || turn.status === 'reply_observed' ? 'completed' : turn.status === 'aborted' ? 'cancelled' : 'failed';
-      const summary = status === 'completed' ? turn.text
+      const summary = status === 'completed' ? turn.text.replace(/\r\n?/g, '\n').trim().slice(0, 4000)
         : status === 'cancelled' ? 'Native conversation stopped; physical effects unverified'
           : turn.error || 'Native conversation failed';
       const { rows } = await pool.query(
@@ -773,6 +775,8 @@ function createAgentFabricRepository(pool) {
                  AND $7::jsonb->>'status' = 'aborted'
                  AND $7::jsonb->>'evidenceSource' = 'native-session-terminal'))
              AND t.repository_context->'nativeAgent'->>'runId' = $2
+             AND ($7::jsonb->>'evidenceSource' IS DISTINCT FROM 'stock-requester-completion'
+               OR t.status = 'running')
              AND ($7::jsonb->>'status' <> 'continuation_observed'
                OR t.repository_context->'nativeAgent'->>'sessionKey' = $7::jsonb->>'sessionKey')
              AND NOT (t.repository_context->'nativeAgent' ? 'capabilityScope')

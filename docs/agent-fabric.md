@@ -325,9 +325,16 @@ Model deltas remain transient. A completed task or successful stream write is
 not proof that a client rendered the answer. This recovery does not cover Talk
 audio or a Talk text submission whose task ID was never received.
 
-### Yielded roots and durable continuations
+### Yielded roots and continuation evidence
 
-The additive native capability `agents.durable_continuation.v1` supplies
+Stock Gateway 2026.12.5 can expose a correlated child-completion history and
+an in-memory requester terminal receipt. When the exact session, child graph,
+successor and visible reply all match, ATHENA atomically captures the evidence
+with the original task and run. The receipt is not durable across Gateway
+restart; expiry or a crash before capture leaves the result unknown and never
+replays the turn. See [stock continuation](openclaw-gateway.md#original-turn-continuation-stock-2026125).
+
+The separate, non-stock additive capability `agents.durable_continuation.v1` supplies
 `agent.wait(originalRunId).continuation`; it does not change the original
 run's cached yield into a different run's terminal outcome. SNFX pins the
 requester's physical session UUID and lifecycle revision after acceptance.
@@ -340,8 +347,8 @@ The receipt's bounded, contiguous lineage binds every yielded batch to its
 admitted successor; graph reconciliation matches those exact requester/child
 run edges, including later delegation waves and their failures. Missing batch
 members, cycles and conflicting edges remain unavailable.
-History, a run-name prefix, child delivery and the latest assistant message
-are never continuation evidence.
+For that non-stock contract, history, a run-name prefix, child delivery and
+the latest assistant message are not a substitute for its receipt.
 
 Pending receipts are polled with backoff inside the existing turn budget,
 without another dispatch. Missing, expired, invalid or rotated bindings leave
@@ -360,7 +367,7 @@ admission, or retain the exact admitted owner's terminal outcome and timestamp
 after the cancellation request. An owner that completed before stopping is
 reported as completed-before-stop evidence, never relabelled as aborted.
 
-This consumer contract requires coordinated native producer qualification;
+This non-stock consumer contract requires coordinated native producer qualification;
 its presence in this repository is not a claim of production deployment or
 successful live acceptance.
 

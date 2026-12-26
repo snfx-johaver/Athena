@@ -1105,6 +1105,57 @@ function memoryRepository() {
     }
   });
 
+  await check('stock continuation capture is atomic and never falls back after a state race or error', async () => {
+    const crypto = require('crypto');
+    for (const scenario of ['captured', 'cancelled', 'error']) {
+      const repository = memoryRepository();
+      let captures = 0, successWrites = 0, submissions = 0;
+      const finishRun = repository.finishRun.bind(repository);
+      repository.finishRun = async (...args) => { successWrites++; return finishRun(...args); };
+      repository.settleNativeConversation = async (taskId, runId, outcome) => {
+        captures++;
+        const task = repository.tasks.get(taskId);
+        assert.equal(runId, task.repository_context.nativeAgent.runId);
+        assert.equal(outcome.text, 'Completed answer.');
+        if (scenario === 'cancelled') { task.status = 'cancellation_requested'; return null; }
+        if (scenario === 'error') throw new Error('fixture capture failed');
+        const run = [...repository.runs.values()].find(item => item.task_id === taskId);
+        run.status = 'completed';
+        task.status = 'completed';
+        task.result_summary = outcome.text;
+        return task;
+      };
+      const service = createAgentFabric({
+        env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+        logger: { error() {} },
+        readConversation: async () => ({ mode: 'agent' }),
+        adapters: new Map([['openclaw', {
+          capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
+          startNativeTurn: async task => {
+            submissions++;
+            return { ok: true, protocol: 'openclaw-chat-v1', text: 'Completed answer.',
+              nativeSubmission: { state: 'terminal', runId: task.repository_context.nativeAgent.runId },
+              nativeOutcome: { evidenceSource: 'stock-requester-completion', text: 'Completed answer.' } };
+          },
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const task = (await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        objective: 'Delegate a plan', conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() }, 'alice')).task;
+      await service.executeTask(task.id);
+      assert.equal(captures, 1, scenario);
+      assert.equal(successWrites, 0, scenario);
+      assert.equal(repository.tasks.get(task.id).status,
+        scenario === 'captured' ? 'completed' : scenario === 'cancelled' ? 'cancellation_requested' : 'running');
+      assert.equal(repository.events.filter(event => event.event_type === 'task.completed').length,
+        scenario === 'captured' ? 1 : 0);
+      assert.equal(repository.events.some(event =>
+        event.event_type === 'task.native_projection' && event.metadata.nativeOutcome), false);
+      await service.executeTask(task.id);
+      assert.equal(submissions, 1, scenario);
+    }
+  });
+
   await check('yielded roots retain reservations until a bound continuation and complete settled graph arrive', async () => {
     const crypto = require('crypto');
     for (const mutation of ['none', 'pending', 'unavailable', 'active', 'unknown', 'incomplete',
