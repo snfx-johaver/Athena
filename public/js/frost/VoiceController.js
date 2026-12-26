@@ -1331,6 +1331,9 @@ export class VoiceController {
                     ? task.resultSummary
                     : typeof task.result_summary === 'string' ? task.result_summary
                     : '';
+                  if (ws.readyState === 1) {
+                    ws.send(JSON.stringify({ type: 'task.recover', taskId: pendingTextTaskId }));
+                  }
                   if (text) this.onResponseComplete(text);
                   localStorage.removeItem('snfx-talk-text-task');
                 }
