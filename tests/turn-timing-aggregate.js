@@ -320,6 +320,31 @@ function group(summary, stage, category = 'home-state') {
 
 {
   const summary = collect([
+    frost('calendar_fast_path', {
+      category: 'calendar',
+      elapsedMs: 12,
+      cacheStatus: 'hit',
+      prompt: 'PRIVATE_CALENDAR_QUERY',
+      account: 'PRIVATE_ACCOUNT',
+    }),
+    frost('calendar_fast_path', {
+      turn: 'ea44886a-c561-4a18-9b11-bbad821f04d3',
+      category: 'calendar',
+      elapsedMs: 840,
+      cacheStatus: 'miss',
+      events: ['PRIVATE_EVENT'],
+    }),
+  ]);
+  assert.equal(group(summary, 'calendar_fast_path_cache_hit', 'calendar').p50Ms, 12);
+  assert.equal(group(summary, 'calendar_fast_path_cache_miss', 'calendar').p95Ms, 840);
+  const report = renderReport(summary);
+  for (const secret of ['PRIVATE_CALENDAR_QUERY', 'PRIVATE_ACCOUNT', 'PRIVATE_EVENT']) {
+    assert.equal(report.includes(secret), false, `report must omit ${secret}`);
+  }
+}
+
+{
+  const summary = collect([
     frost('chat_answer_delivered', {
       elapsedMs: 105,
       status: 'delivered',

@@ -14,8 +14,9 @@ const CATEGORIES = new Set([
 const LANGUAGES = new Set(['en', 'nl', 'unknown']);
 const INGRESSES = new Set(['chat', 'talk', 'unknown']);
 const MCP_STATUSES = new Set(['ok', 'error', 'timeout', 'unknown']);
+const CALENDAR_CACHE_STATUSES = new Set(['hit', 'miss', 'unavailable', 'unknown']);
 const FROST_EVENTS = new Set([
-  'turn_metadata', 'foreground_cap', 'household_fast_path', 'native_request_dispatched',
+  'turn_metadata', 'foreground_cap', 'household_fast_path', 'calendar_fast_path', 'native_request_dispatched',
   'native_provider_start', 'native_accepted', 'native_first_status',
   'native_first_tool', 'native_first_text_delta', 'native_terminal',
   'native_provider_metrics', 'native_returned', 'final_pass', 'turn_route_stage',
@@ -149,6 +150,12 @@ function parseFrost(line) {
   if (boundaryKinds && !boundaryKinds.has(value.boundaryKind)) {
     return { kind: 'invalid', source: 'frost' };
   }
+  const cacheStatus = value.event === 'calendar_fast_path' && CALENDAR_CACHE_STATUSES.has(value.cacheStatus)
+    ? value.cacheStatus : null;
+  if (value.event === 'calendar_fast_path'
+      && (cacheStatus === null || context.category !== 'calendar' || context.turn === null)) {
+    return { kind: 'invalid', source: 'frost' };
+  }
   const boundaryKind = boundaryKinds ? value.boundaryKind : null;
   const attemptId = value.attemptId === undefined ? null
     : typeof value.attemptId === 'string' && SAFE_ID.test(value.attemptId) ? value.attemptId : null;
@@ -200,6 +207,7 @@ function parseFrost(line) {
     tool,
     attemptId,
     boundaryKind,
+    cacheStatus,
     outcome: ['ok', 'failed', 'timeout'].includes(value.outcome) ? value.outcome : 'unknown',
     timedOut: value.timedOut === true,
     capMs: validMilliseconds(value.capMs),
@@ -373,6 +381,7 @@ function sameEvent(left, right) {
     && left.tool === right.tool
     && left.attemptId === right.attemptId
     && left.boundaryKind === right.boundaryKind
+    && left.cacheStatus === right.cacheStatus
     && left.outcome === right.outcome
     && left.status === right.status
     && left.censored === right.censored
@@ -671,6 +680,10 @@ function addFrostObservations(groups, record) {
     });
   } else if (event === 'household_fast_path') {
     addObservation(groups, context, 'household_fast_path', 'duration', { durationMs: elapsedMs });
+  } else if (event === 'calendar_fast_path') {
+    addObservation(groups, context, `calendar_fast_path_cache_${record.cacheStatus}`, 'duration', {
+      durationMs: elapsedMs,
+    });
   } else if (event === 'native_provider_metrics') {
     for (const [stage, durationMs] of Object.entries(record.metrics)) {
       addObservation(groups, context, stage, 'duration', {

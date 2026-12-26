@@ -93,6 +93,9 @@ For mixed-category MCP turns without authoritative route or turn metadata, tool
 groups retain each call's category while turn-level category coverage remains unknown.
 `task_creation_to_adapter_metadata` is separate from the server
 `request_to_route` timer.
+Calendar fast-path events report per-request elapsed time and an enum-only cache
+outcome (`hit`, `miss`, or `unavailable`); they do not include calendar queries,
+accounts, event details, or cached result text.
 For MCP rows, `elapsedMs` and `budgetMs` describe only the first `callTool`
 wrapper await and its effective timeout. The wrapper may reject by policy before
 network transport. `status` reflects the final result after recovery/verification,

@@ -342,14 +342,19 @@ function fake(entities, states = {}) {
       lookup: async () => { calls++; return pending; } });
     const cold = await run("what's on my calendar tomorrow");
     assert.match(cold.text, /still checking/i);
+    assert.equal(cold.cacheStatus, 'miss');
     assert.match((await run("what's on my calendar tomorrow")).text, /still checking/i);
     await new Promise(done => setImmediate(done));
     assert.equal(calls, 1);
     resolve({ text: 'Tomorrow: 1 event.' });
     await new Promise(done => setImmediate(done));
-    assert.equal((await run("what's on my calendar tomorrow")).text, 'Tomorrow: 1 event.');
+    const warm = await run("what's on my calendar tomorrow");
+    assert.equal(warm.text, 'Tomorrow: 1 event.');
+    assert.equal(warm.cacheStatus, 'hit');
     source = 'two';
-    assert.match((await run("what's on my calendar tomorrow")).text, /still checking/i);
+    const invalidated = await run("what's on my calendar tomorrow");
+    assert.match(invalidated.text, /still checking/i);
+    assert.equal(invalidated.cacheStatus, 'miss');
     assert.equal(await run('add an event to my calendar tomorrow'), null);
   });
 
@@ -490,7 +495,7 @@ function fake(entities, states = {}) {
     const task = { objective: 'What is on my calendar today?', repository_context: { nativeAgent: {
       origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost',
       sessionSeed: 'fixture', sessionKey: 'agent:frost:fixture', sessionId: 'session',
-      runId: 'calendar-run', envelope: { experience: 'chat' },
+      runId: '00000000-0000-4000-8000-000000000002', envelope: { experience: 'chat' },
     } } };
     let settled = false;
     const result = adapter.startNativeTurn(task, { onLifecycleEvent: event => {
@@ -507,8 +512,8 @@ function fake(entities, states = {}) {
     assert.equal(answer.nativeSubmission.state, 'not_submitted');
     assert.equal(answer.answerSource, 'household-fast-path');
     assert.deepEqual(events.map(event => [event.runtimeRunId, event.holding === true, event.text]),
-      [['calendar-run', true, "I'm working on it. "],
-        ['calendar-run', false, 'Today: 1 event.']]);
+      [['00000000-0000-4000-8000-000000000002', true, "I'm working on it. "],
+        ['00000000-0000-4000-8000-000000000002', false, 'Today: 1 event.']]);
     assert.equal((await adapter.startNativeTurn(task)).text, 'Today: 1 event.');
     assert.equal(lookupCalls, 1, 'cached reads do not replay the lookup');
     assert.equal(modelCalls, 0, 'a pending calendar read never invokes the model');
