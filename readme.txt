@@ -74,6 +74,33 @@ runs in PR CI. Tests in the fast allowlist reject network and child processes.
 Fast units share 100 seconds, capped at 30 seconds per suite. The measured slow
 media-processing, product-modules and navigator suites run only in the complete
 test:unit graph; the CI controls verify that enrollment remains reachable.
+For existing timing logs, pipe input to node scripts/aggregate-turn-timing.cjs.
+It emits aggregate Markdown only; raw log lines, turn IDs and tool call IDs are
+not written or printed. Missing timing fields and explicit timeout bounds remain
+separate from completed-observation percentiles.
+Talk recovery and failed-turn events report server-side send/abandon intervals;
+unknown abandoned intervals are right-censored lower bounds, not completed
+observations. Recovery uses an independent turn and cannot be joined to its
+original Talk input. Delegation continuation-observation timing is an upper
+bound from spawn acceptance to observed requester continuation, not child
+execution or completion.
+The report includes routing, model, tool, delegation and final-pass stages when
+their timing fields are available; boundaries without emitted measurements stay
+explicitly uninstrumented rather than receiving inferred durations.
+Turn-stage category attribution uses the server route-stage category when present,
+then turn metadata; MCP tool category is a fallback when turn category is unknown.
+`task_creation_to_adapter_metadata` is separate from the server
+`request_to_route` timer.
+Chat final-content writes and Talk text/audio response-done boundaries are reported
+separately. Holding-to-native-result timing is Promise resolution, not proof that
+the final answer reached the client; legacy handoff acknowledgements are separate.
+The browser-only `frost:delivery_timing` Talk event is not ingested by this log
+collector and is excluded from its aggregates; server-side boundaries do not prove
+client rendering or audio playback.
+At the current Talk sender/recovery source revision, text-task recovery and failed
+or cancelled Talk paths emit separate `talk_recovery_terminal` or
+`talk_turn_failed` events rather than `talk_answer_delivered`; missing records
+are therefore not evidence that a turn timed out or failed.
 Fast CI runs the workflow/enrollment, offline-denial and deadline controls.
 The complete test:ci-controls command (including duplicate lint/syntax/secrets
 fixtures and cross-spawn contracts) stays enrolled in full Regression.
@@ -2034,6 +2061,7 @@ snfx-online/
     check-server-js.js         Compile server/tool syntax without executing services
     ci-fast.js                 Total-budget fast CI supervisor and stage timings
     fast-unit-tests.js         Bounded pure-function allowlist for PR iteration
+    aggregate-turn-timing.cjs  Privacy-safe per-stage turn/tool timing aggregation
     offline-unit-guard.js      Fail fast suites on network/server/process attempts
     validate-schema.js         Apply SQL twice in disposable offline PostgreSQL
     scan-secrets.js            Scan Git-tracked/unignored text with masked output
@@ -2365,6 +2393,7 @@ snfx-online/
                               into the parser, route, renderer and stylesheet
                               and restoring each by SHA-256 (npm run
                               test:galaxy-mutations; not in CI)
+    turn-timing-aggregate.js  Privacy-safe percentile, timeout and redaction reporting
     suite-enrolment.js        Every tests/ file runs in CI or is allowlisted
     site-time.js              Shared site timezone, clock format and persisted settings
     l-site-ui.js              Root permissions, car terminology, responsive nav and camera UI
