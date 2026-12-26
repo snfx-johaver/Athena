@@ -68,13 +68,16 @@ async function testVoiceControllerReconnect() {
   const taskId = '00000000-0000-4000-8000-000000000888';
   let admissions = 0;
   let syntheses = 0;
+  let microphoneStarts = 0;
   let resolveTask;
   const terminal = new Promise(resolve => { resolveTask = resolve; });
   let status = 'running';
   class ConnectedWebSocket {
+    static CONNECTING = 0;
     static OPEN = 1;
     constructor() {
       this.readyState = 0;
+      this.listeners = {};
       this.server = createOpenclawRealtimeSession({
         clientWs: {
           get readyState() { return this.socket.readyState; },
@@ -102,13 +105,20 @@ async function testVoiceControllerReconnect() {
       });
       ConnectedWebSocket.instances.push(this);
     }
-    open() { this.readyState = 1; this.onopen(); }
+    addEventListener(type, handler) { (this.listeners[type] ||= new Set()).add(handler); }
+    removeEventListener(type, handler) { this.listeners[type]?.delete(handler); }
+    open() {
+      this.readyState = 1;
+      this.onopen();
+      for (const handler of this.listeners.open || []) handler();
+    }
     send(value) { this.server.handleMessage(value); }
     close() {
       if (this.readyState === 3) return;
       this.readyState = 3;
       this.server.close();
       if (this.onclose) this.onclose();
+      for (const handler of this.listeners.close || []) handler();
     }
   }
   ConnectedWebSocket.instances = [];
@@ -129,12 +139,14 @@ async function testVoiceControllerReconnect() {
   const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
   const helpers = frost.slice(frost.indexOf('let _currentAssistantMsg = null;'),
     frost.indexOf('\nasync function setupVoice()'));
-  const callbacks = frost.slice(frost.indexOf('    onResponse: (textDelta) => {'),
+  const callbacks = frost.slice(frost.indexOf('    onResponseStart: (response) => {'),
     frost.indexOf('    onInterrupted: (event) => {'));
   assert(helpers.startsWith('let _currentAssistantMsg') && callbacks.includes('onResponseComplete:'),
     'actual Frost rendering helpers and callbacks are available');
   const makeElement = () => ({
     children: [], textContent: '',
+    setAttribute() {},
+    addEventListener(type, handler) { this[type] = handler; },
     appendChild(child) { this.children.push(child); },
     querySelector(selector) {
       return selector === '.frost-msg-content'
@@ -144,8 +156,12 @@ async function testVoiceControllerReconnect() {
   });
   const messageList = makeElement();
   messageList.children = messages;
+  const input = { value: 'A long text turn' };
+  const inputBox = makeElement();
   context.document = { createElement: makeElement };
-  context.panel = { querySelector: selector => selector === '.frost-messages' ? messageList : null };
+  context.panel = { querySelector: selector => ({
+    '.frost-messages': messageList, '.frost-input': input, '.frost-input-box': inputBox,
+  })[selector] || null };
   context.window._frostPersistChatMessage = (_role, text) => completed.push(text);
   context.VOICE_CONFIG.OPENCLAW_BROWSER_TALK = true;
   vm.runInContext(`${helpers}\nlet voiceHistoryClearGeneration = 0;\n`
@@ -154,15 +170,21 @@ async function testVoiceControllerReconnect() {
   Controller.prototype._loadAcknowledgementClips = async () => {};
   const controller = new Controller({ REALTIME_ENDPOINT: '/realtime', REALTIME_MODEL: 'fixture' },
     context.frostCallbacks);
-  controller._startRealtimeMic = () => {};
-  await controller.startRealtimeSession();
+  controller._startRealtimeMic = () => { microphoneStarts++; };
+  context.controller = controller;
+  vm.runInContext('setupTalkTextInput(panel, controller)', context);
+  assert.equal(inputBox.children.length, 1, 'real frontend installs the Talk input button');
+  const sending = inputBox.children[0].click();
+  await new Promise(resolve => setImmediate(resolve));
   const first = ConnectedWebSocket.instances[0];
   first.open();
-  first.send(JSON.stringify({ type: 'input_text', text: 'A long text turn', language: 'en' }));
+  await sending;
+  assert.equal(input.value, '', 'the frontend sends and clears the typed input');
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(storage.get('snfx-talk-text-task'), taskId, 'real controller saves admitted ID');
   first.close();
-  await controller.startRealtimeSession();
+  const recovering = inputBox.children[0].click();
+  await recovering;
   const second = ConnectedWebSocket.instances[1];
   second.open();
   await new Promise(resolve => setImmediate(resolve));
@@ -176,6 +198,7 @@ async function testVoiceControllerReconnect() {
   assert.equal(storage.has('snfx-talk-text-task'), false, 'completed task is cleared after delivery');
   assert.equal(admissions, 1, 'reconnect never starts another run');
   assert.equal(syntheses, 0);
+  assert.equal(microphoneStarts, 0, 'text-only input never starts the microphone');
   assert(!frames.some(frame => frame.type.startsWith('response.audio')), 'text-only turn emits no audio');
   second.close();
 }
@@ -494,6 +517,7 @@ async function main() {
     let submitted;
     let textTask;
     let textTaskReads = 0;
+    let textTaskReadOwner;
     const delivered = [];
     let resolveSnapshot;
     const snapshotPromise = new Promise(resolve => { resolveSnapshot = resolve; });
@@ -538,6 +562,7 @@ async function main() {
         },
         readTask: async (taskId, owner) => {
           textTaskReads++;
+          textTaskReadOwner = owner;
           return {
             id: taskId,
             owner,
@@ -552,7 +577,8 @@ async function main() {
       },
     };
     vm.runInNewContext(realtimeRoute, context);
-    context.openOpenclawRealtime({}, {}, {}, new URL('http://fixture.invalid/?agentId=forge&model=invalid'), 'fixture');
+    context.openOpenclawRealtime({ session: { username: 'fixture-owner' } }, {}, {},
+      new URL('http://fixture.invalid/?agentId=forge&model=invalid'), 'fixture');
     const message = Buffer.from('{"type":"session.update","session":{"agentId":"forge","model":"invalid"}}');
     clientWs.emit('message', message);
     assert.equal(options, undefined, 'frames wait for native configuration');
@@ -582,11 +608,18 @@ async function main() {
       const textFinal = await textAnswer.backgroundContinuation;
       assert.equal(textFinal.ok, true);
       assert.equal(textFinal.text, 'Durable text Talk answer.');
-      assert.equal(textTask.owner, 'fixture');
+      assert.equal(textTask.owner, 'fixture-owner');
       assert.equal(textTask.input.mode, 'native-task');
       assert.match(textTask.input.objective, /Current owner turn: Explain this in text only/);
       assert.match(textTask.input.objective, /Previous owner turn:/);
       assert(textTaskReads >= 1, 'text task reads the direct task status, not an {ok,task} wrapper');
+      const recovered = await options.runAgentTurn({
+        textOnly: true, taskId: textAnswer.taskId, messages: [],
+        signal: new AbortController().signal,
+      });
+      assert.equal(recovered.text, 'Durable text Talk answer.');
+      assert.equal(recovered.taskId, textAnswer.taskId);
+      assert.equal(textTaskReadOwner, 'fixture-owner');
     }
     for (const [prompt, expected] of [
       ['What time is it?', 'It is 00:00 (Europe/Amsterdam).'],
