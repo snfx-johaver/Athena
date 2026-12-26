@@ -78,6 +78,9 @@ For existing timing logs, pipe input to node scripts/aggregate-turn-timing.cjs.
 It emits aggregate Markdown only; raw log lines, turn IDs and tool call IDs are
 not written or printed. Missing timing fields and explicit timeout bounds remain
 separate from completed-observation percentiles.
+The report includes routing, model, tool, delegation and final-pass stages when
+their timing fields are available; boundaries without emitted measurements stay
+explicitly uninstrumented rather than receiving inferred durations.
 Fast CI runs the workflow/enrollment, offline-denial and deadline controls.
 The complete test:ci-controls command (including duplicate lint/syntax/secrets
 fixtures and cross-spawn contracts) stays enrolled in full Regression.
