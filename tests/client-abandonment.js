@@ -88,16 +88,27 @@ async function main() {
   const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const chatRoute = serverSource.slice(
     serverSource.indexOf("app.post('/api/ai/chat'"),
-    serverSource.indexOf("app.post('/api/ai/transcribe'"),
+    serverSource.indexOf("app.post('/api/frost/voice/events'"),
   );
   const relaySource = fs.readFileSync(path.join(__dirname, '..', 'lib', 'aiStreamRelay.js'), 'utf8');
   assert.match(chatRoute, /const unbind = bindClientAbandonment\(req, res, abort\)/);
   assert.match(chatRoute, /AbortSignal\.any\(\[abort\.signal, AbortSignal\.timeout\(DIRECT_CHAT_TIMEOUT_MS\)\]\)/);
+  assert.match(chatRoute, /let turnSignal = signal;/);
+  assert.match(chatRoute, /const recallSignal = AbortSignal\.any\(\[\s*abort\.signal,[^]*?turnSignal = recallSignal;/);
   assert.match(chatRoute, /if \(res\.destroyed \|\| res\.writableEnded \|\| abort\.signal\.aborted\) return/);
   assert.doesNotMatch(chatRoute, /req\.on\('close'/,
     'normal request-body completion must never cancel the native Chat turn');
-  assert.match(chatRoute, /runOpenclawConversation\(\{[^]*?signal:\s*(?:signal|turnSignal)/,
+  const nativeSignalWiring = /const modelInput = \{[^]*?signal: turnSignal,\s*\};[^]*?runOpenclawConversation\(modelInput\)/;
+  assert.match(chatRoute, nativeSignalWiring,
     'the native Frost turn must share the abandonment-aware deadline');
+  for (const [before, after] of [
+    ['signal: turnSignal,', 'signal: undefined,'],
+    ['runOpenclawConversation(modelInput)', 'runOpenclawConversation({})'],
+  ]) {
+    const mutant = chatRoute.replace(before, after);
+    assert.notStrictEqual(mutant, chatRoute);
+    assert.doesNotMatch(mutant, nativeSignalWiring);
+  }
   assert.match(chatRoute, /finally \{\s*clearInterval\(keepalive\);\s*unbind\(\);/);
   assert.match(relaySource, /while \(!isCancelled\(\)/);
   assert.match(relaySource, /signal\.addEventListener\('abort', cancelReader/);

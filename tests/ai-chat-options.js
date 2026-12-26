@@ -119,11 +119,15 @@ const nativeRoute = server.slice(
   server.indexOf("app.post('/api/ai/chat'"),
   server.indexOf("app.post('/api/frost/voice/events'"),
 );
-assert.match(
-  nativeRoute,
-  /startStreamingAiResponse\(res\);[^]*?await runOpenclawConversation\(\{/,
-  'the proxy must receive SSE headers before a slow first native-agent token'
+const nativeSseWiring = /'OpenClaw \/ Frost'\);\s*startStreamingAiResponse\(res\);[^]*?await runOpenclawConversation\(modelInput\)/;
+assert.match(nativeRoute, nativeSseWiring,
+  'the proxy must receive SSE headers before a slow first native-agent token');
+const withoutNativeSse = nativeRoute.replace(
+  "'OpenClaw / Frost');\n    startStreamingAiResponse(res);",
+  "'OpenClaw / Frost');",
 );
+assert.notStrictEqual(withoutNativeSse, nativeRoute);
+assert.doesNotMatch(withoutNativeSse, nativeSseWiring);
 assert.match(
   nativeRoute,
   /shouldRecall\(messages\.at\(-1\)\.content\)[^]*?buildKeeperRecallWorkContext\(recall\)[^]*?keeperContext,/,

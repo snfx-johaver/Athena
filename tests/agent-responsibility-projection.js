@@ -238,8 +238,22 @@ check('the native chat route leaves responsibility questions to OpenClaw instead
   const route = server.slice(server.indexOf("app.post('/api/ai/chat'"),
     server.indexOf("app.post('/api/frost/voice/events'"));
   assert.ok(route.length > 200, 'actual native chat route extracted');
-  assert.doesNotMatch(route, /responsibilitySummary|detectAgentResponsibilityRequest/);
-  assert.match(route, /runOpenclawConversation\(\{[\s\S]*agentId: routedAgentId/);
+  function assertRouting(source) {
+    assert.doesNotMatch(source, /responsibilitySummary|detectAgentResponsibilityRequest/);
+    assert.match(source, /const modelInput = \{[^}]*agentId: routedAgentId,/);
+    assert.match(source, /runOpenclawConversation\(modelInput\)/);
+  }
+  assertRouting(route);
+  for (const [before, after] of [
+    ['env: getGatewayEnv(),\n        agentId: routedAgentId,',
+      "env: getGatewayEnv(),\n        agentId: 'grid',"],
+    ['runOpenclawConversation(modelInput)', 'runOpenclawConversation({})'],
+    ['let turnMessages = messages.slice(-13);', 'let turnMessages = responsibilitySummary();'],
+  ]) {
+    const mutant = route.replace(before, after);
+    assert.notStrictEqual(mutant, route);
+    assert.throws(() => assertRouting(mutant), assert.AssertionError);
+  }
 });
 
 check('50 consecutive production-shaped prompts remain clean', () => {
