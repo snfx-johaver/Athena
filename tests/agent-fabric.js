@@ -360,6 +360,42 @@ function memoryRepository() {
     assert.equal(starts[1].timestamp, undefined);
   });
 
+  await check('native chat persists a household read miss as a terminal local answer', async () => {
+    const crypto = require('node:crypto');
+    const { createRuntimeAdapters } = require('../lib/agentRuntimeAdapters');
+    const repository = memoryRepository();
+    let modelCalls = 0;
+    const service = createAgentFabric({
+      repository,
+      readConversation: async () => ({ mode: 'agent' }),
+      adapters: createRuntimeAdapters({
+        nativeAgentAdmission: async () => ({ ok: true }),
+        householdFastPath: async (_text, options) => {
+          assert.equal(options.readOnly, true);
+          return null;
+        },
+        runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
+      }),
+    });
+    service.setDispatcher({ enqueue: async () => {} });
+    for (const [objective, expected] of [
+      ['Are the lights on in my office?', 'I cannot check the home state: the read stage is unavailable.'],
+      ['Zijn de lampen aan in mijn kantoor?', 'Ik kan de status van het huis niet controleren: de uitleesstap is niet beschikbaar.'],
+    ]) {
+      const created = await service.createTask({
+        mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+        objective, conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(),
+      }, 'alice');
+      assert.equal(created.ok, true);
+      await service.executeTask(created.task.id);
+      const completed = await service.readTask(created.task.id, 'alice');
+      assert.equal(completed.status, 'completed');
+      assert.equal(completed.result_summary, expected);
+      assert.equal(completed.repository_context.answerSource, 'household-fast-path');
+    }
+    assert.equal(modelCalls, 0);
+  });
+
   await check('cold calendar and weather answers stay with their original native tasks', async () => {
     const crypto = require('node:crypto');
     const { createRuntimeAdapters } = require('../lib/agentRuntimeAdapters');

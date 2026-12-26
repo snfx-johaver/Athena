@@ -82,6 +82,82 @@ function fake(entities, states = {}) {
     assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
   });
 
+  await check('native chat fails closed on household read misses without dispatching effects', async () => {
+    const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+    const { sessionKeyFor } = require('../lib/openclawAgent');
+    const f = fake([], {});
+    const household = createHouseholdFastPath(f.options);
+    let modelCalls = 0;
+    const adapter = createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      householdFastPath: (text, options) => {
+        assert.equal(options.readOnly, true);
+        return household(text, options);
+      },
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'The request is ready.' }; },
+    });
+    const task = { objective: '', repository_context: { nativeAgent: {
+      origin: 'openclaw-native-v1', binding: 'native-chat-turn-v1', agentId: 'frost',
+      sessionSeed: 'fixture', sessionKey: sessionKeyFor('fixture', 'frost'),
+      runId: '00000000-0000-4000-8000-000000000002', envelope: { experience: 'chat' },
+    } } };
+    for (const [objective, expected] of [
+      ['Are the lights on in my office?', 'I cannot check the home state: the read stage is unavailable.'],
+      ['Are the lights on in my offkce?', 'I cannot check the home state: the read stage is unavailable.'],
+      ['Zijn de lampen aan in mijn kantoor?', 'Ik kan de status van het huis niet controleren: de uitleesstap is niet beschikbaar.'],
+      ['Wat is de temperatuur in het kantoor?', 'Ik kan de status van het huis niet controleren: de uitleesstap is niet beschikbaar.'],
+    ]) {
+      const events = [];
+      const answer = await adapter.startNativeTurn({ ...task, objective }, {
+        onLifecycleEvent: event => events.push(event),
+      });
+      assert.equal(answer.text, expected, objective);
+      assert.equal(answer.answerSource, 'household-fast-path');
+      assert.equal(answer.nativeSubmission.state, 'not_submitted');
+      assert.equal(events.at(-1).text, expected);
+    }
+    assert.equal(modelCalls, 0);
+    assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
+
+    const positive = fake([{ entity_id: 'light.office', friendly_name: 'Office Light' }], {
+      'light.office': { entity_id: 'light.office', state: 'on' },
+    });
+    const hit = await createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      householdFastPath: createHouseholdFastPath(positive.options),
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
+    }).startNativeTurn({ ...task, objective: 'Are the lights on in my office?' });
+    assert.equal(hit.text, 'Office Light is on.');
+    assert.equal(hit.answerSource, 'household-fast-path');
+    assert.equal(hit.nativeSubmission.state, 'not_submitted');
+    assert.ok(!positive.calls.some(([name]) => name === 'ha_call_service'));
+    assert.equal(modelCalls, 0);
+
+    const missing = await createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
+    }).startNativeTurn({ ...task, objective: 'Are the lights on in my office?' });
+    assert.equal(missing.answerSource, 'household-fast-path');
+    assert.match(missing.text, /read stage is unavailable/);
+    assert.equal(modelCalls, 0);
+
+    const controller = new AbortController();
+    const cancelled = await createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      householdFastPath: async () => { controller.abort(); return null; },
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
+    }).startNativeTurn({ ...task, objective: 'Are the lights on in my office?' }, { signal: controller.signal });
+    assert.equal(cancelled.code, 'client_gone');
+    assert.equal(modelCalls, 0);
+
+    for (const objective of ['Turn the lights on in my office', 'Set the office temperature to 21 degrees',
+      'Tell me a short joke']) {
+      await adapter.startNativeTurn({ ...task, objective });
+    }
+    assert.equal(modelCalls, 3, 'writes and unrelated turns retain native dispatch');
+    assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
+  });
+
   await check('filler variants keep the original intent and entity identity', () => {
     for (const [clean, spoken] of [
       ['turn the light on', 'OK Frost, turn, uh, the light on'],

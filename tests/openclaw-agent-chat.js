@@ -4928,7 +4928,7 @@ async function httpTurnFixture(options = {}) {
     const holding = [];
     const context = { onLifecycleEvent: event => holding.push(event.text) };
     const english = await createOpenClawRuntimeAdapter({ ...options, foregroundCapMs: 10 })
-      .startNativeTurn(taskFor('Are the lights on in my office?'), context);
+      .startNativeTurn(taskFor('What is the project status?'), context);
     assert.equal(english.text, 'The lights are on.');
     assert.equal(holding[0], "I'm working on it. ");
     assert.equal(calls[0].messages[0].content, responseLanguageInstruction('en'));
@@ -4951,7 +4951,7 @@ async function httpTurnFixture(options = {}) {
           input.onLifecycleEvent({ type: 'runtime.answer_delta', text });
           return Promise.resolve({ ok: true, text, nativeSubmission: { state: 'terminal' } });
         },
-      }).startNativeTurn(taskFor('What is the lamp status?'), {
+      }).startNativeTurn(taskFor('What is the project status?'), {
         onLifecycleEvent: event => events.push(event),
       });
       assert.equal(result.ok, true);
@@ -4962,7 +4962,7 @@ async function httpTurnFixture(options = {}) {
     const mixed = await createOpenClawRuntimeAdapter({
       ...options,
       runConversation: async () => ({ ok: true, text: 'The lamp is on. De lamp is uit.' }),
-    }).startNativeTurn(taskFor('What is the lamp status?'));
+    }).startNativeTurn(taskFor('What is the project status?'));
     assert.equal(mixed.ok, false);
     assert.equal(mixed.responseLanguageValidation, 'bilingual');
     assert.equal(mixed.text, responseLanguageFailure('en'));
@@ -4977,7 +4977,7 @@ async function httpTurnFixture(options = {}) {
         });
         return Promise.resolve({ ok: true, text: 'The lights are on.', nativeSubmission: { state: 'terminal' } });
       },
-    }).startNativeTurn(taskFor('Is het licht aan in mijn kantoor?'), {
+    }).startNativeTurn(taskFor('Wat is de projectstatus?'), {
       onLifecycleEvent: event => streamed.push(event),
     });
     assert.equal(guarded.ok, false);
