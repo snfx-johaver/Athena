@@ -4487,7 +4487,7 @@ async function httpTurnFixture(options = {}) {
       });
       parser.push(outcome.output);
       parser.finish();
-      assert.strictEqual(text, 'measured reply');
+      assert.strictEqual(text.replace(/^…/, ''), 'measured reply');
       assert.strictEqual(outcome.cancelled, false);
       assert.deepStrictEqual(metadata, [{ terminalOutcome: 'success' }]);
       assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / Frost');
@@ -4664,82 +4664,32 @@ async function httpTurnFixture(options = {}) {
       sessionSeed: 'fixture', sessionKey: 'agent:frost-mind:fixture', sessionId: 'session',
       runId, envelope: { experience: 'chat' },
     } } };
-    let aborted = 0;
+    let calls = 0;
+    const lifecycle = [];
     const common = {
       nativeAgentAdmission: async () => ({ ok: true }),
-      runConversation: ({ signal }) => {
-        Date.now = originalNow;
-        signal.addEventListener('abort', () => { aborted++; }, { once: true });
-        return new Promise(() => {});
+      runConversation: async () => {
+        calls++;
+        await new Promise(resolve => setTimeout(resolve, 30));
+        return { ok: true, text: 'completed in the single original run' };
       },
     };
     try {
       console.log = (prefix, payload) => {
         if (prefix === '[Frost] latency') records.push(JSON.parse(payload));
       };
-      const handoffs = [];
       const configured = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 15 })
-        .startNativeTurn(task, { startForegroundHandover: async handoff => {
-          handoffs.push(handoff);
-          return { ok: true };
-        } });
-      assert.strictEqual(configured.nativeOutcome.evidenceSource, 'foreground-handover');
-      assert.match(configured.text, /…|continuing|werk/i);
-      assert.doesNotMatch(configured.text, /Dat duurt te lang|try again|probeert? het zo nog eens/i);
-      assert.strictEqual(handoffs.length, 1);
-      const configuredForeground = records.find(record => record.event === 'foreground_cap');
-      assert.deepStrictEqual(configuredForeground, { clock: 'server', unit: 'ms', turn: runId, model: null,
-        event: 'foreground_cap', route: 'native_chat', transcriptClass: 'short',
-        category: 'chat', language: 'unknown', ingress: 'unknown',
-        version: 'unavailable', status: 'handover', timedOut: true, censored: false,
-        capMs: 15, capBasis: 'configured', elapsedMs: configuredForeground.elapsedMs });
-      assert(configuredForeground.elapsedMs >= 10);
-      assert(records.some(record => record.event === 'turn_metadata'
-        && record.category === 'chat' && record.language === 'unknown'));
-
-      const now = originalNow();
-      Date.now = () => now;
-      const recall = createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 100,
-        keeperChatContext: async () => {
-          Date.now = () => now + require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS - 20;
-          return { status: 'injected', context: 'private recall context' };
-        },
-      });
-      const recalled = await recall.startNativeTurn({ ...task, objective: 'remember private content' });
-      assert.strictEqual(recalled.nativeOutcome.evidenceSource, 'foreground-handover');
-      const recallRecord = records.find(record => record.route === 'native_chat_recall');
-      assert.strictEqual(recallRecord.route, 'native_chat_recall');
-      assert.strictEqual(recallRecord.capBasis, 'recall_deadline');
-      assert.strictEqual(recallRecord.capMs, 20);
-      assert(recallRecord.elapsedMs >= 15);
-
-      const other = { ...task, objective: 'private'.repeat(30), repository_context: {
-        nativeAgent: { ...task.repository_context.nativeAgent, runId: 'private invalid run id',
-          envelope: { experience: 'agent' } },
-      } };
-      await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5 }).startNativeTurn(other);
-      const otherRecord = records.find(record => record.route === 'native_other');
-      assert.strictEqual(otherRecord.route, 'native_other');
-      assert.strictEqual(otherRecord.transcriptClass, 'long');
-      assert.strictEqual(otherRecord.turn, null);
-      assert.strictEqual(otherRecord.capMs, 5);
-      assert.strictEqual(aborted, 3);
-      assert.doesNotMatch(JSON.stringify(records), /private|remember/);
-
-      const abortWinner = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 0.5,
-        runConversation: ({ signal }) => new Promise(resolve => {
-          signal.addEventListener('abort', () => resolve({ ok: false, reason: 'aborted' }), { once: true });
-        }),
-      }).startNativeTurn({ ...task, objective: ' ' });
-      assert.strictEqual(abortWinner.reason, 'aborted');
-      const abortRecord = records.find(record => record.transcriptClass === 'empty');
-      assert.strictEqual(abortRecord.transcriptClass, 'empty');
-      assert.strictEqual(abortRecord.capMs, 1);
-      assert.strictEqual(abortRecord.capBasis, 'configured');
-
-      const completed = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5,
-        runConversation: async () => ({ ok: true, text: 'completed' }) }).startNativeTurn(task);
-      assert.strictEqual(completed.text, 'completed');
+        .startNativeTurn(task, {
+          onLifecycleEvent: async event => lifecycle.push(event),
+        });
+      assert.strictEqual(calls, 1, 'foreground holding does not replay the turn');
+      assert.strictEqual(configured.text, 'completed in the single original run');
+      assert(lifecycle.some(event => event.type === 'runtime.answer_delta'
+        && /continuing|…|achtergrond/i.test(event.text)),
+        'holding text is emitted immediately in the original lifecycle');
+      assert(records.some(record => record.event === 'handover_to_delivery'
+        && record.status === 'delivered'));
+      assert.doesNotMatch(JSON.stringify(records), /foreground_cap|Dat duurt te lang|try again/i);
     } finally {
       Date.now = originalNow;
       console.log = originalLog;
@@ -4977,7 +4927,12 @@ async function httpTurnFixture(options = {}) {
     await check(`${reason} remains a failed stream after heartbeats, never a successful 200 answer`, async () => {
       const outcome = await httpTurnFixture({ result: { ok: false, reason } });
       assert.equal(outcome.transportError, undefined, 'Parser assertions require a complete HTTP fixture response');
-      const parser = createChatStreamParser({ onDelta: () => assert.fail('failure must not emit model text') });
+      const parser = createChatStreamParser({
+        onDelta: delta => {
+          assert(/^(?:…|I am continuing this in the background|Ik zet dit op de achtergrond voort)/.test(delta),
+            'only the holding line may precede a terminal failure');
+        },
+      });
       assert.throws(() => parser.push(outcome.output), error => {
         assert.strictEqual(error.reason, reason);
         assert.strictEqual(error.provider, 'openclaw');
@@ -5009,7 +4964,12 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual((outcome.output.match(/"terminalOutcome"/g) || []).length, 1);
     assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     assert.doesNotMatch(outcome.output, /fixture upstream error/);
-    const parser = createChatStreamParser({ onDelta: () => assert.fail('unexpected reply') });
+    const parser = createChatStreamParser({
+      onDelta: delta => {
+        assert(/^(?:…|I am continuing this in the background|Ik zet dit op de achtergrond voort)/.test(delta),
+          'only the holding line may precede an upstream rejection');
+      },
+    });
     assert.throws(() => parser.push(outcome.output), error => error.reason === 'upstream_error');
   });
 

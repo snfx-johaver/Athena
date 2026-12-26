@@ -676,8 +676,21 @@ function harness(responses, options = {}) {
       logger: silent,
     },
   );
-  ok(/did not answer within 25 ms.*Missing result/i.test(slow[0].content),
+  ok(/timed out within 25 ms.*Missing result/i.test(slow[0].content),
     'a slow tool names the missing result instead of failing the whole turn', slow[0].content);
+
+  const failed = await executeToolCalls(
+    [{ id: 'failed', name: 'homeassistant__get_version', arguments: '{}' }],
+    {
+      routes: { homeassistant__get_version: { id: 'hub', url: 'http://hub/mcp' } },
+      perToolTimeoutMs: 25,
+      timeoutMs: 120000,
+      callTool: async () => { throw new Error('connection refused'); },
+      logger: silent,
+    },
+  );
+  ok(/failed before returning a result.*Missing result/i.test(failed[0].content),
+    'an immediate tool failure is distinct from an explicit timeout', failed[0].content);
 
   // A huge tool result is bounded before it becomes a message. The hub's
   // tools/list alone is 254717 bytes; an unbounded result would be resent on
