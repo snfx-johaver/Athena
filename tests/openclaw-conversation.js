@@ -13,6 +13,7 @@ const { createAgentFabric } = require('../lib/agentFabric');
 const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic');
 const { buildKeeperRecallWorkContext, formatKeeperContext } = require('../lib/keeperChatContext');
 const { projectQuestion, listNativeQuestions, answerNativeQuestion } = require('../lib/nativeQuestions');
+const { detectResponseLanguage, responseLanguageFailure } = require('../lib/responseLanguage');
 
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
@@ -345,7 +346,8 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
         binding: 'native-chat-turn-v1', agentId: 'frost', envelope: { experience: 'chat' },
       });
       other.task.objective = objective;
-      assert.equal((await other.run()).text, 'Runtime-owned reply');
+      const responseLanguage = detectResponseLanguage(objective);
+      assert.equal((await other.run()).text, responseLanguageFailure(responseLanguage));
       assert.ok(other.calls.some(call => call.method === 'chat.send'));
     }
     const attached = fixture({ agentId: 'frost' });

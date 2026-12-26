@@ -48,7 +48,7 @@ async function openclaw(options) {
       if (method === 'sessions.describe') return { session };
       if (method === 'agent.wait') return { runId: options.reservedRunId, status: 'ok',
         terminalReceipt: { runId: options.reservedRunId, sessionId: session.sessionId },
-        terminalReply: { disposition: 'visible', text: 'Stub Frost answer.' } };
+        terminalReply: { disposition: 'visible', text: 'The Stub Frost answer is ready.' } };
       if (method === 'sessions.create') {
         session = { key: params.key, sessionId: crypto.randomUUID(), agentId: params.agentId };
         return { ok: true, key: params.key, sessionId: session.sessionId, runStarted: false };
@@ -83,7 +83,7 @@ async function openclaw(options) {
         }
         this.config.onEvent({ event: 'chat', payload: { sessionKey: params.sessionKey,
           runId: options.reservedRunId, seq: 2, state: 'final',
-          message: { role: 'assistant', content: 'Stub Frost answer.' } } });
+          message: { role: 'assistant', content: 'The Stub Frost answer is ready.' } } });
         return { runId: options.reservedRunId, status: failAcceptance ? 'unknown' : 'started' };
       }
       throw new Error('Unexpected RPC: ' + method);
@@ -128,7 +128,9 @@ async function main() {
     mcpContentChunk: text => 'data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n',
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
     resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
+    responseLanguageFailure: require('../lib/responseLanguage').responseLanguageFailure,
     responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
+    validateResponseLanguage: require('../lib/responseLanguage').validateResponseLanguage,
     runOpenclawConversation: openclaw,
     fetch() { modelServerCalls++; throw new Error('ATHENA must not contact a model server'); },
   });
@@ -325,7 +327,9 @@ async function main() {
       pkg: { version: 'test' }, runOpenclawConversation: openclaw,
       greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
       resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
+      responseLanguageFailure: require('../lib/responseLanguage').responseLanguageFailure,
       responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
+      validateResponseLanguage: require('../lib/responseLanguage').validateResponseLanguage,
     });
     const realtimeKeys = [];
     for (let turn = 0; turn < 2; turn++) {

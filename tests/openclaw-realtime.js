@@ -101,7 +101,7 @@ async function main() {
     },
     async runAgentTurn(request) {
       agentRequest = request;
-      return { ok: true, text: 'Certainly, Sir.' };
+      return { ok: true, text: 'Certainly, Sir.', responseLanguage: 'en' };
     },
     async synthesize() {
       return wav24k(new Array(22050).fill(1000), 22050);
@@ -117,13 +117,14 @@ async function main() {
   }));
   assert.strictEqual(whisperSockets.length, 1);
   whisperSockets[0].open();
-  whisperSockets[0].emit('message', Buffer.from('{"text":"Turn on the lights"}'));
+  whisperSockets[0].emit('message', Buffer.from('{"text":"Turn on the lights","language":"English"}'));
   await session.commitTurn();
 
   assert.strictEqual(agentRequest.agentId, 'main');
   assert.strictEqual(agentRequest.sessionId, 'browser-talk-test');
   assert.strictEqual(agentRequest.model, undefined, 'client session fields cannot select the model');
   assert.strictEqual(agentRequest.messages[0].content, 'Turn on the lights');
+  assert.strictEqual(agentRequest.inputLanguage, 'en');
   const events = client.sent.map((value) => JSON.parse(value));
   assert(events.some((event) => event.type === 'session.created'));
   assert(events.some((event) => (
@@ -133,6 +134,56 @@ async function main() {
   assert(events.some((event) => event.type === 'response.audio.delta'));
   const audioOutput = Buffer.from(events.find(event => event.type === 'response.audio.delta').delta, 'base64');
   assert.strictEqual(audioOutput.length, 48000, 'one second at 22050 Hz becomes one second at 24000 Hz');
+
+  const unknownLanguageClient = new FakeSocket();
+  unknownLanguageClient.readyState = 1;
+  const unknownLanguageWhisper = new FakeSocket();
+  const unknownLanguageSession = createOpenclawRealtimeSession({
+    clientWs: unknownLanguageClient,
+    createWhisperSocket: () => unknownLanguageWhisper,
+    async runAgentTurn() {
+      return { ok: true, text: 'The status is available.', responseLanguage: null };
+    },
+    async synthesize() {
+      throw new Error('must not synthesize without a verified language');
+    },
+    logger: { warn() {}, error() {} },
+  });
+  unknownLanguageSession.handleMessage(JSON.stringify({ type: 'session.update', session: { agentId: 'main' } }));
+  unknownLanguageWhisper.open();
+  unknownLanguageWhisper.emit('message', Buffer.from('ambiguous turn'));
+  await unknownLanguageSession.commitTurn();
+  const unknownLanguageEvents = unknownLanguageClient.sent.map(value => JSON.parse(value));
+  assert(unknownLanguageEvents.some(event => (
+    event.type === 'response.audio_transcript.delta' && event.delta === 'The status is available.'
+  )));
+  assert(unknownLanguageEvents.some(event => event.type === 'response.audio.done'),
+    JSON.stringify(unknownLanguageEvents));
+  assert(!unknownLanguageEvents.some(event => event.type === 'response.audio.delta'),
+    'unknown response language is not silently synthesized with a default language');
+
+  const failedTalkClient = new FakeSocket();
+  failedTalkClient.readyState = 1;
+  const failedTalkWhisper = new FakeSocket();
+  const failedTalk = createOpenclawRealtimeSession({
+    clientWs: failedTalkClient,
+    createWhisperSocket: () => failedTalkWhisper,
+    async runAgentTurn() {
+      throw new Error('internal English error must not reach the Dutch user');
+    },
+    async synthesize() {
+      throw new Error('not reached');
+    },
+    logger: { warn() {}, error() {} },
+  });
+  failedTalk.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  failedTalkWhisper.open();
+  failedTalkWhisper.emit('message', Buffer.from('{"text":"Is het licht aan?","language":"Dutch"}'));
+  await failedTalk.commitTurn();
+  const failedTalkError = failedTalkClient.sent.map(value => JSON.parse(value))
+    .find(event => event.type === 'error');
+  assert.equal(failedTalkError.error.message, 'Ik kon deze beurt niet afronden. Probeer het opnieuw.');
+
   for (let offset = 0; offset < audioOutput.length; offset += 2) {
     assert.strictEqual(audioOutput.readInt16LE(offset), 1000, 'resampling preserves PCM sample amplitude');
   }
@@ -154,6 +205,7 @@ async function main() {
     let requestOptions;
     let stopped = 0;
     let submitted;
+    let responseText = 'answer';
     const delivered = [];
     let resolveSnapshot;
     const snapshotPromise = new Promise(resolve => { resolveSnapshot = resolve; });
@@ -175,7 +227,10 @@ async function main() {
       WebSocket: Object.assign(function FakeWebSocket() {}, { OPEN: 1 }),
       greetingTemplate: () => null,
       resolveResponseLanguage,
+      responseLanguageFailure: require('../lib/responseLanguage').responseLanguageFailure,
       responseLanguageInstruction,
+      responseLanguageUnavailable: require('../lib/responseLanguage').responseLanguageUnavailable,
+      validateResponseLanguage: require('../lib/responseLanguage').validateResponseLanguage,
       classifyTurn: require('../lib/turnRouter').classifyTurn,
       handleFastPath: require('../lib/turnRouter').createFastPathHandler({
         calendarFastPath: async () => ({ text: 'Calendar fixture' }),
@@ -185,7 +240,10 @@ async function main() {
           now: () => new Date('2026-09-30T22:00:00Z'),
         }),
       }),
-      runOpenclawConversation: async value => { submitted = value; return { ok: true, text: 'answer' }; },
+      runOpenclawConversation: async value => {
+        submitted = value;
+        return { ok: true, text: responseText };
+      },
       createOpenclawRealtimeSession: value => {
         options = value;
         return { handleMessage: data => delivered.push(data), close() {} };
@@ -220,6 +278,26 @@ async function main() {
       assert.equal(answer.text, expected);
       assert.equal(submitted, undefined, 'clock responses do not submit a native turn');
     }
+    responseText = 'The lights are on.';
+    const english = await options.runAgentTurn({
+      messages: [{ role: 'user', content: 'Are the lights on in my office?' }],
+      inputLanguage: 'en',
+    });
+    assert.equal(english.text, 'The lights are on.');
+    assert.equal(english.responseLanguage, 'en');
+    const dutch = await options.runAgentTurn({
+      messages: [{ role: 'user', content: 'Is het licht aan in mijn kantoor?' }],
+      inputLanguage: 'nl',
+    });
+    assert.equal(dutch.text, require('../lib/responseLanguage').responseLanguageFailure('nl'));
+    assert.equal(dutch.responseLanguageValidation, 'mismatch');
+    responseText = 'De lichten zijn aan.';
+    const previousTurnFallback = await options.runAgentTurn({
+      messages: [{ role: 'user', content: 'Okay.' }],
+    });
+    assert.equal(previousTurnFallback.text, 'De lichten zijn aan.');
+    assert.equal(previousTurnFallback.responseLanguage, 'nl',
+      'an uncertain current Talk turn uses the prior owner turn');
     let calendarReady;
     let weatherReady;
     const calendarPending = new Promise(resolve => { calendarReady = resolve; });
@@ -295,7 +373,7 @@ async function main() {
         firstSignal = request.signal;
         return new Promise((resolve) => { resolveFirst = resolve; });
       }
-      return Promise.resolve({ ok: true, text: 'Second answer' });
+      return Promise.resolve({ ok: true, text: 'Second answer', responseLanguage: 'en' });
     },
     async synthesize() {
       return wav24k([40, 50, 60]);
