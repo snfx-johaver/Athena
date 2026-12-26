@@ -168,6 +168,7 @@ async function testClearAndCancelControls() {
       nativeBrowserView: null,
       activeClientTurn: { speech: { stop() { effects.push('stop-speech'); } } },
       historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
+      retireChatTurnView() {},
       historyWriteChain: new Promise(resolve => { releaseWrites = resolve; }),
       pendingConversationCreates: new Set([new Promise(resolve => { releaseCreation = resolve; })]),
       clearConversationsBtn: {}, newConversationBtn: {},

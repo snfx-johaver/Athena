@@ -464,6 +464,7 @@ async function main() {
       assert(start >= 0 && end > start, 'execute the real context invalidation before the conversation read');
       const chat = vm.createContext({
         historyClearing: false, visionPreviousModel: null, experience: 'chat',
+        retireChatTurnView() {},
         activeClientTurn: { clearHolding() { chat.holdingCleared = true; } },
         nativeConversationMode: true, nativeConversationReadOnly: false,
         historyClearGeneration: 1, nativeBrowserView: null, browserConversationGeneration: 1,

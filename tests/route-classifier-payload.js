@@ -367,7 +367,7 @@ async function main() {
     let submissions = 0;
     const history = [];
     const context = {
-      window, historyClearing: false, isStreaming: false, inputEl: { value: text },
+      window, historyClearing: false, isStreaming: false, chatTurnLookups: new Map(), inputEl: { value: text },
       nativeComposer: { prepare: () => [], report: message => { throw new Error(message); } },
       experience: 'chat', chatHistory: history, appendMessage() {}, persistDurableMessage() {},
       beginHandoffChatSubmission: () => () => {},
