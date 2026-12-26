@@ -20,12 +20,15 @@ const FROST_EVENTS = new Set([
   'native_first_tool', 'native_first_text_delta', 'native_terminal',
   'native_provider_metrics', 'native_returned', 'final_pass', 'turn_route_stage',
   'delegation_start', 'delegation_result', 'child_completion_to_parent_final',
-  'holding_to_native_final', 'legacy_handoff_to_report', 'legacy_handoff_to_delivery',
+  'holding_to_native_final', 'chat_answer_delivered', 'talk_answer_delivered',
+  'legacy_handoff_to_report', 'legacy_handoff_to_delivery',
 ]);
 const BOUNDARY_KINDS = new Map([
-  ['holding_to_native_final', 'native_promise_resolution'],
-  ['legacy_handoff_to_report', 'legacy_handoff_report_available'],
-  ['legacy_handoff_to_delivery', 'legacy_handoff_acknowledgement'],
+  ['holding_to_native_final', new Set(['native_promise_resolution'])],
+  ['chat_answer_delivered', new Set(['chat_final_content_write'])],
+  ['talk_answer_delivered', new Set(['talk_text_response_done', 'talk_audio_response_done'])],
+  ['legacy_handoff_to_report', new Set(['legacy_handoff_report_available'])],
+  ['legacy_handoff_to_delivery', new Set(['legacy_handoff_acknowledgement'])],
 ]);
 const EVENT_LATENCIES = new Map([
   ['native_request_dispatched', 'time_to_native_dispatch'],
@@ -121,10 +124,11 @@ function parseFrost(line) {
         && routeToModelStartMs === null)) {
     return { kind: 'invalid', source: 'frost' };
   }
-  const boundaryKind = BOUNDARY_KINDS.get(value.event) || null;
-  if (boundaryKind && value.boundaryKind !== boundaryKind) {
+  const boundaryKinds = BOUNDARY_KINDS.get(value.event);
+  if (boundaryKinds && !boundaryKinds.has(value.boundaryKind)) {
     return { kind: 'invalid', source: 'frost' };
   }
+  const boundaryKind = boundaryKinds ? value.boundaryKind : null;
   const hasRouteToModelStart = Object.hasOwn(value, 'routeToModelStartMs');
   const hasRequestToRoute = Object.hasOwn(value, 'requestToRouteMs');
   const callId = value.callId === undefined ? null
@@ -438,8 +442,10 @@ function summarize(records, counters = {}) {
     const context = applyContextConflicts(merged.context,
       turnContextConflicts.get(record.context.turn) || []);
     const routeContext = record.context.turn ? routeContexts.get(record.context.turn) : null;
-    if (knownCategory(record.context.category)) context.category = record.context.category;
-    else if (routeContext) context.category = routeContext.category;
+    const turnContext = record.context.turn ? turnContexts.get(record.context.turn) : null;
+    if (routeContext && knownCategory(routeContext.category)) context.category = routeContext.category;
+    else if (turnContext && knownCategory(turnContext.category)) context.category = turnContext.category;
+    else if (knownCategory(record.context.category)) context.category = record.context.category;
     const status = record.status === 'ok' ? 'ok' : record.status === 'error' ? 'error' : 'unknown';
     addObservation(groups, context, `tool:${record.tool}`, 'duration', {
       durationMs: record.elapsedMs,
@@ -560,6 +566,18 @@ function addFrostObservations(groups, record) {
       durationMs: elapsedMs,
       status: record.status === 'failed' ? 'failed' : record.status === 'delivered' ? 'ok' : 'unknown',
     });
+  } else if (event === 'chat_answer_delivered') {
+    addObservation(groups, context, 'chat_holding_to_final_content_write', 'duration', {
+      durationMs: elapsedMs,
+      status: record.status === 'delivered' ? 'ok' : 'unknown',
+    });
+  } else if (event === 'talk_answer_delivered') {
+    const stage = record.boundaryKind === 'talk_audio_response_done'
+      ? 'talk_delivery_to_audio_response_done' : 'talk_delivery_to_text_response_done';
+    addObservation(groups, context, stage, 'duration', {
+      durationMs: elapsedMs,
+      status: record.status === 'delivered' ? 'ok' : 'unknown',
+    });
   } else if (event === 'legacy_handoff_to_report') {
     addObservation(groups, context, 'legacy_handoff_to_report_available', 'duration', {
       durationMs: elapsedMs,
@@ -661,7 +679,7 @@ function renderReport(summary) {
     '', '## Frost event coverage', '',
     '| Event | Records |', '|---|---:|');
   for (const { event, count } of summary.eventCoverage) lines.push(`| ${event} | ${count} |`);
-  lines.push('', 'Uninstrumented boundaries: delegation acceptance to child completion; delivery acknowledgement of the final answer after the direct Chat/Talk holding line. `holding_to_native_final` measures holding emission to original-run Promise resolution, not final-answer delivery. Legacy handoff report availability and delivery acknowledgements are reported separately. `sessions_spawn` measures start to tool result/acceptance, not child execution time. No percentiles are reported for these boundaries.',
+  lines.push('', 'Uninstrumented boundaries: delegation acceptance to child completion; end-to-end client rendering/playback after a Chat final-content write or Talk response completion. `chat_answer_delivered` measures the server-side final content write; `talk_answer_delivered` measures the text/audio response-done boundary. `holding_to_native_final` measures holding emission to original-run Promise resolution, not final-answer delivery. Legacy handoff report availability and delivery acknowledgements are reported separately. `sessions_spawn` measures start to tool result/acceptance, not child execution time. No percentiles are reported for these boundaries.',
     '', 'Raw prompts, replies, tool call IDs, arguments, results, model names and other unapproved fields are omitted.');
   return lines.join('\n');
 }
