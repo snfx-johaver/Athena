@@ -91,6 +91,9 @@ the final answer reached the client; legacy handoff acknowledgements are separat
 The browser-only `frost:delivery_timing` Talk event is not ingested by this log
 collector and is excluded from its aggregates; server-side boundaries do not prove
 client rendering or audio playback.
+At the current Talk sender/recovery source revision, text-task recovery and failed
+or cancelled Talk paths do not emit `talk_answer_delivered`; missing records are
+therefore not evidence that a turn timed out or failed.
 Fast CI runs the workflow/enrollment, offline-denial and deadline controls.
 The complete test:ci-controls command (including duplicate lint/syntax/secrets
 fixtures and cross-spawn contracts) stays enrolled in full Regression.
