@@ -1542,12 +1542,12 @@ async function main() {
     await assert.rejects(invalidImage.updater.tick({ scheduled: true }), /Cannot identify candidate image/);
     assert.equal(readJson(path.join(invalidImage.root, 'status', 'operation.json')).failure.reasonCode, 'RELEASE_IMAGE_INVALID');
   });
-  await test('a successful update retains the previous failure code across updater restarts', async () => {
+  await test('a successful update retains the previous failure code read by a stale updater', async () => {
     const i = instance('reason-retained');
     const updater = createHostUpdater({ root: i.root }, i.driver, async () => { throw new Error('private error'); });
     await assert.rejects(updater.tick({ scheduled: true }), /private error/);
     enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
-    await createHostUpdater({ root: i.root }, i.driver, async () => release).tick();
+    await i.updater.tick();
     const op = readJson(path.join(i.root, 'status', 'operation.json'));
     assert.equal(op.state, 'succeeded');
     assert.equal(op.failure, undefined);
@@ -2010,11 +2010,61 @@ async function main() {
   await test('interrupted operation and exclusive host lock require explicit recovery', async () => {
     const i = instance('interrupted');
     atomicJson(path.join(i.root, 'status', 'operation.json'), { state: 'running', phase: 'migration' });
-    const restarted = createHostUpdater({ root: i.root }, i.driver);
-    await assert.rejects(restarted.tick(), /Interrupted/);
+    await assert.rejects(i.updater.tick(), /Interrupted/);
     assert.equal(i.events.length, 0);
     fs.writeFileSync(path.join(i.root, 'recovery', 'host.lock'), '12345');
     await assert.rejects(i.updater.tick(), /EEXIST/);
+  });
+  await test('named backups preserve interrupted receipts read under the host lock', async () => {
+    for (const state of ['running', 'recovery_required', 'rollback_failed']) {
+      for (const name of ['fresh-checkpoint', '../invalid']) {
+        const i = instance(`backup-admission-${state}-${name === '../invalid' ? 'invalid' : 'valid'}`);
+        const file = path.join(i.root, 'status', 'operation.json');
+        const heartbeat = path.join(i.root, 'status', 'executor.json');
+        atomicJson(heartbeat, { ready: false, marker: 'preserve' });
+        atomicJson(file, { state, phase: 'backup', operationId: crypto.randomUUID(),
+          failure: { reasonCode: 'INTERRUPTED_OPERATION' } });
+        const before = fs.readFileSync(file), beforeHeartbeat = fs.readFileSync(heartbeat);
+        await assert.rejects(i.updater.backup(name), error => error.reasonCode === 'INTERRUPTED_OPERATION');
+        assert.deepEqual(fs.readFileSync(file), before);
+        assert.deepEqual(fs.readFileSync(heartbeat), beforeHeartbeat);
+        assert.deepEqual(i.events, []);
+        assert.equal(fs.existsSync(path.join(i.root, 'recovery', 'fresh-checkpoint')), false);
+      }
+    }
+  });
+  await test('a stale backup instance cannot overwrite a failed update or bypass its lock', async () => {
+    const i = instance('backup-after-failed-update', 'migration');
+    const file = path.join(i.root, 'status', 'operation.json');
+    const staleBackup = i.updater;
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+    await assert.rejects(createHostUpdater({ root: i.root }, i.driver, async () => release).tick(), /migration failed/);
+    const before = fs.readFileSync(file), events = [...i.events];
+    assert.equal(JSON.parse(before).state, 'recovery_required');
+    await assert.rejects(staleBackup.backup('fresh-checkpoint'), error => error.reasonCode === 'INTERRUPTED_OPERATION');
+    assert.deepEqual(fs.readFileSync(file), before);
+    assert.deepEqual(i.events, events);
+    const lock = path.join(i.root, 'recovery', 'host.lock');
+    fs.writeFileSync(lock, '12345');
+    assert.throws(() => staleBackup.backup('fresh-checkpoint'), /EEXIST/);
+    assert.deepEqual(fs.readFileSync(file), before);
+    assert.deepEqual(i.events, events);
+    fs.unlinkSync(lock);
+  });
+  await test('a corrupt lock-time journal fails closed and releases the host lock', async () => {
+    const i = instance('corrupt-lock-time-journal');
+    const file = path.join(i.root, 'status', 'operation.json');
+    const heartbeat = path.join(i.root, 'status', 'executor.json');
+    atomicJson(heartbeat, { ready: false, marker: 'preserve' });
+    const beforeHeartbeat = fs.readFileSync(heartbeat);
+    fs.writeFileSync(file, '{invalid');
+    for (const action of [() => i.updater.tick(), () => i.updater.backup('fresh-checkpoint')]) {
+      await assert.rejects(action(), SyntaxError);
+      assert.equal(fs.readFileSync(file, 'utf8'), '{invalid');
+      assert.deepEqual(fs.readFileSync(heartbeat), beforeHeartbeat);
+      assert.deepEqual(i.events, []);
+      assert.equal(fs.existsSync(path.join(i.root, 'recovery', 'host.lock')), false);
+    }
   });
   await test('host revalidates tampered request against trusted source before stopping', async () => {
     const i = instance('tampered');
@@ -2064,7 +2114,7 @@ async function main() {
     const i = instance('recover-original');
     const file = path.join(i.root, 'status', 'operation.json');
     atomicJson(file, { state: 'running', phase: 'backup', originalVersion: product.version, originalImage: `sha256:${'b'.repeat(64)}` });
-    const restarted = createHostUpdater({ root: i.root }, i.driver);
+    const restarted = i.updater;
     await assert.rejects(restarted.tick(), /Interrupted/);
     await restarted.recoverOriginal();
     assert.equal(readJson(file).phase, 'original_verified');
@@ -2078,7 +2128,7 @@ async function main() {
     const guarded = instance('invalid-backup-preserves-recovery');
     const guardedFile = path.join(guarded.root, 'status', 'operation.json');
     atomicJson(guardedFile, { state: 'recovery_required', phase: 'manual_forward_recovery_required' });
-    await assert.rejects(createHostUpdater({ root: guarded.root }, guarded.driver).backup('../escape'));
+    await assert.rejects(guarded.updater.backup('../escape'), /Interrupted/);
     assert.equal(readJson(guardedFile).state, 'recovery_required');
   });
   const uiSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'platform-updates.js'), 'utf8');
