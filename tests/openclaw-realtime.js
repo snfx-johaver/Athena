@@ -376,7 +376,10 @@ async function testVoiceControllerReconnect() {
   controller.onError = message => displayedErrors.push(message);
   failNext = true;
   input.value = 'Is het licht aan in mijn kantoor?';
-  await inputBox.children[0].click();
+  const failingSend = inputBox.children[0].click();
+  await new Promise(resolve => setImmediate(resolve));
+  ConnectedWebSocket.instances.at(-1).open();
+  await failingSend;
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(controller.config.OPENCLAW_BROWSER_TALK, true, 'text failures do not disable Talk');
   assert.equal(displayedErrors.at(-1), 'Ik kon deze beurt niet afronden. Probeer het opnieuw.',
@@ -441,6 +444,7 @@ async function testTalkTextUiLanguage(runAgentTurn, adapterInstructions) {
   const incoming = [];
   const completed = [];
   const errors = [];
+  const nativeConversationId = crypto.randomUUID();
   class ConnectedWebSocket {
     static CONNECTING = 0;
     static OPEN = 1;
@@ -484,7 +488,11 @@ async function testTalkTextUiLanguage(runAgentTurn, adapterInstructions) {
       setItem: (key, value) => storage.set(key, value),
       removeItem: key => storage.delete(key),
     },
-    window: { location: { protocol: 'https:', host: 'fixture.invalid' }, dispatchEvent() {} },
+    window: {
+      location: { protocol: 'https:', host: 'fixture.invalid' }, crypto, dispatchEvent() {},
+      _frostEnsureTalkConversation: async () => nativeConversationId,
+      _frostTalkConversation: () => nativeConversationId,
+    },
     console: { log() {}, error() {} },
     document: { createElement: () => ({
       setAttribute() {},
