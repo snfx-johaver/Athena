@@ -104,6 +104,24 @@ function projection(text, requested) {
   return { states, missing };
 }
 
+async function bounded(signal, stage, operation, cleanup = false) {
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(new Error(`HEARTH office read ${stage} timed out or was cancelled`));
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+  const work = Promise.resolve().then(() => {
+    if (!cleanup) signal.throwIfAborted();
+    return operation();
+  });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 export function registerHearthOfficeRead(api, {
   loadMcp = async () => ({
     ...(await import("@modelcontextprotocol/sdk/client/index.js")),
@@ -189,6 +207,7 @@ export function registerHearthOfficeRead(api, {
           context.assertInvocationCurrent();
           const deadline = AbortSignal.any([signal, binding.signal, AbortSignal.timeout(10000)].filter(Boolean));
           const check = () => {
+            deadline.throwIfAborted();
             context.assertInvocationCurrent();
             const latest = serverSource(api);
             if (canonical(latest) !== canonical(binding.source)) {
@@ -199,7 +218,8 @@ export function registerHearthOfficeRead(api, {
             validateAllowedEntities(params, latestAllowed);
           };
           check();
-          const { Client, StreamableHTTPClientTransport } = await loadMcp();
+          const { Client, StreamableHTTPClientTransport } = await bounded(deadline, "source loading", loadMcp);
+          check();
           const transport = new StreamableHTTPClientTransport(new URL(binding.source.url), {
             reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000,
               maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
@@ -214,9 +234,10 @@ export function registerHearthOfficeRead(api, {
             },
           });
           const client = new Client({ name: "athena-hearth-office-read", version: "1.0.0" }, { capabilities: {} });
+          let failure;
           try {
-            await client.connect(transport, { timeout: 10000, signal: deadline });
-            const listed = await client.listTools(undefined, { timeout: 10000, signal: deadline });
+            await bounded(deadline, "connection", () => client.connect(transport, { timeout: 10000, signal: deadline }));
+            const listed = await bounded(deadline, "discovery", () => client.listTools(undefined, { timeout: 10000, signal: deadline }));
             check();
             const native = listed.tools.filter(tool => tool.name === "ha_get_state");
             if (native.length !== 1 || native[0].annotations?.readOnlyHint !== true) {
@@ -244,8 +265,8 @@ export function registerHearthOfficeRead(api, {
               throw new Error("HEARTH office read native argument schema unavailable");
             }
             check();
-            const result = await client.callTool({ name: "ha_get_state", arguments: params },
-              undefined, { timeout: 10000, signal: deadline });
+            const result = await bounded(deadline, "state read", () => client.callTool(
+              { name: "ha_get_state", arguments: params }, undefined, { timeout: 10000, signal: deadline }));
             check();
             if (!record(result) || (result.isError !== undefined && result.isError !== false)
                 || !Array.isArray(result.content) || result.content.length !== 1
@@ -255,10 +276,20 @@ export function registerHearthOfficeRead(api, {
             const projected = projection(result.content[0].text, params.entity_id);
             return { content: [{ type: "text", text: JSON.stringify(projected) }] };
           } catch (error) {
-            if (error instanceof Error && error.message.startsWith("HEARTH office read")) throw error;
-            throw new Error("HEARTH office read source call failed");
+            failure = error instanceof Error && error.message.startsWith("HEARTH office read")
+              ? error : new Error("HEARTH office read source call failed", { cause: error });
+            throw failure;
           } finally {
-            await client.close();
+            try {
+              await bounded(AbortSignal.timeout(1000), "cleanup", () => client.close(), true);
+            } catch (error) {
+              const cleanupFailure = error instanceof Error
+                && error.message === "HEARTH office read cleanup timed out or was cancelled"
+                ? error : new Error("HEARTH office read cleanup failed", { cause: error });
+              if (failure) throw new AggregateError([failure, cleanupFailure],
+                `HEARTH office read failed: ${failure.message}; ${cleanupFailure.message}`);
+              throw cleanupFailure;
+            }
           }
         },
       };
