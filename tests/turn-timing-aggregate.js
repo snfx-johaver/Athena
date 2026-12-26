@@ -191,6 +191,22 @@ function group(summary, stage, category = 'home-state') {
 
 {
   const summary = collect([
+    `[MCP] stage=tool turn=${turn} callId=aborted-call tool=homeassistant.get_state category=home-state language=en ingress=chat version=5.142.0 status=unknown timedOut=false censored=false budgetMs=20`,
+  ]);
+  const result = group(summary, 'tool:homeassistant.get_state');
+  assert.equal(summary.counters.invalidRecords, 0);
+  assert.equal(result.n, 1);
+  assert.equal(result.completedN, 0);
+  assert.equal(result.failedN, 0);
+  assert.equal(result.censoredN, 0);
+  assert.equal(result.unavailableN, 1);
+  assert.equal(result.unknownOutcomeN, 1);
+  assert.equal(result.p50Ms, null);
+  assert.deepEqual(result.budgets, [[20, 1]]);
+}
+
+{
+  const summary = collect([
     mcp({ callId: 'call-one', elapsedMs: '100' }),
     mcp({ callId: 'call-two', status: 'error', elapsedMs: '200' }),
     mcp({ callId: 'call-three', status: 'timeout', timedOut: 'true', elapsedMs: '300', budgetMs: '300' }),

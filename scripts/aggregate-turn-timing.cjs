@@ -335,6 +335,7 @@ function addObservation(groups, context, stage, measure, details = {}) {
   const { durationMs, status = 'ok', censored = false, budgetMs = null } = details;
   if (budgetMs !== null) group.budgets.set(budgetMs, (group.budgets.get(budgetMs) || 0) + 1);
   if (status === 'error' || status === 'failed') group.failedN++;
+  if (status === 'unknown') group.unknownOutcomeN++;
   if (censored) {
     group.censoredN++;
     if (durationMs !== null) group.censorBounds.set(durationMs, (group.censorBounds.get(durationMs) || 0) + 1);
@@ -345,10 +346,7 @@ function addObservation(groups, context, stage, measure, details = {}) {
     group.unavailableN++;
     return;
   }
-  if (status === 'unknown') {
-    group.unknownOutcomeN++;
-    return;
-  }
+  if (status === 'unknown') return;
   group.completedN++;
   group.durations.push(durationMs);
 }
