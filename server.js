@@ -375,6 +375,7 @@ const { createCalendarFastPath, createNativeCalendarLookup, createHouseholdFastP
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
+const { TRUSTED_TURN_LANGUAGE } = require('./lib/nativeAgentMode');
 const { createGridFindingsRouter } = require('./lib/gridFindings');
 const { createGridServiceSessions } = require('./lib/gridServiceSession');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
@@ -9068,6 +9069,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     }
     routePreDispatchMs = Math.max(0, Math.round(Date.now() - preRequestStartedAt));
     let result = fastReply?.text ? { ok: true, text: fastReply.text } : null;
+    let chatHoldingEmittedAtMs = null;
     if (!result) {
       const modelInput = {
         env: getGatewayEnv(),
@@ -9082,6 +9084,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         clientVersion: pkg.version,
         signal: turnSignal,
       };
+      chatHoldingEmittedAtMs = Date.now();
       res.write(mcpContentChunk(handoverHoldingAnswer(responseLanguage)));
       result = await runOpenclawConversation(modelInput);
     }
@@ -9117,6 +9120,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         reason: result?.reason || result?.code || (result?.ok ? 'empty_response' : 'upstream_error') }) + '\n\n');
     } else {
       res.write(mcpContentChunk(result.text));
+      if (typeof chatHoldingEmittedAtMs === 'number') {
+        console.log('[Frost] latency', JSON.stringify({
+          clock: 'server', unit: 'ms', appVersion: pkg.version, turn: runId,
+          event: 'chat_answer_delivered',
+          elapsedMs: Math.max(0, Date.now() - chatHoldingEmittedAtMs),
+          status: 'delivered', boundaryKind: 'chat_final_content_write',
+          ingress: 'chat', censored: false,
+        }));
+      }
     }
     endChatStream(hasAnswer ? 'success' : 'failed');
   } catch (error) {
@@ -10757,6 +10769,10 @@ initData().then(async () => {
             .find(message => message?.role === 'user')?.content;
           const responseLanguage = typeof resolveResponseLanguage === 'function'
             ? resolveResponseLanguage(currentOwnerTurn, previousOwnerTurn, turn.inputLanguage) : null;
+          if (turn.textOnly && text) {
+            dialogue.push(...turn.messages);
+            dialogue.splice(0, Math.max(0, dialogue.length - 12));
+          }
           try {
           if (await readTalkAgent() !== talkAgentId) {
             const error = new Error('Native Talk agent changed; reconnect to continue');
@@ -10792,6 +10808,116 @@ initData().then(async () => {
               : 'chat',
             language: responseLanguage === 'en' || responseLanguage === 'nl' ? responseLanguage : 'unknown',
           }));
+          if (turn.textOnly) {
+            const talkOwner = typeof req.session?.username === 'string' ? req.session.username.trim() : '';
+            try {
+              if (!talkOwner) {
+                return { ok: false, reason: 'talk_owner_unavailable', code: 'talk_owner_unavailable',
+                  text: responseLanguageUnavailable(responseLanguage), responseLanguage };
+              }
+              if (!turn.taskId && fastReply?.text) {
+                return { ok: true, text: fastReply.text, responseLanguage };
+              }
+              if (typeof turn.taskId === 'string' && turn.taskId) {
+                const current = await agentFabricService.readTask(turn.taskId, talkOwner);
+                const recoveryLanguage = ['en', 'nl'].includes(current?.repository_context?.nativeAgent?.responseLanguage)
+                  ? current.repository_context.nativeAgent.responseLanguage : responseLanguage;
+                if (current && ['completed', 'failed', 'cancelled'].includes(current.status)) {
+                  if (current.status === 'completed' && typeof current.result_summary === 'string'
+                      && current.result_summary.trim()) {
+                    return { ok: true, text: current.result_summary, taskId: turn.taskId,
+                      responseLanguage: recoveryLanguage };
+                  }
+                  return { ok: false, reason: current.error_code || 'talk_task_failed',
+                    code: current.error_code || 'talk_task_failed', taskId: turn.taskId,
+                    text: typeof responseLanguageUnavailable === 'function'
+                      ? responseLanguageUnavailable(recoveryLanguage) : '⚠',
+                    responseLanguage: recoveryLanguage };
+                }
+                if (current?.status) {
+                  const holding = handoverHoldingAnswer(recoveryLanguage);
+                  return { ok: true, text: holding, taskId: turn.taskId,
+                    backgroundContinuation: (async () => {
+                      for (let attempt = 0; attempt < 480; attempt += 1) {
+                        const terminal = await agentFabricService.readTask(turn.taskId, talkOwner);
+                        if (terminal && ['completed', 'failed', 'cancelled'].includes(terminal.status)) {
+                          if (terminal.status === 'completed' && typeof terminal.result_summary === 'string'
+                              && terminal.result_summary.trim()) {
+                            return { ok: true, text: terminal.result_summary, taskId: turn.taskId,
+                              responseLanguage: recoveryLanguage };
+                          }
+                          return { ok: false, reason: terminal.error_code || 'talk_task_failed',
+                            code: terminal.error_code || 'talk_task_failed', taskId: turn.taskId,
+                            text: typeof responseLanguageUnavailable === 'function'
+                              ? responseLanguageUnavailable(recoveryLanguage) : '⚠',
+                            responseLanguage: recoveryLanguage };
+                        }
+                        await new Promise(resolve => setTimeout(resolve, 250));
+                      }
+                      return { ok: false, reason: 'talk_task_timeout', code: 'talk_task_timeout',
+                        taskId: turn.taskId, text: typeof responseLanguageUnavailable === 'function'
+                          ? responseLanguageUnavailable(recoveryLanguage) : '⚠',
+                        responseLanguage: recoveryLanguage };
+                    })(),
+                    responseLanguage: recoveryLanguage };
+                }
+                return { ok: false, reason: 'talk_task_unavailable', code: 'talk_task_unavailable',
+                  taskId: turn.taskId, text: typeof responseLanguageUnavailable === 'function'
+                    ? responseLanguageUnavailable(responseLanguage) : '⚠',
+                  responseLanguage };
+              }
+              const conversation = await nativeConversations.create(talkOwner, {
+                experience: 'chat', agentId: 'frost', creationId: crypto.randomUUID(),
+              });
+              const taskResult = await agentFabricService.createTask({
+                mode: 'native-task',
+                runtimeId: 'openclaw',
+                agentId: 'frost',
+                experience: 'chat',
+                objective: text,
+                ...(responseLanguage ? { [TRUSTED_TURN_LANGUAGE]: responseLanguage } : {}),
+                conversationId: conversation.conversationId,
+                turnId: crypto.randomUUID(),
+              }, talkOwner);
+              if (!taskResult.ok || !taskResult.task?.id) {
+                return { ok: false, reason: 'talk_task_unavailable',
+                  code: 'talk_task_unavailable', taskId: null,
+                  text: typeof responseLanguageUnavailable === 'function'
+                    ? responseLanguageUnavailable(responseLanguage) : '⚠',
+                  responseLanguage };
+              }
+              const taskId = taskResult.task.id;
+              const backgroundContinuation = (async () => {
+                  for (let attempt = 0; attempt < 480; attempt += 1) {
+                    const terminal = await agentFabricService.readTask(taskId, talkOwner);
+                    if (terminal && ['completed', 'failed', 'cancelled'].includes(terminal.status)) {
+                      if (terminal.status === 'completed' && typeof terminal.result_summary === 'string'
+                          && terminal.result_summary.trim()) {
+                        return { ok: true, text: terminal.result_summary, taskId, responseLanguage };
+                      }
+                      return { ok: false, reason: terminal.error_code || 'talk_task_failed',
+                        code: terminal.error_code || 'talk_task_failed', taskId,
+                        text: typeof responseLanguageUnavailable === 'function'
+                          ? responseLanguageUnavailable(responseLanguage) : '⚠',
+                        responseLanguage };
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 250));
+                  }
+                  return { ok: false, reason: 'talk_task_timeout', code: 'talk_task_timeout',
+                    taskId, text: typeof responseLanguageUnavailable === 'function'
+                      ? responseLanguageUnavailable(responseLanguage) : '⚠',
+                    responseLanguage };
+              })();
+              const holding = handoverHoldingAnswer(responseLanguage);
+              return { ok: true, text: holding, taskId, backgroundContinuation, responseLanguage };
+            } catch (error) {
+              logger.warn('voice', 'Talk text task unavailable', { code: error.code || 'talk_task_unavailable' }, clientIp);
+              return { ok: false, reason: 'talk_task_unavailable', code: 'talk_task_unavailable',
+                text: typeof responseLanguageUnavailable === 'function'
+                  ? responseLanguageUnavailable(responseLanguage) : '⚠',
+                responseLanguage };
+            }
+          }
           let result = fastReply?.text ? { ok: true, text: fastReply.text } : await runOpenclawConversation({
             ...turn,
             agentId: routedAgentId,

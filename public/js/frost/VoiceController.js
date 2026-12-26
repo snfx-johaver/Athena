@@ -1294,9 +1294,14 @@ export class VoiceController {
   // being ported to the realtime path first. The order matters -- move the
   // instruments, then the pipeline. Never the pipeline alone.
 
-  async startRealtimeSession({ followUp = false, followUpSeconds } = {}) {
-    if (this.muted) return;
-    if (typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
+  async startRealtimeSession({ followUp = false, followUpSeconds, textOnly = false } = {}) {
+    if (this.muted && !textOnly) return;
+    if (!textOnly && this.realtimeWs && this._realtimeTextOnly) {
+      this.realtimeWs.onclose = null;
+      this._cleanupRealtime();
+      this._realtimeTextBusy = false;
+    }
+    if (!textOnly && typeof window !== 'undefined' && window.SNFXNativeAgentModeEnabled === true
         && window.SNFXFrostChatRouteSelection?.mode === 'agent'
         && window.SNFXFrostChatRouteSelection?.provider === 'openclaw') {
       if (this.realtimeWs) this._cleanupRealtime();
@@ -1305,7 +1310,7 @@ export class VoiceController {
     if (this.realtimeWs) return;
 
     try {
-      this._pauseTriggerSources();
+      if (!textOnly) this._pauseTriggerSources();
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${proto}//${window.location.host}${this.config.REALTIME_ENDPOINT}?model=${encodeURIComponent(this.config.REALTIME_MODEL)}`;
@@ -1313,6 +1318,7 @@ export class VoiceController {
       console.log('[Frost] Connecting realtime pipeline...');
       const ws = new WebSocket(wsUrl);
       this.realtimeWs = ws;
+      this._realtimeTextOnly = textOnly;
 
       ws.onopen = () => {
         console.log('[Frost] Realtime pipeline connected');
@@ -1331,8 +1337,17 @@ export class VoiceController {
           },
         }));
 
+        try {
+          const pendingTextTaskId = localStorage.getItem('snfx-talk-text-task');
+          if (pendingTextTaskId) {
+            ws.send(JSON.stringify({ type: 'task.recover', taskId: pendingTextTaskId }));
+          }
+        } catch (error) {
+          console.error('[Frost] Could not recover the Talk text task:', error);
+        }
+
         // Start streaming mic audio
-        this._startRealtimeMic({ followUp, followUpSeconds });
+        if (!textOnly) this._startRealtimeMic({ followUp, followUpSeconds });
       };
 
       ws.onmessage = (event) => {
@@ -1341,12 +1356,23 @@ export class VoiceController {
 
       ws.onclose = () => {
         console.log('[Frost] Realtime pipeline disconnected');
-        this._fallbackFromRealtime('Realtime connection closed — using standard voice mode.');
+        if (textOnly) {
+          if (this.realtimeWs === ws) this.realtimeWs = null;
+          this._realtimeTextBusy = false;
+          this.onError('⚠');
+        } else {
+          this._fallbackFromRealtime('Realtime connection closed — using standard voice mode.');
+        }
       };
 
       ws.onerror = () => {
         console.error('[Frost] Realtime WebSocket error');
-        this._fallbackFromRealtime('Realtime connection failed — using standard voice mode.');
+        if (textOnly) {
+          this._realtimeTextBusy = false;
+          this.onError('⚠');
+        } else {
+          this._fallbackFromRealtime('Realtime connection failed — using standard voice mode.');
+        }
       };
     } catch (err) {
       console.error('[Frost] Failed to start realtime session:', err.message);
@@ -1355,6 +1381,52 @@ export class VoiceController {
         this.startRecording();
       }
     }
+  }
+
+  async sendRealtimeText(text) {
+    const message = typeof text === 'string' ? text.trim() : '';
+    if (!message || this._realtimeTextBusy || localStorage.getItem('snfx-talk-text-task')) {
+      throw new Error('Talk text task unavailable');
+    }
+    if (this.realtimeWs && !this._realtimeTextOnly) throw new Error('Talk voice session is active');
+    this._realtimeTextBusy = true;
+    try {
+      if (!this.realtimeWs) await this.startRealtimeSession({ textOnly: true });
+      const ws = this.realtimeWs;
+      if (!ws) throw new Error('Talk text connection unavailable');
+      if (ws.readyState === WebSocket.CONNECTING) {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => finish(new Error('Talk text connection timed out')), 10000);
+          const opened = () => finish();
+          const failed = () => finish(new Error('Talk text connection failed'));
+          function finish(error) {
+            clearTimeout(timer);
+            ws.removeEventListener('open', opened);
+            ws.removeEventListener('close', failed);
+            ws.removeEventListener('error', failed);
+            if (error) reject(error); else resolve();
+          }
+          ws.addEventListener('open', opened);
+          ws.addEventListener('close', failed);
+          ws.addEventListener('error', failed);
+        });
+      }
+      if (ws.readyState !== WebSocket.OPEN) throw new Error('Talk text connection unavailable');
+      this.onTranscript(message);
+      this.onResponseStart();
+      ws.send(JSON.stringify({ type: 'input_text', text: message }));
+    } catch (error) {
+      this._realtimeTextBusy = false;
+      throw error;
+    }
+  }
+
+  async recoverRealtimeText() {
+    if (!localStorage.getItem('snfx-talk-text-task')) return false;
+    if (this.realtimeWs) throw new Error('Talk session is already connected');
+    await this.startRealtimeSession({ textOnly: true });
+    if (!this.realtimeWs) throw new Error('Talk text connection unavailable');
+    return true;
   }
 
   async _startRealtimeMic({ followUp = false, followUpSeconds } = {}) {
@@ -1487,12 +1559,60 @@ export class VoiceController {
         }
         break;
 
+      case 'response.text.delta':
+        if (event.delta) {
+          if (!Number.isFinite(this._textDeliveryStartedAtMs)) {
+            this._textDeliveryStartedAtMs = performance.now();
+          }
+          this._realtimeAssistantText += event.delta;
+          this.onResponse(event.delta);
+        }
+        break;
+
+      case 'response.text.done':
+        if (event.text) {
+          this._realtimeAssistantText = event.text;
+        }
+        if (event.taskId && event.status === 'running') {
+          try { localStorage.setItem('snfx-talk-text-task', event.taskId); }
+          catch (error) { console.error('[Frost] Could not save the Talk text task:', error); }
+        } else if (event.taskId && event.status === 'completed') {
+          this._completedTextTaskId = event.taskId;
+        }
+        break;
+
       case 'response.done':
         if (this._realtimeAssistantText) {
           this.onResponseComplete(this._realtimeAssistantText);
           this._realtimeAssistantText = '';
         }
+        if (this._completedTextTaskId) {
+          try {
+            if (localStorage.getItem('snfx-talk-text-task') === this._completedTextTaskId) {
+              localStorage.removeItem('snfx-talk-text-task');
+            }
+          } catch (error) {
+            console.error('[Frost] Could not clear the Talk text task:', error);
+          }
+          this._completedTextTaskId = null;
+        }
+        if (Number.isFinite(this._textDeliveryStartedAtMs)) {
+          const elapsedMs = Math.max(0, Math.round(performance.now() - this._textDeliveryStartedAtMs));
+          try {
+            window.dispatchEvent(new CustomEvent('frost:delivery_timing', {
+              detail: {
+                boundaryKind: 'talk_text_client_response_done',
+                ingress: 'talk',
+                status: 'delivered',
+                elapsedMs,
+                censored: false,
+              },
+            }));
+          } catch {}
+          this._textDeliveryStartedAtMs = null;
+        }
         this._setState('isProcessing', false);
+        this._realtimeTextBusy = false;
         break;
 
       case 'response.cancelled':
@@ -1500,6 +1620,7 @@ export class VoiceController {
           this.onResponseComplete(this._realtimeAssistantText);
           this._realtimeAssistantText = '';
         }
+        this._completedTextTaskId = null;
         this._realtimeTurnCommitted = false;
         this._realtimeHeardSound = true;
         this._realtimeLastSoundAt = Date.now();
@@ -1534,6 +1655,7 @@ export class VoiceController {
     this._realtimeHeardSound = false;
     this._bargeInCandidateFrames = [];
     this._realtimeAssistantText = '';
+    this._completedTextTaskId = null;
     this._setStates({ isProcessing: false, isRecording: false, isSpeaking: false });
     this.onError(message);
 

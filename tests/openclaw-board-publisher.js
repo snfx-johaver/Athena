@@ -658,6 +658,9 @@ async function main() {
     }
     assert(staged.files.some(file => file.path === 'transcript-normalization.cjs'));
     assert.equal(staged.files.some(file => file.path === 'voice-profile.cjs'), false);
+    assert.equal(staged.files.some(file =>
+      /qwen3-4b-instruct-2507/i.test(fs.readFileSync(path.join(extension, file.path), 'utf8'))), false,
+    'The standalone publisher bundle must not retain the retired 4B model route');
     assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh, tomorrow?'), 'en');
     assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh... tomorrow?'), 'en');
     assert(staged.files.some(file => file.path === 'pulse-refresh.mjs'),

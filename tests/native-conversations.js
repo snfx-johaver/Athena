@@ -11,7 +11,7 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
 const { createChatHistoryRouter } = require('../lib/chatHistoryRouter');
 const { createNativeConversations } = require('../lib/nativeConversations');
 const {
-  nativeAgentContext, nativeConversationBinding, validNativeBinding, ORIGIN,
+  nativeAgentContext, nativeConversationBinding, validNativeBinding, ORIGIN, TRUSTED_TURN_LANGUAGE,
 } = require('../lib/nativeAgentMode');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
@@ -59,6 +59,7 @@ async function backend() {
       { role: 'system', content: 'PRIVATE_SYSTEM', __openclaw: { id: 'system-event' } },
     ];
     const calls = [];
+    const legacyDialogueReads = [];
     let staleThinkingReadback = false;
     let canonicalDefaultReceipt = false;
     let foreignResolvedReceipt = false;
@@ -149,6 +150,11 @@ async function backend() {
         methods: ['agents.list', 'sessions.list', 'sessions.describe', 'sessions.create', 'sessions.patch', 'chat.history',
           'sessions.diff', 'projects.list', 'projects.checkoutOptions'] }),
       validateModel: async () => ({ ok: true }),
+      readDialogue: async (owner, id, { offset }) => {
+        legacyDialogueReads.push({ owner, id, offset });
+        return { messages: [{ role: 'user', content: 'Historical split-era request' },
+          { role: 'assistant', content: 'Historical split-era answer' }], hasMore: false, nextOffset: null };
+      },
     });
     const list = await service.list('alice');
     assert.equal(list.latestFrost.agentId, 'frost', 'The latest Frost chat belongs to the single native Frost agent');
@@ -206,6 +212,19 @@ async function backend() {
     assert.equal(ctx.context.nativeAgent.agentId, 'main');
     assert.equal(ctx.context.nativeAgent.sessionKey, oldKey);
     assert.equal(ctx.context.nativeAgent.sessionId, rows[0].sessionId);
+    const languageInput = { turnId: crypto.randomUUID(), conversationId: old.id,
+      objective: 'Okay.', mode: 'native-task', experience: 'chat' };
+    const untrustedLanguage = await nativeAgentContext({ ...languageInput, responseLanguage: 'nl' },
+      'alice', repository.getMetadata);
+    assert.equal(untrustedLanguage.context.nativeAgent.responseLanguage, undefined);
+    const trustedLanguage = await nativeAgentContext({ ...languageInput, [TRUSTED_TURN_LANGUAGE]: 'nl' },
+      'alice', repository.getMetadata);
+    assert.equal(trustedLanguage.context.nativeAgent.responseLanguage, 'nl');
+    assert.notEqual(trustedLanguage.context.nativeAgent.requestHash,
+      untrustedLanguage.context.nativeAgent.requestHash);
+    const invalidLanguage = await nativeAgentContext({ ...languageInput, [TRUSTED_TURN_LANGUAGE]: 'fr' },
+      'alice', repository.getMetadata);
+    assert.equal(invalidLanguage.status, 400);
     const beforeUnauthorized = calls.length;
     await assert.rejects(service.get('bob', old.id), error => error.status === 404);
     assert.equal(calls.length, beforeUnauthorized, 'Foreign local handles cannot trigger native RPC reads');
@@ -357,6 +376,16 @@ async function backend() {
     const refreshed = await service.list('alice');
     assert.notEqual(refreshed.latestFrost.id, old.id, 'A reset gets a new handle rather than silently rebinding the visible old conversation');
     assert.equal((await repository.getMetadata('alice', old.id)).native_session_id, binding.native_session_id);
+    const legacySplit = row('frost-mind', 'agent:frost-mind:legacy-history');
+    rows.push(legacySplit);
+    const legacyDirectory = await service.list('alice');
+    const legacyConversation = legacyDirectory.conversations.find(value => value.agentId === 'frost-mind');
+    assert(legacyConversation, 'Split-era conversations remain visible for historical access');
+    const legacyHistory = await service.get('alice', legacyConversation.id);
+    assert.deepEqual(legacyHistory.messages.map(message => message.content),
+      ['Historical split-era request', 'Historical split-era answer']);
+    assert.deepEqual(legacyDialogueReads, [{ owner: 'alice', id: legacyConversation.id, offset: 0 }],
+      'Split-era history uses the preserved dialogue reader without turning it into a submission route');
     await assert.rejects(service.list('alice', { offset: -1 }), e => e.status === 400);
     assert(stops > 10, 'Every native operation closes its connection');
     const router = createChatHistoryRouter({ repository, nativeConversations: service });

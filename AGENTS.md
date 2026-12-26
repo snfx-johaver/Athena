@@ -52,7 +52,17 @@ Target (Option B):
 - Skill Workshop: stock plugin, auto-learn on, procedures only; facts go to Keeper.
 - Agent web research fetches the source, cites the final URL and ends with `Source: <URL>`.
 
-Current runtime (until PR 1 merges): the deployed router and `integrations/openclaw/native-guidance/AGENTS.md` still use the frost-voice / frost-mind split. Keep them consistent with the running code; PR 1 changes code, config, tests and native guidance together.
+Checked-in source contracts route supported fast paths deterministically and
+other turns to `frost`; the Talk configuration guard rejects any agent other
+than `frost`. New interactive turns cannot resume split-era Frost sessions;
+new background tasks from those sessions and generic tasks using retired split
+IDs bind to `frost`. Historical transcripts remain readable, and existing
+native-session task records keep their saved bindings for compatibility. This
+establishes source behavior, not deployed configuration. Full Option B—
+including NEXUS ownership, explicit slot selection and other runtime
+boundaries—remains a target and is not deployment-qualified. Retained v4
+staging, legacy identity aliases and split-era records exist for recovery or
+compatibility; do not treat them as active policy or deployment evidence.
 
 ## Deployment and onboarding
 

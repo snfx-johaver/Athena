@@ -248,6 +248,8 @@ onboarding first. Then build and review an existing-install candidate with
 `integrations/openclaw/build-native-candidate.cjs`. For the local 27B target,
 that candidate adds matching slot catalog entries and request parameters.
 This second step is required before claiming Option B slot isolation.
+The installer rejects the retired `llama-voice` provider and
+`qwen3-4b-instruct-2507` model ID before creating install state.
 Catalog declarations alone do not make a server accept aliases: qualify both
 names and `id_slot` with the stock runtime and server before enabling traffic.
 With fixed-slot configuration, Athena's model warmer requests `frost-bg` on

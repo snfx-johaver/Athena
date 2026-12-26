@@ -323,6 +323,20 @@ function memoryRepository() {
 (async () => {
   console.log('Agent fabric\n');
 
+  await check('retired split task IDs are admitted only as canonical Frost tasks', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {
+      capabilities: { supportsApprovals: false },
+    }]]) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => true });
+    for (const agentId of ['frost-mind', 'frost-voice']) {
+      const result = await service.createTask({ agentId, runtimeId: 'openclaw',
+        objective: 'Summarize this short note.' }, 'alice');
+      assert.equal(result.ok, true, agentId);
+      assert.equal(result.task.agent_id, 'frost', agentId);
+    }
+  });
+
   await check('first three newly admitted native Chat turns have owned end-to-end timing summaries', async () => {
     const crypto = require('node:crypto');
     const { createRuntimeAdapters } = require('../lib/agentRuntimeAdapters');
@@ -338,7 +352,7 @@ function memoryRepository() {
           sequence: 1, text: 'private answer', replace: true });
         options.onNativeRequest({ runtimeRunId: crypto.randomUUID() });
         await options.onLifecycleEvent(delta(crypto.randomUUID()));
-        if (options.messages[0].content === 'failure') {
+        if (options.messages.find(message => message.role === 'user')?.content === 'failure') {
           return { ok: false, code: 'native_timeout', protocol: 'openclaw-chat-v1',
             nativeSubmission: { runId: crypto.randomUUID(), state: 'submission_unknown' },
             nativeTimings: { providerProcessingMs: 999 } };
@@ -406,7 +420,8 @@ function memoryRepository() {
     assert.equal(failure.nativeRequestAtMs, null);
     assert.equal(failure.modelMetrics, 'unavailable');
     assert.equal(failure.nativeTimings, null);
-    assert.equal(delivered.length, 2, 'foreign deltas are not delivered, including on the fourth turn');
+    assert.equal(delivered.filter(event => event.metadata.text === 'private answer').length, 2,
+      'foreign model deltas are not delivered, including on the fourth turn');
     assert(!JSON.stringify(summaries).includes('private'));
   });
 
@@ -1514,7 +1529,7 @@ function memoryRepository() {
     const task = await service.readTask(created.task.id, 'alice');
     assert.equal(modelCalls, 0);
     assert.equal(task.status, 'completed');
-    assert.equal(task.result_summary, 'Volgens Keeper: "The office is painted blue."');
+    assert.equal(task.result_summary, 'According to Keeper: "The office is painted blue."');
     assert.equal(task.repository_context.answerSource, 'keeper-recall-template');
     assert.deepEqual(persistedAnswers, [['alice', conversationId]]);
     assert.ok(repository.events.some(event => event.event_type === 'task.template_answer'));

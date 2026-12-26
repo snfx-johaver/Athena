@@ -89,10 +89,18 @@ function personaWorkspace(contract, id) {
     + 'Report evidence, uncertainty and incomplete work explicitly; do not claim an external effect without a verified receipt.\n';
 }
 
-function prepareFrost(root, { model, password }) {
+function validateFrostModel(model) {
   if (typeof model !== 'string' || !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:/-]+$/.test(model)) {
     throw new Error('FROST_MODEL must name an explicit native provider/model; configure its credentials privately with OpenClaw');
   }
+  if (/^llama-voice\//i.test(model) || /qwen3-4b-instruct-2507/i.test(model)) {
+    throw new Error('FROST_MODEL cannot select the retired 4B voice model or provider');
+  }
+  return model;
+}
+
+function prepareFrost(root, { model, password }) {
+  validateFrostModel(model);
   const files = runtimeSources();
   fs.mkdirSync(path.join(root, 'native'), { mode: 0o700 });
   const bundleRoot = path.join(root, 'native', 'bundle');
@@ -182,4 +190,4 @@ function prepareFrost(root, { model, password }) {
   };
 }
 
-module.exports = { prepareFrost, runtimeSources, nativeAgentEntries, NATIVE_IMAGE, GUIDANCE, PLUGINS };
+module.exports = { prepareFrost, runtimeSources, nativeAgentEntries, validateFrostModel, NATIVE_IMAGE, GUIDANCE, PLUGINS };

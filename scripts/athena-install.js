@@ -33,10 +33,9 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
   }
   if (withFrost) {
     if (!source) throw new Error('Frost packaging requires --local source installation; signed releases manage only the app');
-    if (typeof frostModel !== 'string' || !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:/-]+$/.test(frostModel)) {
-      throw new Error('Set FROST_MODEL to an explicit native provider/model before installing Frost');
-    }
-    require('./frost-install.cjs').runtimeSources();
+    const frostInstaller = require('./frost-install.cjs');
+    frostInstaller.validateFrostModel(frostModel);
+    frostInstaller.runtimeSources();
   }
   const selected = selection(modules);
   const project = projectName(instance || crypto.createHash('sha256').update(path.resolve(root)).digest('hex').slice(0, 12));

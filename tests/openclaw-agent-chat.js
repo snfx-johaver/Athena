@@ -768,6 +768,24 @@ async function httpTurnFixture(options = {}) {
     assert(!ordinary.clients[0].options.scopes.includes('operator.admin'));
   });
 
+  await check('persisted generic tasks from retired split IDs dispatch under Frost', async () => {
+    for (const agentId of ['frost-mind', 'frost-voice']) {
+      let dispatchedAgentId;
+      const adapter = createOpenClawRuntimeAdapter({
+        env: {},
+        runAgentTurn: async options => {
+          dispatchedAgentId = options.agentId;
+          return { ok: true, text: JSON.stringify({ status: 'fulfilled', summary: 'Task completed.' }) };
+        },
+      });
+      const result = await adapter.startTask({ id: 'legacy-task', correlation_id: 'legacy-run',
+        agent_id: agentId, runtime_id: 'openclaw', objective: 'Read a short note.',
+        repository_context: {} });
+      assert.equal(result.ok, true, agentId);
+      assert.equal(dispatchedAgentId, 'frost', agentId);
+    }
+  });
+
   await check('root JSON format is server-gated per request, keeps exact empty tool policy and rejects malformed output', async () => {
     const owner = { deviceId: 'b'.repeat(64), sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
     for (const operation of ['turn.resolve', 'task.route']) {
@@ -4786,6 +4804,12 @@ async function httpTurnFixture(options = {}) {
     assert.equal(dutch.text, 'De lichten zijn aan.');
     assert.equal(holding[1], 'Ik ben ermee bezig. ');
     assert.equal(calls[1].messages[0].content, responseLanguageInstruction('nl'));
+    const backgroundTask = taskFor('Okay.');
+    backgroundTask.repository_context.nativeAgent.executionMode = 'background';
+    backgroundTask.repository_context.nativeAgent.responseLanguage = 'nl';
+    const background = await createOpenClawRuntimeAdapter(options).startNativeTurn(backgroundTask);
+    assert.equal(background.text, 'De lichten zijn aan.');
+    assert.equal(calls[2].messages[0].content, responseLanguageInstruction('nl'));
     const streamed = [];
     const guarded = await createOpenClawRuntimeAdapter({
       ...options,
@@ -4842,8 +4866,9 @@ async function httpTurnFixture(options = {}) {
       assert(lifecycle.some(event => event.type === 'runtime.answer_delta'
         && /working|…|ermee bezig/i.test(event.text)),
         'holding text is emitted immediately in the original lifecycle');
-      assert(records.some(record => record.event === 'handover_to_delivery'
-        && record.status === 'delivered'));
+      assert(records.some(record => record.event === 'holding_to_native_final'
+        && record.status === 'delivered'
+        && record.boundaryKind === 'native_promise_resolution'));
       assert.doesNotMatch(JSON.stringify(records), /foreground_cap|Dat duurt te lang|try again/i);
     } finally {
       Date.now = originalNow;

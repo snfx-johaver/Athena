@@ -921,6 +921,7 @@ function harness(responses, options = {}) {
         resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
         responseLanguageFailure: require('../lib/responseLanguage').responseLanguageFailure,
         responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
+        handoverHoldingAnswer: require('../lib/responseLanguage').handoverHoldingAnswer,
         validateResponseLanguage: require('../lib/responseLanguage').validateResponseLanguage,
         runOpenclawConversation: async () => { turns++; return { ok: false, summary: name, reason }; },
       });
