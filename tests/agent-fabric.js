@@ -410,6 +410,10 @@ function memoryRepository() {
     }, 'alice');
     assert.equal(created.ok, true);
     const deltas = [];
+    const globalDeltas = [];
+    service.events.on('*', event => {
+      if (event.event_type === 'task.answer_delta') globalDeltas.push(event);
+    });
     service.events.on(created.task.id, event => {
       if (event.event_type === 'task.answer_delta') {
         deltas.push(event.metadata);
@@ -419,6 +423,11 @@ function memoryRepository() {
     const execution = executeWithTiming(created.task.id);
     await holding;
     assert.equal((await service.readTask(created.task.id, 'alice')).status, 'running');
+    const storedHolding = repository.events.find(event => event.task_id === created.task.id
+      && event.event_type === 'task.answer_delta' && event.metadata.holding === true);
+    assert(storedHolding, 'the original task retains its holding event for replay');
+    assert.equal(storedHolding.metadata.runtimeRunId, created.task.repository_context.nativeAgent.runId);
+    assert.equal(globalDeltas.length, 0, 'private holding text is never published on the global event channel');
     assert.equal(lookups, 1);
     finish({ text: 'Today: 1 event.' });
     await execution;
@@ -454,6 +463,9 @@ function memoryRepository() {
     }
     assert.equal(JSON.stringify(calendarTelemetry).includes('What is on my calendar today?'), false);
     assert.equal(JSON.stringify(calendarTelemetry).includes('Today: 1 event.'), false);
+    assert.equal(repository.events.filter(event => event.task_id === created.task.id
+      && event.event_type === 'task.answer_delta' && !event.metadata.holding).length, 0,
+    'model and final answer deltas remain transient');
     try {
       const weather = await service.createTask({
         mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',

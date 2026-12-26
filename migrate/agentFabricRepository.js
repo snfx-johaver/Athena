@@ -194,6 +194,21 @@ function createAgentFabricRepository(pool) {
       return rows[0] || null;
     },
 
+    async getChatTurnByCorrelation(owner, conversationId, correlationId) {
+      const { rows } = await pool.query(
+        `SELECT ${taskProjection('t')}, t.objective
+         FROM frost_agent_tasks t
+         WHERE t.owner = $1 AND t.correlation_id = $3
+           AND t.runtime_id = 'openclaw'
+           AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND t.repository_context->'nativeAgent'->>'binding' = 'native-chat-turn-v1'
+           AND t.repository_context->'nativeAgent'->>'conversationId' = $2
+         ORDER BY t.created_at ASC LIMIT 1`,
+        [owner, conversationId, correlationId]
+      );
+      return rows[0] || null;
+    },
+
     async getNativeSourceTask(sessionKey, runId) {
       const { rows } = await pool.query(
         `SELECT ${taskProjection('t', true)} FROM frost_agent_tasks t

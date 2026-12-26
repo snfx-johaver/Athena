@@ -442,20 +442,28 @@ const agentFabricRepository = createAgentFabricRepository({
 const frostTurnLedger = createFrostTurnLedger({ query: (...args) => dal.getPool().query(...args) });
 async function readChatDialogue(owner, conversationId, { offset = 0, limit = 100 } = {}) {
   const result = await dal.getPool().query(
-    `SELECT id, objective, result_summary, status, created_at,
-            repository_context->'nativeAgent'->>'runId' AS run_id
-       FROM frost_agent_tasks
-      WHERE owner = $1 AND repository_context->'nativeAgent'->>'conversationId' = $2
-        AND repository_context->'nativeAgent'->>'binding' = 'native-chat-turn-v1'
-      ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`,
+    `SELECT t.id, t.objective, t.result_summary, t.status, t.created_at, t.correlation_id,
+            t.repository_context->'nativeAgent'->>'runId' AS run_id,
+            (SELECT e.metadata->>'text' FROM frost_agent_events e
+              WHERE e.task_id = t.id AND e.event_type = 'task.answer_delta'
+                AND e.metadata->>'holding' = 'true'
+              ORDER BY e.id DESC LIMIT 1) AS holding_text
+       FROM frost_agent_tasks t
+      WHERE t.owner = $1 AND t.repository_context->'nativeAgent'->>'conversationId' = $2
+        AND t.repository_context->'nativeAgent'->>'binding' = 'native-chat-turn-v1'
+      ORDER BY t.created_at DESC, t.id DESC LIMIT $3 OFFSET $4`,
     [owner, conversationId, limit + 1, offset]);
   const hasMore = result.rows.length > limit;
   const messages = result.rows.slice(0, limit).reverse().flatMap(task => [
     { role: 'user', content: task.objective, id: task.id + ':user' },
-    ...(['completed', 'failed', 'cancelled'].includes(task.status) && task.result_summary
-      ? [{ role: 'assistant', content: task.result_summary, id: task.id + ':assistant',
-        metadata: { nativeRootResponse: true, taskId: task.id, nativeRunId: task.run_id,
-          nativeConversationId: conversationId, runtimeId: 'openclaw', agentId: 'frost' } }] : []),
+    ...(['completed', 'failed', 'cancelled'].includes(task.status)
+      ? [{ role: 'assistant', content: task.result_summary || '⚠', id: task.id + ':assistant',
+        metadata: { nativeRootResponse: true, taskId: task.id, turnId: task.correlation_id, nativeRunId: task.run_id,
+          nativeConversationId: conversationId, runtimeId: 'openclaw', agentId: 'frost' } }]
+      : !['completed', 'failed', 'cancelled'].includes(task.status)
+        ? [{ role: 'assistant', content: task.holding_text || '…',
+          metadata: { nativePendingRoot: true, taskId: task.id, turnId: task.correlation_id,
+            nativeRunId: task.run_id, nativeConversationId: conversationId } }] : []),
   ]);
   return { messages, hasMore, nextOffset: hasMore ? offset + limit : null };
 }
@@ -521,7 +529,7 @@ const agentFabricService = createAgentFabric({
     const conversation = await createChatHistoryRepository(dal.getPool()).getMetadata(owner, id);
     if (!conversation) return null;
     const history = await readChatDialogue(owner, id, { limit: 6 });
-    return { ...conversation, dialogue: history.messages };
+    return { ...conversation, dialogue: history.messages.filter(message => !message.metadata?.nativePendingRoot) };
   },
   resolveQuickModel: (owner, id, targetAgentId) => targetAgentId
     ? nativeConversations.configuredAgentModel(owner, id, targetAgentId)

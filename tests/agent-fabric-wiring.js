@@ -376,7 +376,7 @@ async function nativeDispatchControls(app, surfaces = ['text', 'voice']) {
       'Research the latest news using public sources only.']) {
       const calls = [];
       const context = {
-        historyClearGeneration: 0, historyClearing: false, isStreaming: false,
+        historyClearGeneration: 0, historyClearing: false, isStreaming: false, chatTurnLookups: new Map(),
         browserConversationGeneration: 0, nativeComposer: { prepare: () => [] },
         backgroundTasksEnabled: true,
         interactionMode: 'agent', experience: 'agent', forgeCodePath: 'deliver',
@@ -655,7 +655,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
       const calls = [];
       const context = {
         historyClearGeneration: 0,
-        historyClearing: false,
+        historyClearing: false, chatTurnLookups: new Map(),
         window: { FrostPersona: require('../public/js/frost/persona'),
           FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
         inputEl: { value: text, style: {} },
@@ -680,7 +680,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
     }
   }
   assert.match(app, /function doOpenclawTurn\(objective, surface, runtimeId, signal, nativeInput, voiceTiming\)[\s\S]*?var taskRuntime = runtimeId \|\| currentProvider;[\s\S]*?runtimeId: taskRuntime/);
-  const requestBody = app.match(/return window\.snfxCsrfFetch\(forgeEndpoint \|\| '\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\(([\s\S]*?)\),\n          \}\);/);
+  const requestBody = app.match(/return window\.snfxCsrfFetch\(forgeEndpoint \|\| '\/api\/frost\/tasks'[\s\S]*?body: JSON\.stringify\(([\s\S]*?)\),\n          \}\)/);
   assert.ok(requestBody, 'durable task request body must be readable');
   assert.match(app, /var forgeEndpoint = forgeTask && \(forgeTask\.action === 'draft'\s*\? '\/api\/frost\/forge\/draft' : forgeTask\.action === 'confirm' \? '\/api\/frost\/forge\/confirm' : ''\)/);
   const explicitExecution = vm.runInNewContext(`${helpers}\nexplicitAgentTaskExecution`);
@@ -785,7 +785,7 @@ async function conversationRoutingControls() {
         'Using only this fixture, do not have FORGE produce a plan.']) {
         const calls = [];
         const context = {
-          historyClearGeneration: 0, historyClearing: false, window: {},
+          historyClearGeneration: 0, historyClearing: false, chatTurnLookups: new Map(), window: {},
           inputEl: { value: text, style: {} }, sendBtn: { disabled: false },
           isStreaming: false, interactionMode: mode, experience: 'chat', chatHistory: [],
           nativeComposer: { prepare: () => [] }, beginHandoffChatSubmission: () => () => {},

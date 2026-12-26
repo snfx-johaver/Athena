@@ -314,6 +314,17 @@ Recovered answers retain the root completion timestamp for history ordering
 and are labelled as root responses, not proof of child/task settlement.
 Failed or ambiguous roots cannot supply an answer through this path.
 
+For native Chat text roots, the private holding event is persisted on the
+original task and replayed to that task's owner. Conversation history exposes
+pending roots with their exact task and turn identities; reopening attaches the
+existing task UI and its approval controls. Before submitting a turn, the
+browser stores only its conversation and turn IDs locally. If admission is
+unconfirmed, it reads the owner- and conversation-bound task by that turn ID;
+absence is not proof of non-admission, and recovery never resends the turn.
+Model deltas remain transient. A completed task or successful stream write is
+not proof that a client rendered the answer. This recovery does not cover Talk
+audio or a Talk text submission whose task ID was never received.
+
 ### Yielded roots and durable continuations
 
 The additive native capability `agents.durable_continuation.v1` supplies

@@ -25,7 +25,7 @@ function client(text) {
   const history = [];
   const window = {};
   const context = {
-    window, Promise, historyClearing: false, isStreaming: false,
+    window, Promise, historyClearing: false, isStreaming: false, chatTurnLookups: new Map(),
     inputEl: { value: text }, experience: 'chat', chatHistory: history,
     handoffSubmissionGeneration: 0, handoffRoutingInFlight: 0,
     nativeComposer: { prepare: () => [], report: error => { throw new Error(error); } },

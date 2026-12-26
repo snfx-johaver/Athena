@@ -5,7 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { EventEmitter } = require('events');
-const { create, createHandoffReportPoller, createAgentModelChoicePoller } = require('../public/js/agent-task-recovery');
+const { create, createHandoffReportPoller, createAgentModelChoicePoller,
+  createChatTurnRegistry, createChatTurnLookup } = require('../public/js/agent-task-recovery');
 const { createAgentRouter } = require('../lib/agentRouter');
 
 class FakeEventSource {
@@ -38,6 +39,83 @@ function flush() {
 }
 
 async function main() {
+  {
+    const conversationId = '00000000-0000-4000-8000-000000000001';
+    const otherConversation = '00000000-0000-4000-8000-000000000002';
+    const turnId = '00000000-0000-4000-8000-000000000003';
+    const entries = new Map();
+    const storage = {
+      get length() { return entries.size; },
+      key(index) { return [...entries.keys()][index] || null; },
+      setItem(key, value) { entries.set(key, value); },
+      removeItem(key) { entries.delete(key); },
+    };
+    createChatTurnRegistry(storage).save(conversationId, turnId);
+    const registry = createChatTurnRegistry(storage);
+    assert.deepEqual(registry.list(conversationId), [turnId], 'a reload finds the original turn');
+    assert.deepEqual(registry.list(otherConversation), [], 'turn recovery is conversation scoped');
+    assert(!JSON.stringify([...entries]).includes('private objective'), 'the registry does not store prompt text');
+    const scheduled = [], found = [], errors = [], requests = [];
+    let responses = [
+      { ok: false, status: 404 },
+      { ok: true, json: async () => ({ task: { id: 'task', objective: 'private objective',
+        correlation_id: turnId, repository_context: { nativeAgent: {
+          origin: 'openclaw-native-v1', binding: 'native-chat-turn-v1', conversationId: otherConversation,
+        } } } }) },
+      { ok: true, json: async () => ({ task: { id: 'task', objective: 'private objective',
+        correlation_id: turnId, repository_context: { nativeAgent: {
+          origin: 'openclaw-native-v1', binding: 'native-chat-turn-v1', conversationId,
+        } } } }) },
+    ];
+    const lookup = createChatTurnLookup({
+      conversationId, turnId,
+      fetch: async (url, options) => { requests.push([url, options]); return responses.shift(); },
+      onFound: task => found.push(task), onError: error => errors.push(error),
+      schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+    });
+    lookup.start();
+    await flush();
+    assert.equal(found.length, 0, 'not found is unconfirmed, not permission to resend');
+    scheduled.shift()();
+    await flush();
+    assert.equal(found.length, 0, 'a mismatched conversation cannot attach');
+    assert.equal(errors.length, 1);
+    scheduled.shift()();
+    await flush();
+    assert.equal(found.length, 1, 'the exact original task attaches after admission becomes visible');
+    assert(requests.every(([url, options]) => url.includes(encodeURIComponent(turnId))
+      && !options.method && options.cache === 'no-store'), 'recovery only reads the exact turn');
+    assert.equal(scheduled.length, 0, 'resolved lookups stop');
+    registry.remove(conversationId, turnId);
+    assert.deepEqual(registry.list(conversationId), []);
+  }
+  {
+    const conversationId = '00000000-0000-4000-8000-000000000001';
+    const turnId = '00000000-0000-4000-8000-000000000003';
+    const task = { id: 'owned-task', runtime_id: 'openclaw', correlation_id: turnId,
+      repository_context: { nativeAgent: { origin: 'openclaw-native-v1',
+        binding: 'native-chat-turn-v1', conversationId } } };
+    const reads = [];
+    const router = createAgentRouter({ repository: {
+      async getChatTurnByCorrelation(owner, conversation, turn) {
+        reads.push([owner, conversation, turn]);
+        return owner === 'alice' && conversation === conversationId && turn === turnId ? task : null;
+      },
+    } });
+    const route = router.stack.find(layer => layer.route?.path === '/tasks/chat-turn').route.stack[0].handle;
+    async function read(owner, conversation, turn) {
+      const response = { code: 200, set() {}, status(code) { this.code = code; return this; },
+        json(body) { this.body = body; return this; } };
+      await route({ query: { conversationId: conversation, turnId: turn },
+        session: { username: owner } }, response, error => { throw error; });
+      return response;
+    }
+    assert.equal((await read('alice', conversationId, turnId)).body.task.id, 'owned-task');
+    assert.equal((await read('bob', conversationId, turnId)).code, 404);
+    assert.equal((await read('alice', '00000000-0000-4000-8000-000000000002', turnId)).code, 404);
+    assert.equal((await read('alice', conversationId, 'invalid')).code, 400);
+    assert.deepEqual(reads[0], ['alice', conversationId, turnId]);
+  }
   {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const start = app.indexOf('      var handoffReportPoller = ');
