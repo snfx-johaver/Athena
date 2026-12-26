@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.145.0](https://github.com/snfx-johaver/Athena/compare/v5.144.0...v5.145.0) (2026-12-26)
+
+
+### Added
+
+* add privacy-safe turn timing report [skip release] ([1bc47dc](https://github.com/snfx-johaver/Athena/commit/1bc47dc433d6d5a00994ccf906764cf0cf44e519))
+
 ## [5.144.0](https://github.com/snfx-johaver/Athena/compare/v5.143.1...v5.144.0) (2026-12-26)
 
 
