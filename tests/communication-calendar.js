@@ -144,6 +144,7 @@ async function main() {
       const service = createCommunicationCalendarService({ accounts, effects, apple: async (_account, input) => {
         const rows = await db.query("SELECT state FROM frost_effects WHERE state = 'attempting'");
         assert.equal(rows.rows.length, 1);
+        assert.equal(Object.hasOwn(input, 'actionId'), false);
         writes++;
         if (input.event.summary === change.summary) throw new Error('receipt lost');
         return { verified: true, event: { id: 'fixture-event' } };

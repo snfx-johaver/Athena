@@ -153,9 +153,15 @@ Review responses expose the server-resolved turn language (`en`, `nl` or
 A separate Calendar review and decision endpoint requires the same owner,
 administrator and CSRF controls. It reads the selected account and writable
 calendar, rechecks the exact event and provider revision where applicable,
-and issues a receipt for the server-reconstructed action. It neither writes
-the provider nor dispatches through the bridge. It has no trusted conversation
-language binding, so the review language is `null`; no widget consumes it.
+and issues a receipt for the server-reconstructed action. An app-only dispatch
+endpoint rechecks that action, consumes the receipt and starts an attempting
+ledger row in the same transaction, then performs the existing conditional
+provider write and readback. A lost response or interruption after that
+transaction leaves an unresolved effect, not an automatic retry. Session
+authority is checked under database locks at claim; the external write cannot
+be atomic with subsequent session revocation. This endpoint does not authorize
+the native bridge. Calendar has no trusted conversation language binding, so
+review language is `null`; no widget consumes these endpoints.
 
 A future widget integration must display the complete action in the owner's
 turn language and retain the same current HTTP session through consumption.
@@ -165,5 +171,5 @@ report-delivery guarantee. Do not pass an HTTP session ID through a bridge or
 treat a bridge bearer, browser-supplied receipt fields or `confirmed` flag as
 approval. The native Communication Calendar bridge permits reads only until it
 can verify owner-session approval provenance; direct authenticated Calendar
-operations are unchanged. Calls and Calendar are not made ready by these
-endpoints; the NEXUS generation-bound report hold remains unchanged.
+operations are unchanged. Neither widget is ready to use these endpoints;
+the NEXUS generation-bound report hold remains unchanged.
