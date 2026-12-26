@@ -655,13 +655,29 @@ function harness(responses, options = {}) {
   ok(/not available/i.test(results[2].content), 'an unknown tool becomes a readable refusal', results[2].content);
   ok(results.map((r) => r.tool_call_id).join(',') === 'a,b,c', 'ids are preserved in order');
 
-  // Every call is logged with its name and arguments, regardless of outcome.
-  // WhatsApp, Signal, the LAN and the cameras sit behind this hub; "which tool
-  // ran, with what, and did it work" has to exist somewhere durable.
+  // Every call is logged with privacy-safe stage timing, regardless of outcome.
+  // WhatsApp, Signal, the LAN and the cameras need stage and elapsed time,
+  // without arguments or returned content.
   ok(logged.length === 3, 'every call is logged, successes and failures alike', String(logged.length));
-  ok(logged.every((line) => line.startsWith('[MCP] call ')), 'log lines are tagged for grepping', JSON.stringify(logged[0]));
+  ok(logged.every((line) => line.startsWith('[MCP] stage=tool ')), 'log lines are tagged for grepping', JSON.stringify(logged[0]));
   ok(logged[0].includes('homeassistant__get_version') && logged[0].includes('ok'), 'a success logs its name and outcome', logged[0]);
   ok(logged[2].includes('invented__tool') && logged[2].includes('error'), 'a refusal logs as an error', logged[2]);
+
+  const slow = await executeToolCalls(
+    [{ id: 'slow', name: 'homeassistant__get_version', arguments: '{}' }],
+    {
+      routes: { homeassistant__get_version: { id: 'hub', url: 'http://hub/mcp' } },
+      perToolTimeoutMs: 25,
+      timeoutMs: 120000,
+      callTool: async (_server, _name, _args, callOptions) => {
+        ok(callOptions.timeoutMs === 25, 'each tool receives its own bounded timeout', String(callOptions.timeoutMs));
+        throw new Error('fixture tool timeout');
+      },
+      logger: silent,
+    },
+  );
+  ok(/did not answer within 25 ms.*Missing result/i.test(slow[0].content),
+    'a slow tool names the missing result instead of failing the whole turn', slow[0].content);
 
   // A huge tool result is bounded before it becomes a message. The hub's
   // tools/list alone is 254717 bytes; an unbounded result would be resent on
