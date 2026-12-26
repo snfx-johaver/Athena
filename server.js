@@ -10827,7 +10827,7 @@ initData().then(async () => {
             language: responseLanguage === 'en' || responseLanguage === 'nl' ? responseLanguage : 'unknown',
           }));
           if (turn.textOnly) {
-            const talkOwner = String(clientIp || 'talk-owner');
+            const talkOwner = String(req.session?.username || clientIp || 'talk-owner');
             try {
               const conversation = await nativeConversations.create(talkOwner, {
                 experience: 'chat', agentId: 'frost', creationId: crypto.randomUUID(),
@@ -10837,7 +10837,9 @@ initData().then(async () => {
                 runtimeId: 'openclaw',
                 agentId: 'frost',
                 experience: 'chat',
-                objective: text,
+                objective: previousOwnerTurn
+                  ? `Previous owner turn: ${previousOwnerTurn}\nCurrent owner turn: ${text}`
+                  : text,
                 conversationId: conversation.conversationId,
                 turnId: crypto.randomUUID(),
               }, talkOwner);
@@ -10849,26 +10851,33 @@ initData().then(async () => {
                   responseLanguage };
               }
               const taskId = taskResult.task.id;
-              for (let attempt = 0; attempt < 480; attempt += 1) {
-                const current = await agentFabricService.readTask(taskId, talkOwner);
-                if (current?.ok === true && ['completed', 'failed', 'cancelled'].includes(current.task?.status)) {
-                  const terminal = current.task;
-                  if (terminal.status === 'completed' && typeof terminal.result_summary === 'string'
-                      && terminal.result_summary.trim()) {
-                    return { ok: true, text: terminal.result_summary, taskId, responseLanguage };
+              const backgroundContinuation = (async () => {
+                  for (let attempt = 0; attempt < 480; attempt += 1) {
+                    const terminal = await agentFabricService.readTask(taskId, talkOwner);
+                    if (terminal && ['completed', 'failed', 'cancelled'].includes(terminal.status)) {
+                      if (terminal.status === 'completed' && typeof terminal.result_summary === 'string'
+                          && terminal.result_summary.trim()) {
+                        return { ok: true, text: terminal.result_summary, taskId, responseLanguage };
+                      }
+                      return { ok: false, reason: terminal.error_code || 'talk_task_failed',
+                        code: terminal.error_code || 'talk_task_failed', taskId,
+                        text: typeof responseLanguageUnavailable === 'function'
+                          ? responseLanguageUnavailable(responseLanguage) : '⚠',
+                        responseLanguage };
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 250));
                   }
-                  return { ok: false, reason: terminal.error_code || 'talk_task_failed',
-                    code: terminal.error_code || 'talk_task_failed', taskId,
-                    text: typeof responseLanguageUnavailable === 'function'
+                  return { ok: false, reason: 'talk_task_timeout', code: 'talk_task_timeout',
+                    taskId, text: typeof responseLanguageUnavailable === 'function'
                       ? responseLanguageUnavailable(responseLanguage) : '⚠',
                     responseLanguage };
-                }
-                await new Promise(resolve => setTimeout(resolve, 250));
-              }
-              return { ok: false, reason: 'talk_task_timeout', code: 'talk_task_timeout',
-                taskId, text: typeof responseLanguageUnavailable === 'function'
-                  ? responseLanguageUnavailable(responseLanguage) : '⚠',
-                responseLanguage };
+              })();
+              const holding = responseLanguage === 'nl'
+                  ? 'Ik zet dit op de achtergrond voort. Ik lever het eindantwoord hier af.'
+                  : responseLanguage === 'en'
+                    ? 'I am continuing this in the background. I will deliver the final result here.'
+                    : '…';
+              return { ok: true, text: holding, taskId, backgroundContinuation, responseLanguage };
             } catch (error) {
               logger.warn('voice', 'Talk text task unavailable', { code: error.code || 'talk_task_unavailable' }, clientIp);
               return { ok: false, reason: 'talk_task_unavailable', code: 'talk_task_unavailable',
