@@ -286,6 +286,182 @@ async function checkApprovalReceipts() {
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
 }
 
+async function checkWidgetReceipts() {
+  const { createFrostWidgetReceipts } = require('../lib/frostWidgetReceipts');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  const migration = fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8');
+  await db.exec(migration);
+  await db.exec(migration);
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
+  const principal = 'admin:00000000-0000-4000-8000-000000000101';
+  const session = { authenticated: true, userId: principal, username: 'owner', credentialVersion: 3, createdAt: Date.now() };
+  await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", ['owner-session', session]);
+  const query = (...args) => db.query(...args);
+  const pool = { query, connect: async () => ({ query, release() {} }) };
+  const ownerPrincipal = () => principal;
+  const receipts = createFrostWidgetReceipts({ getPool: () => pool, ownerPrincipal });
+  const effects = createFrostEffectsStore(() => pool, { widgetOwnerPrincipal: ownerPrincipal });
+  const request = { sessionID: 'owner-session', session, socket: { destroyed: false } };
+  const origin = { widget: 'calls', conversationId: '00000000-0000-4000-8000-000000000205', revision: 'a'.repeat(64),
+    nativeSession: { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'generation-one' } };
+  const input = { actionId: '00000000-0000-4000-8000-000000000201', idempotencyKey: 'widget-call-one',
+    taskId: 'widget-call-one', tool: 'twilio.call', args: { to: '+15550001111', message: 'fixture' } };
+  try {
+    await receipts.authorize(request);
+    await assert.rejects(receipts.issue(request, input, origin, { expectedSessionHash: '0'.repeat(64) }),
+      { code: 'widget-owner-required' });
+    await assert.rejects(receipts.issue(request, input, origin, { notAfter: Date.now() - 1 }),
+      { code: 'widget-review-expired' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_widget_receipts')).rows[0].n, 0);
+    await assert.rejects(receipts.issue({ ...request, session: { ...session, authenticated: false } }, input, origin),
+      { code: 'widget-owner-required' });
+    await assert.rejects(receipts.issue({ ...request, sessionID: 'missing' }, input, origin), { code: 'widget-owner-required' });
+    await assert.rejects(receipts.issue(request, { ...input, argsHash: '0'.repeat(64) }, origin), { code: 'invalid-widget-action' });
+    const receipt = await receipts.issue(request, input, origin);
+    const auth = { request, receipt, origin };
+    const saved = (await db.query('SELECT token_hash, session_hash, consumed_at FROM frost_widget_receipts WHERE id=$1', [receipt.id])).rows[0];
+    assert.notEqual(saved.token_hash, receipt.token);
+    assert.notEqual(saved.session_hash, request.sessionID);
+    assert.equal(saved.consumed_at, null);
+    await assert.rejects(effects.beginWithWidgetReceipt({ ...input, args: { ...input.args, to: '+15550002222' } }, auth),
+      { code: 'widget-receipt-unavailable' });
+    for (const change of [{ actionId: '00000000-0000-4000-8000-000000000203' },
+      { taskId: 'another-task' }, { idempotencyKey: 'another-key' }, { args: { ...input.args, message: 'changed' } }]) {
+      await assert.rejects(effects.beginWithWidgetReceipt({ ...input, ...change }, auth), { code: 'widget-receipt-unavailable' });
+    }
+    await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth,
+      origin: { ...origin, conversationId: '00000000-0000-4000-8000-000000000206' } }),
+      { code: 'widget-receipt-unavailable' });
+    await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth, origin: { ...origin, revision: 'b'.repeat(64) } }),
+      { code: 'widget-receipt-unavailable' });
+    await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth,
+      origin: { ...origin, nativeSession: { ...origin.nativeSession, sessionId: 'generation-two' } } }),
+    { code: 'widget-receipt-unavailable' });
+    await assert.rejects(receipts.issue(request, input,
+      { widget: 'calls', conversationId: '00000000-0000-4000-8000-000000000205' }),
+      { code: 'invalid-widget-action' });
+    await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth, receipt: { ...receipt, token: 'A'.repeat(43) } }),
+      { code: 'widget-receipt-unavailable' });
+    await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", ['other-session', session]);
+    await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth, request: { ...request, sessionID: 'other-session' } }),
+      { code: 'widget-receipt-unavailable' });
+    const switchingRequest = { ...request };
+    const switchingPool = { connect: async () => ({ release() {}, async query(sql, params) {
+      const result = await db.query(sql, params);
+      if (sql.includes('SELECT sess FROM user_sessions')) switchingRequest.sessionID = 'other-session';
+      return result;
+    } }) };
+    const switchingReceipts = createFrostWidgetReceipts({ getPool: () => switchingPool, ownerPrincipal });
+    await assert.rejects(switchingReceipts.issue(switchingRequest, input, origin), { code: 'widget-owner-required' });
+    await db.query("UPDATE admin_users SET credential_version=4 WHERE username='owner'");
+    await assert.rejects(effects.beginWithWidgetReceipt(input, auth), { code: 'widget-owner-required' });
+    await db.query("UPDATE admin_users SET credential_version=3 WHERE username='owner'");
+    assert.equal((await effects.beginWithWidgetReceipt(input, auth)).state, 'intended');
+    assert.ok((await db.query('SELECT consumed_at FROM frost_widget_receipts WHERE id=$1', [receipt.id])).rows[0].consumed_at);
+    await assert.rejects(effects.beginWithWidgetReceipt(input, auth), { code: 'widget-receipt-unavailable' });
+
+    const another = await receipts.issue(request, input, origin);
+    await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth, receipt: another }), { code: 'frost-effect-conflict' });
+    assert.equal((await db.query('SELECT consumed_at FROM frost_widget_receipts WHERE id=$1', [another.id])).rows[0].consumed_at, null);
+    const calendar = { actionId: '00000000-0000-4000-8000-000000000202', idempotencyKey: 'widget-calendar-one',
+      taskId: 'calendar-one', tool: 'calendar.update', args: { eventId: 'event-one', revision: 'r1', title: 'fixture' },
+      guardArgs: { accountId: 'account-one', eventId: 'event-one' } };
+    const calendarOrigin = { widget: 'calendar', conversationId: null };
+    const calendarReceipt = await receipts.issue(request, calendar, calendarOrigin);
+    await assert.rejects(effects.beginWithWidgetReceipt({ ...calendar, guardArgs: { ...calendar.guardArgs, eventId: 'event-two' } },
+      { request, receipt: calendarReceipt, origin: calendarOrigin }), { code: 'widget-receipt-unavailable' });
+    await db.query("UPDATE frost_widget_receipts SET expires_at=clock_timestamp() - interval '1 second' WHERE id=$1", [calendarReceipt.id]);
+    await assert.rejects(effects.beginWithWidgetReceipt(calendar, { request, receipt: calendarReceipt, origin: calendarOrigin }),
+      { code: 'widget-receipt-unavailable' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects WHERE action_id=$1', [calendar.actionId])).rows[0].n, 0);
+    const liveCalendarReceipt = await receipts.issue(request, calendar, calendarOrigin);
+    assert.equal((await effects.beginWithWidgetReceipt(calendar, { request, receipt: liveCalendarReceipt, origin: calendarOrigin })).tool,
+      'calendar.update');
+    const interrupted = { ...input, actionId: '00000000-0000-4000-8000-000000000204',
+      idempotencyKey: 'interrupted-widget' };
+    const interruptedReceipt = await receipts.issue(request, interrupted, origin);
+    const interruptPool = { connect: async () => ({ release() {}, async query(sql, params) {
+      const result = await db.query(sql, params);
+      if (sql.includes('INSERT INTO frost_effects')) request.aborted = true;
+      return result;
+    } }) };
+    const interruptedEffects = createFrostEffectsStore(() => interruptPool, { widgetOwnerPrincipal: ownerPrincipal });
+    await assert.rejects(interruptedEffects.beginWithWidgetReceipt(interrupted,
+      { request, receipt: interruptedReceipt, origin }), { code: 'widget-owner-required' });
+    request.aborted = false;
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects WHERE action_id=$1', [interrupted.actionId])).rows[0].n, 0);
+    assert.equal((await db.query('SELECT consumed_at FROM frost_widget_receipts WHERE id=$1', [interruptedReceipt.id])).rows[0].consumed_at, null);
+    await db.query('DELETE FROM user_sessions WHERE sid=$1', [request.sessionID]);
+    await assert.rejects(effects.beginWithWidgetReceipt(interrupted,
+      { request, receipt: interruptedReceipt, origin }), { code: 'widget-owner-required' });
+    await assert.rejects(receipts.issue(request, input, origin), { code: 'widget-owner-required' });
+  } finally { await db.close(); }
+}
+
+async function checkWidgetCallHttpReceipt() {
+  const express = require('express');
+  const { randomUUID } = require('node:crypto');
+  const { createFrostWidgetReceipts } = require('../lib/frostWidgetReceipts');
+  const { createFrostWidgetCallApprovalRouter } = require('../lib/frostWidgetCallApproval');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8'));
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
+  const principal = 'admin:00000000-0000-4000-8000-000000000101';
+  const session = { authenticated: true, userId: principal, username: 'owner', credentialVersion: 3, createdAt: Date.now() };
+  await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", ['widget-http', session]);
+  const query = (...args) => db.query(...args);
+  const pool = { query, connect: async () => ({ query, release() {} }) };
+  const ownerPrincipal = () => principal;
+  const receipts = createFrostWidgetReceipts({ getPool: () => pool, ownerPrincipal });
+  const conversationId = randomUUID(), id = randomUUID(), revision = 'a'.repeat(64);
+  const nativeSession = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'generation-one' };
+  const call = { source: 'frost-calls', operation: 'detail', id, revision, phase: 'prepared', state: 'prepared',
+    terminal: false, callId: null, ledger: null, request: { objective: 'Ask about availability',
+      destinationName: 'Fixture', telephoneNumber: '+15550001234', category: 'availability',
+      openingMessage: 'Hello, I am Frost, an AI assistant.' } };
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { req.sessionID = 'widget-http'; req.session = session; next(); });
+  app.use('/approval', createFrostWidgetCallApprovalRouter({ receipts, enabled: () => true,
+    readConversation: async () => ({ mode: 'agent', provider: 'openclaw', native_agent_id: nativeSession.agentId,
+      native_session_key: nativeSession.sessionKey, native_session_id: nativeSession.sessionId }),
+    connect: async () => ({ methods: ['snfx.calls.execute'],
+      async request(method, params) {
+        if (method === 'sessions.describe') return { session: { key: params.key, sessionId: nativeSession.sessionId } };
+        assert.equal(params.operation, 'detail');
+        return call;
+      },
+      async stop() {},
+    }),
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}/approval`;
+    const post = (route, body) => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body) });
+    const reviewResponse = await post('/review', { conversationId, id, revision });
+    assert.equal(reviewResponse.status, 200);
+    const review = await reviewResponse.json();
+    assert.equal(review.language, null);
+    const decisionResponse = await post('/decision', { reviewId: review.reviewId });
+    assert.equal(decisionResponse.status, 200);
+    const decision = await decisionResponse.json();
+    const effects = createFrostEffectsStore(() => pool, { widgetOwnerPrincipal: ownerPrincipal });
+    const auth = { request: { sessionID: 'widget-http', session, socket: { destroyed: false } },
+      receipt: decision.receipt, origin: review.origin };
+    assert.equal((await effects.beginWithWidgetReceipt(review.action, auth)).state, 'intended');
+    await assert.rejects(effects.beginWithWidgetReceipt(review.action, auth), { code: 'widget-receipt-unavailable' });
+  } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
+}
+
 async function checkApprovalReceiptView() {
   const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
   const { document, globals, load } = fixtureDom();
@@ -395,7 +571,7 @@ async function checkApprovalReceiptPostgresRace() {
   const pool = new Pool({ connectionString: process.env.KEEPER_TEST_DATABASE_URL, max: 4, connectionTimeoutMillis: 5000 });
   const schema = 'receipt_test_' + randomUUID().replace(/-/g, '');
   let created = false, racing = false, waiting = 0, releaseBarrier;
-  const barrier = new Promise(resolve => { releaseBarrier = resolve; });
+  let barrier = new Promise(resolve => { releaseBarrier = resolve; });
   const participants = new Set();
   const scoped = {
     async connect() {
@@ -406,7 +582,8 @@ async function checkApprovalReceiptPostgresRace() {
         return {
           release: () => client.release(),
           async query(sql, params) {
-            if (racing && sql.includes('FOR UPDATE OF i, r')) {
+            if (racing && (sql.includes('FOR UPDATE OF i, r')
+                || sql.includes('FROM frost_widget_receipts') && sql.includes('FOR UPDATE'))) {
               participants.add(pid);
               if (++waiting === 2) releaseBarrier();
               let timer;
@@ -431,7 +608,9 @@ async function checkApprovalReceiptPostgresRace() {
     try {
       await setup.query(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
       await setup.query(fs.readFileSync(path.join(__dirname, '../migrate/019_frost_approval_receipts.sql'), 'utf8'));
+      await setup.query(fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8'));
       await setup.query(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+        CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
         CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
         INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false)`);
     } finally { setup.release(); }
@@ -466,6 +645,42 @@ async function checkApprovalReceiptPostgresRace() {
       assert.equal(result.rows[0].effect_count, 1);
     } finally { check.release(); }
     console.log('Receipt race: two PostgreSQL connections, one effect and one consumed receipt');
+    const widgetSession = { ...session, authenticated: true, createdAt: Date.now() };
+    const setupWidget = await scoped.connect();
+    try {
+      await setupWidget.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')",
+        ['widget-session', widgetSession]);
+    } finally { setupWidget.release(); }
+    const { createFrostWidgetReceipts } = require('../lib/frostWidgetReceipts');
+    const ownerPrincipal = () => session.userId;
+    const receipts = createFrostWidgetReceipts({ getPool: () => scoped, ownerPrincipal });
+    const effects = createFrostEffectsStore(() => scoped, { widgetOwnerPrincipal: ownerPrincipal });
+    const request = { sessionID: 'widget-session', session: widgetSession, socket: { destroyed: false } };
+    const widgetOrigin = { widget: 'calls', conversationId: randomUUID(), revision: 'a'.repeat(64),
+      nativeSession: { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'generation-one' } };
+    const widgetInput = { actionId: randomUUID(), idempotencyKey: randomUUID(), taskId: 'widget-task',
+      tool: 'twilio.call', args: { to: '+15555550123', message: 'fixture' } };
+    const receipt = await receipts.issue(request, widgetInput, widgetOrigin);
+    waiting = 0;
+    participants.clear();
+    barrier = new Promise(resolve => { releaseBarrier = resolve; });
+    racing = true;
+    const widgetClaims = await Promise.allSettled(Array.from({ length: 2 },
+      () => effects.beginWithWidgetReceipt(widgetInput, { request, receipt, origin: widgetOrigin })));
+    racing = false;
+    assert.equal(participants.size, 2, 'The widget race must use two distinct PostgreSQL connections');
+    assert.equal(widgetClaims.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(widgetClaims.find(result => result.status === 'rejected')?.reason?.code, 'widget-receipt-unavailable');
+    const widgetCheck = await scoped.connect();
+    try {
+      const { rows } = await widgetCheck.query(`SELECT r.consumed_at, r.effect_id, f.state
+        FROM frost_widget_receipts r JOIN frost_effects f ON f.action_id=r.effect_id WHERE r.id=$1`, [receipt.id]);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].effect_id, widgetInput.actionId);
+      assert.equal(rows[0].state, 'intended');
+      assert.ok(rows[0].consumed_at);
+    } finally { widgetCheck.release(); }
+    console.log('Widget receipt race: two PostgreSQL connections, one effect and one consumed receipt');
   } finally {
     if (created) await pool.query(`DROP SCHEMA "${schema}" CASCADE`);
     await pool.end();
@@ -473,6 +688,8 @@ async function checkApprovalReceiptPostgresRace() {
 }
 
 async function main() {
+  await checkWidgetReceipts();
+  await checkWidgetCallHttpReceipt();
   await checkLegacyUpgrade();
   await checkApprovalReceipts();
   await checkApprovalReceiptView();

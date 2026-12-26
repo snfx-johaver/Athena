@@ -122,3 +122,41 @@ It requires the existing disposable test database configuration and a database
 named `keeper_test_*`; `node tests/frost-effects.js --require-receipt-postgres`
 fails instead of skipping when that configuration is absent. The test creates
 and removes only its own uniquely named schema.
+
+## Widget receipt foundation
+
+The internal widget receipt store is separate from native tool approvals. It
+binds a two-minute, single-use opaque receipt to the configured owner, current
+persisted HTTP session, widget action ID, conversation identifier and exact
+ledger arguments and guard arguments. The receipt is consumed transactionally
+with a new effects row; a conflicting row, expired receipt, changed action or
+changed session fails closed. Only hashes of the token, session ID and action
+binding are retained. The owner session and credential version are checked
+under database locks before committing. A receipt is not evidence that an effect
+was dispatched or completed.
+
+For Calls, the binding additionally requires the reviewed call revision and the
+originating native agent, session key and session ID. This records the reviewed
+generation; it does not independently verify that generation remains current at
+dispatch or that a report reaches that same generation.
+
+The Calls review and decision HTTP endpoints require an authenticated
+administrator, CSRF protection and the configured owner session. A review
+reconstructs the exact prepared action from the native Calls service. Decision
+is one-use and rechecks the action, revision and native session generation
+before issuing an opaque receipt tied to that same owner session. Review state
+is short-lived and process-local; a restart or a different process fails closed.
+These endpoints do not dispatch a call and no widget consumes the receipt yet.
+Review responses expose the server-resolved turn language (`en`, `nl` or
+`null`); until a trusted history resolver is wired, the language is `null`.
+
+A future widget integration must display the complete action in the owner's
+turn language and retain the same current HTTP session through consumption.
+The native Calls dispatch and Communication bridges do not carry that session
+authority, and a generation check at review is not an atomic dispatch or
+report-delivery guarantee. Do not pass an HTTP session ID through a bridge or
+treat a bridge bearer, browser-supplied receipt fields or `confirmed` flag as
+approval. The native Communication Calendar bridge permits reads only until it
+can verify owner-session approval provenance; direct authenticated Calendar
+operations are unchanged. Calls and Calendar are not made ready by these
+endpoints; the NEXUS generation-bound report hold remains unchanged.

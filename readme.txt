@@ -1701,6 +1701,7 @@ snfx-online/
      frostTurnLedger.js        Durable received/acknowledged turn lifecycle ledger
     frostCalendar.js          Read-only native Outlook and Google calendar adapters
     frostCalls.js             Authenticated reviewed outbound call and report projection adapter
+    frostWidgetCallApproval.js Owner-only exact prepared-call review and receipt issuance boundary
     frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
     frostHubTeam.js           Employee-bound safe prep evidence, five sentences and eight-field table
     sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle
@@ -1728,6 +1729,7 @@ snfx-online/
     frostActions.js           Validates and authorizes actionable board items
     frostActionStore.js       Durable queue, lease and outcome storage for board actions
     frostApprovalReceipts.js  Owner-reviewed staged intent and single-use ledger receipt foundation
+    frostWidgetReceipts.js    Owner-session-bound widget receipt foundation for exact ledger effects
     frostEffects.js           Effects ledger idempotency, crash recovery and no-blind-retry controls
     frostEffectsAdmin.js      Owner-only audited manual review of locked effects
     frostEffectsHttp.js       Authenticated HTTP boundary for native plugin writes into PostgreSQL effects ledger

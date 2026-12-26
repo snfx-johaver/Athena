@@ -9,12 +9,138 @@ const { validateRequest, toBrief, allowDestination } = require('../integrations/
 const { createCallEngine, deliveredMessages, projectReport } = require('../integrations/openclaw/snfx-calls/engine.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const { createFrostCallsRouter, projectCallReceipt } = require('../lib/frostCalls');
+const { createFrostWidgetCallApprovalRouter } = require('../lib/frostWidgetCallApproval');
+const { effectKey } = require('../integrations/openclaw/snfx-calls/effect-key.cjs');
 const { reconcileTwilioCall, readTwilioCallEvidence } = require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs');
 
 const identity = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'fixture-session' };
 const request = { objective: 'Ask about appointment availability', destinationName: 'Fixture garage',
   telephoneNumber: '+15550001234', category: 'availability',
   openingMessage: 'Hello, I am Frost, an AI assistant. May I ask about appointments?' };
+
+test('owner widget call decisions recheck the complete prepared action and native generation', async () => {
+  const conversationId = randomUUID(), id = randomUUID(), revision = 'a'.repeat(64);
+  const nativeSession = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'generation-one' };
+  let describedId = nativeSession.sessionId, retireDuringDetail = false, call = { source: 'frost-calls', operation: 'detail', id, revision,
+    request, phase: 'prepared', state: 'prepared', terminal: false, callId: null, ledger: null };
+  let issued = 0, calls = [], language = 'en';
+  const receipts = {
+    async authorize(req) { if (!req.session?.owner) throw Object.assign(new Error('owner'), { code: 'widget-owner-required' }); },
+    async issue(req, action, origin, options) {
+      issued++; assert.equal(req.sessionID, 'owner-session');
+      assert.equal(options.expectedSessionHash.length, 64); assert.ok(options.notAfter > Date.now());
+      assert.deepEqual(origin, { widget: 'calls', conversationId, revision, nativeSession });
+      assert.equal(action.actionId, id);
+      assert.equal(action.idempotencyKey, effectKey({ taskId: id, step: 'voicecall.initiate', args: action.args }));
+      assert.equal(action.args.to, request.telephoneNumber);
+      assert.equal(action.args.message, request.openingMessage);
+      assert.deepEqual(action.args.brief, toBrief(validateRequest(request)));
+      return { id: randomUUID(), token: 'fixture' };
+    },
+  };
+  const router = createFrostWidgetCallApprovalRouter({ enabled: () => true, receipts,
+    resolveLanguage: async (owner, selected) => {
+      assert.equal(owner, 'owner'); assert.equal(selected, conversationId);
+      if (language === 'error') throw new Error('history unavailable');
+      return language;
+    },
+    readConversation: async (owner, selected) => owner === 'owner' && selected === conversationId
+      ? { mode: 'agent', provider: 'openclaw', native_agent_id: nativeSession.agentId,
+        native_session_key: nativeSession.sessionKey, native_session_id: nativeSession.sessionId } : null,
+    connect: async () => ({ methods: ['snfx.calls.execute'],
+      async request(method, params) {
+        calls.push({ method, params });
+        if (method === 'sessions.describe') return { session: { key: params.key, sessionId: describedId } };
+        assert.equal(params.operation, 'detail');
+        if (retireDuringDetail) describedId = 'generation-two';
+        return structuredClone(call);
+      },
+      async stop() {},
+    }),
+  });
+  const post = (url, body, sessionID = 'owner-session', owner = true) => new Promise((resolve, reject) => {
+    const res = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; },
+      json(value) { resolve({ status: this.statusCode, body: value }); } };
+    router.handle({ method: 'POST', url, sessionID, session: { username: 'owner', owner }, body }, res,
+      error => reject(error || new Error('Review route did not respond')));
+  });
+  const input = { conversationId, id, revision };
+  const createReview = async () => {
+    const result = await post('/review', input);
+    assert.equal(result.status, 200); assert.equal(result.body.receiptExecutionAvailable, false);
+    assert.equal(result.body.language, language);
+    assert.equal(result.body.action.args.to, request.telephoneNumber);
+    return result.body.reviewId;
+  };
+  assert.equal((await post('/review', { ...input, action: { to: 'forged' } })).status, 400);
+  assert.equal((await post('/review', { ...input, language: 'nl' })).status, 400);
+  assert.equal((await post('/review', input, 'owner-session', false)).status, 403);
+  language = 'error';
+  assert.equal((await post('/review', input)).status, 503);
+  language = 'fr';
+  assert.equal((await post('/review', input)).status, 503);
+  language = 'nl';
+  await createReview();
+  language = null;
+  await createReview();
+  language = 'en';
+  const first = await createReview();
+  assert.equal((await post('/decision', { reviewId: first }, 'other-session')).status, 403);
+  assert.equal((await post('/decision', { reviewId: first, action: {} })).status, 400);
+  call = { ...call, request: { ...request, objective: 'Changed objective' } };
+  assert.equal((await post('/decision', { reviewId: first })).status, 409);
+  assert.equal((await post('/decision', { reviewId: first })).status, 409);
+  call = { ...call, request };
+  const second = await createReview();
+  describedId = 'generation-two';
+  assert.equal((await post('/decision', { reviewId: second })).status, 409);
+  describedId = nativeSession.sessionId;
+  retireDuringDetail = true;
+  assert.equal((await post('/review', input)).status, 409);
+  retireDuringDetail = false;
+  describedId = nativeSession.sessionId;
+  const third = await createReview();
+  const concurrent = await Promise.all([post('/decision', { reviewId: third }), post('/decision', { reviewId: third })]);
+  assert.deepEqual(concurrent.map(result => result.status).sort(), [200, 409]);
+  assert.equal(concurrent.find(result => result.status === 200).body.receiptExecutionAvailable, false);
+  assert.equal(issued, 1);
+  assert.ok(calls.every(({ method, params }) => method === 'sessions.describe' || params.operation === 'detail'));
+});
+
+test('Calls approval HTTP mount requires authentication and the production CSRF guard', async () => {
+  const express = require('express');
+  const { requireAuth } = require('../lib/sessionGuard');
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  assert.match(serverSource, /app\.use\('\/api\/frost\/calls\/approval', requireAuth, verifyCsrfUnsafe, createAdministratorGuard/);
+  const start = serverSource.indexOf('function verifyCsrfUnsafe(');
+  const end = serverSource.indexOf('\n}', serverSource.indexOf('function verifyCsrf(', start)) + 2;
+  assert.ok(start > 0 && end > start);
+  const csrf = new Function('crypto', 'CSRF_SAFE_METHODS', serverSource.slice(start, end) + ';return verifyCsrfUnsafe;')(
+    require('node:crypto'), new Set(['GET', 'HEAD', 'OPTIONS']));
+  let gatewayRequests = 0;
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => {
+    req.sessionID = 'session';
+    req.session = req.headers['x-fixture-auth'] ? { authenticated: true, username: 'owner', csrfToken: 'fixture-csrf' } : {};
+    next();
+  });
+  app.use('/approval', requireAuth, csrf, createFrostWidgetCallApprovalRouter({
+    enabled: () => true, receipts: { async authorize() {}, async issue() {} },
+    readConversation: async () => { gatewayRequests++; return null; },
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/approval/review`;
+    const body = JSON.stringify({ conversationId: randomUUID(), id: randomUUID(), revision: 'a'.repeat(64) });
+    const post = headers => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body });
+    assert.equal((await post({ 'x-csrf-token': 'fixture-csrf' })).status, 401);
+    assert.equal((await post({ 'x-fixture-auth': 'yes' })).status, 403);
+    assert.equal(gatewayRequests, 0);
+    assert.equal((await post({ 'x-fixture-auth': 'yes', 'x-csrf-token': 'fixture-csrf' })).status, 409);
+    assert.equal(gatewayRequests, 1);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
 test('exact outbound Twilio evidence is bounded, redacted and requires the expected account, direction and SID', async () => {
   const accountSid = `AC${'a'.repeat(32)}`, sid = `CA${'b'.repeat(32)}`;
   const voiceConfig = () => ({ twilio: { accountSid, authToken: 'fixture-secret' } });
