@@ -5935,9 +5935,13 @@ async function setupVoice() {
       appendDeltaToChat(panel, '');
     },
 
-    onResponse: (textDelta) => {
+    onResponse: (textDelta, options) => {
       if (window._frostHistoryClearGeneration
           && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
+      if (options?.replace) {
+        const content = _currentAssistantMsg?.querySelector('.frost-msg-content');
+        if (content) content.textContent = '';
+      }
       // Realtime pipeline streams text — append to assistant message
       appendDeltaToChat(panel, textDelta);
     },

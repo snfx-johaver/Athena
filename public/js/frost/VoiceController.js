@@ -1376,8 +1376,8 @@ export class VoiceController {
       };
     } catch (err) {
       console.error('[Frost] Failed to start realtime session:', err.message);
-      this.onError('Realtime pipeline unavailable.');
-      if (this.conversationActive) {
+      this.onError(textOnly ? '⚠' : 'Realtime pipeline unavailable.');
+      if (!textOnly && this.conversationActive) {
         this.startRecording();
       }
     }
@@ -1564,8 +1564,9 @@ export class VoiceController {
           if (!Number.isFinite(this._textDeliveryStartedAtMs)) {
             this._textDeliveryStartedAtMs = performance.now();
           }
-          this._realtimeAssistantText += event.delta;
-          this.onResponse(event.delta);
+          if (event.replace === true) this._realtimeAssistantText = event.delta;
+          else this._realtimeAssistantText += event.delta;
+          this.onResponse(event.delta, { replace: event.replace === true });
         }
         break;
 
@@ -1629,6 +1630,16 @@ export class VoiceController {
 
       case 'error':
         console.error('[Frost] Realtime error:', event.error);
+        if (this._realtimeTextOnly) {
+          if (this.realtimeWs) this.realtimeWs.onclose = null;
+          this._cleanupRealtime();
+          this._realtimeTextBusy = false;
+          this._realtimeAssistantText = '';
+          this._completedTextTaskId = null;
+          this._setState('isProcessing', false);
+          this.onError('⚠');
+          break;
+        }
         this._fallbackFromRealtime(
           (event.error && event.error.message)
             ? `${event.error.message} Switching to standard voice mode.`

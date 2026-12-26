@@ -369,7 +369,7 @@ const {
   responseLanguageUnavailable,
   validateResponseLanguage,
 } = require('./lib/responseLanguage');
-const { createCalendarFastPath, createNativeCalendarLookup, createHouseholdFastPath, validateHouseholdSetting } = require('./lib/householdFastPath');
+const { createCalendarFastPath, createNativeCalendarLookup, createHouseholdFastPath, validateHouseholdSetting, parseIntent } = require('./lib/householdFastPath');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
@@ -10800,8 +10800,12 @@ initData().then(async () => {
           const turnRoute = classifyTurn(text);
           const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
             ? greetingTemplate(turn.messages[0].content, responseLanguage) : null;
-          const fastReply = greeting ? { text: greeting }
+          let fastReply = greeting ? { text: greeting }
             : await handleFastPath(turnRoute, text, { signal: turn.signal, language: responseLanguage });
+          const homeIntent = !turn.taskId && !fastReply?.text ? parseIntent(text) : null;
+          if (homeIntent?.kind !== 'calendar' && homeIntent?.action === 'state') {
+            fastReply = await householdFastPath(text, { signal: turn.signal, language: responseLanguage });
+          }
           const routedAgentId = fastReply?.text ? 'fast-path' : 'frost';
           console.log('[Frost] realtime turn route', JSON.stringify({
             route: fastReply?.text ? 'fast-path' : turnRoute.route,
@@ -10812,7 +10816,8 @@ initData().then(async () => {
             clock: 'server', unit: 'ms', appVersion: pkg.version, turn: runId,
             event: 'turn_route_stage', ingress: 'talk',
             requestToRouteMs: Math.max(0, Date.now() - routeTimingStartedAt),
-            category: turnRoute.reason === 'calendar-read' ? 'calendar'
+            category: homeIntent?.action === 'state' && fastReply?.text ? 'home-state'
+              : turnRoute.reason === 'calendar-read' ? 'calendar'
               : turnRoute.reason === 'clock' ? 'clock'
               : turnRoute.reason === 'weather' ? 'weather'
               : turnRoute.reason === 'keeper-recall' ? 'keeper'
@@ -10829,6 +10834,13 @@ initData().then(async () => {
           if (turn.textOnly) {
             const talkOwner = String(req.session?.username || clientIp || 'talk-owner');
             try {
+              if (!turn.taskId && fastReply?.text) {
+                if (!turn.signal?.aborted) {
+                  dialogue.push(...turn.messages, { role: 'assistant', content: fastReply.text });
+                  dialogue.splice(0, Math.max(0, dialogue.length - 12));
+                }
+                return { ok: true, text: fastReply.text, responseLanguage };
+              }
               if (typeof turn.taskId === 'string' && turn.taskId) {
                 const current = await agentFabricService.readTask(turn.taskId, talkOwner);
                 if (current && ['completed', 'failed', 'cancelled'].includes(current.status)) {

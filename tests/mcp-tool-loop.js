@@ -662,6 +662,39 @@ function harness(responses, options = {}) {
   ok(logged.every((line) => line.startsWith('[MCP] stage=tool ')), 'log lines are tagged for grepping', JSON.stringify(logged[0]));
   ok(logged[0].includes('homeassistant__get_version') && logged[0].includes('ok'), 'a success logs its name and outcome', logged[0]);
   ok(logged[2].includes('invented__tool') && logged[2].includes('error'), 'a refusal logs as an error', logged[2]);
+  ok(logged.slice(1).every(line => !/\b(?:elapsedMs|budgetMs)=/.test(line)),
+    'pre-dispatch refusals do not claim a tool duration or budget');
+
+  {
+    let clock = 100;
+    const originalNow = Date.now;
+    const stageLogs = [];
+    try {
+      Date.now = () => clock;
+      await executeToolCalls([{ id: 'timed', name: 'homeassistant__entity_action',
+        arguments: '{"entity_id":"light.fixture","action":"turn_on"}' }], {
+        routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+        knownEntityIds: new Set(['light.fixture']),
+        timeoutMs: 20,
+        perToolTimeoutMs: 50,
+        callTool: async (_server, name, _args, callOptions) => {
+          if (name === 'homeassistant__entity_action') {
+            ok(callOptions.timeoutMs === 20, 'the dispatched timeout uses the clamped budget');
+            clock += 7;
+            return { ok: true, text: 'accepted' };
+          }
+          clock += 100;
+          return { ok: true, text: JSON.stringify({ entity_id: 'light.fixture', state: 'on' }) };
+        },
+        logger: { log: line => stageLogs.push(line), warn() {} },
+      });
+    } finally {
+      Date.now = originalNow;
+    }
+    const stage = stageLogs.find(line => line.startsWith('[MCP] stage=tool '));
+    ok(!!stage && /\belapsedMs=7\b/.test(stage) && /\bbudgetMs=20\b/.test(stage),
+      'stage timing measures only initial dispatch and records its effective budget', stage);
+  }
 
   const slow = await executeToolCalls(
     [{ id: 'slow', name: 'homeassistant__get_version', arguments: '{}' }],
