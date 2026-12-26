@@ -146,6 +146,7 @@ function group(summary, stage, category = 'home-state') {
   const uninstrumented = report.split('\n')
     .find(line => line.startsWith('Uninstrumented boundaries:'));
   assert.match(uninstrumented, /delegation acceptance to child completion/);
+  assert.match(uninstrumented, /client rendering\/playback/);
   for (const measured of ['request to route', 'route to model start', 'delegation start to acceptance',
     'child completion to parent final']) {
     assert.equal(uninstrumented.includes(measured), false, `${measured} should not be listed as uninstrumented`);
@@ -181,7 +182,7 @@ function group(summary, stage, category = 'home-state') {
   assert.equal(summary.counters.ambiguousEvents, 0);
   const uninstrumented = renderReport(summary).split('\n')
     .find(line => line.startsWith('Uninstrumented boundaries:'));
-  assert.match(uninstrumented, /delivery acknowledgement of the final answer/);
+  assert.match(uninstrumented, /client rendering\/playback/);
   assert.match(uninstrumented, /Promise resolution, not final-answer delivery/);
 }
 
@@ -264,8 +265,8 @@ function group(summary, stage, category = 'home-state') {
     frost('turn_metadata', { category: 'home-state' }),
     mcp({ tool: 'mail.read', category: 'mail', elapsedMs: '60' }),
   ]);
-  assert.equal(group(summary, 'tool:mail.read', 'mail').p50Ms, 60);
-  assert.equal(group(summary, 'tool:mail.read', 'unclassified'), undefined);
+  assert.equal(group(summary, 'tool:mail.read', 'home-state').p50Ms, 60);
+  assert.equal(group(summary, 'tool:mail.read', 'mail'), undefined);
   assert.equal(summary.counters.metadataConflicts, 0);
 }
 
@@ -277,9 +278,41 @@ function group(summary, stage, category = 'home-state') {
     mcp({ tool: 'mail.read', category: 'mail', elapsedMs: '60' }),
   ]);
   assert.equal(group(summary, 'final_pass', 'home-state').p50Ms, 700);
-  assert.equal(group(summary, 'tool:mail.read', 'mail').p50Ms, 60);
+  assert.equal(group(summary, 'tool:mail.read', 'home-state').p50Ms, 60);
   assert.deepEqual(summary.categoryCoverage.map(item => item.dimensions[0]), ['home-state']);
   assert.equal(summary.counters.metadataConflicts > 0, true);
+}
+
+{
+  const summary = collect([
+    frost('chat_answer_delivered', {
+      elapsedMs: 105,
+      status: 'delivered',
+      boundaryKind: 'chat_final_content_write',
+    }),
+    frost('talk_answer_delivered', {
+      turn: 'ea44886a-c561-4a18-9b11-bbad821f04d3',
+      ingress: 'talk',
+      language: 'nl',
+      elapsedMs: 220,
+      status: 'delivered',
+      boundaryKind: 'talk_text_response_done',
+    }),
+    frost('talk_answer_delivered', {
+      turn: '2a66f34e-3b03-43c7-8bc1-eab852e97d30',
+      ingress: 'talk',
+      language: 'nl',
+      elapsedMs: 360,
+      status: 'delivered',
+      boundaryKind: 'talk_audio_response_done',
+    }),
+  ]);
+  assert.equal(group(summary, 'chat_holding_to_final_content_write').p50Ms, 105);
+  assert.equal(group(summary, 'talk_delivery_to_text_response_done').p50Ms, 220);
+  assert.equal(group(summary, 'talk_delivery_to_audio_response_done').p50Ms, 360);
+  const uninstrumented = renderReport(summary).split('\n')
+    .find(line => line.startsWith('Uninstrumented boundaries:'));
+  assert.match(uninstrumented, /Promise resolution, not final-answer delivery/);
 }
 
 {

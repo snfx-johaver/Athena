@@ -81,13 +81,13 @@ separate from completed-observation percentiles.
 The report includes routing, model, tool, delegation and final-pass stages when
 their timing fields are available; boundaries without emitted measurements stay
 explicitly uninstrumented rather than receiving inferred durations.
-Turn-stage category attribution uses the server route-stage category when present;
-each tool timing retains its explicit MCP category instead of inheriting a
-conflicting turn-level category.
+Turn-stage category attribution uses the server route-stage category when present,
+then turn metadata; MCP tool category is a fallback when turn category is unknown.
 `task_creation_to_adapter_metadata` is separate from the server
 `request_to_route` timer.
-Holding-to-native-result timing is distinct from legacy handoff delivery
-acknowledgements and is not treated as proof that the final answer reached chat.
+Chat final-content writes and Talk text/audio response-done boundaries are reported
+separately. Holding-to-native-result timing is Promise resolution, not proof that
+the final answer reached the client; legacy handoff acknowledgements are separate.
 Fast CI runs the workflow/enrollment, offline-denial and deadline controls.
 The complete test:ci-controls command (including duplicate lint/syntax/secrets
 fixtures and cross-spawn contracts) stays enrolled in full Regression.
