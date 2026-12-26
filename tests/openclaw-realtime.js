@@ -81,7 +81,7 @@ async function main() {
     createWhisperSocket() { return new FakeSocket(); },
     runAgentTurn(request) {
       textRequests.push(request);
-      return Promise.resolve({ ok: true, text: 'Text Talk answer.' });
+      return Promise.resolve({ ok: true, text: 'Text Talk answer.', taskId: '00000000-0000-4000-8000-000000000123' });
     },
     synthesize() {
       textSyntheses++;
@@ -116,7 +116,8 @@ async function main() {
   const textFrames = textClient.sent.map(value => JSON.parse(value));
   assert(textFrames.some(frame => frame.type === 'conversation.item.input_text.completed'));
   assert(textFrames.some(frame => frame.type === 'response.text.done'
-    && frame.text === 'Text Talk answer.'));
+    && frame.text === 'Text Talk answer.'
+    && frame.taskId === '00000000-0000-4000-8000-000000000123'));
   assert.equal(textFrames.some(frame => typeof frame.type === 'string'
     && frame.type.startsWith('response.audio')), false);
 
@@ -188,6 +189,7 @@ async function main() {
   session.close();
 
   const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  assert.match(server, /turn\.textOnly[\s\S]*nativeConversations\.create[\s\S]*agentFabricService\.createTask[\s\S]*readTask/);
   const realtimeStart = server.indexOf('function openOpenclawRealtime(');
   const realtimeEnd = server.indexOf('\n  server.listen(', realtimeStart);
   assert.ok(realtimeStart >= 0 && realtimeEnd > realtimeStart, 'actual OpenClaw realtime route extracted');
@@ -388,6 +390,9 @@ async function main() {
   assert.match(voice, /_fallbackFromRealtime\(message\)[\s\S]*?OPENCLAW_BROWSER_TALK = false/);
   assert.match(voice, /ws\.onclose = null/);
   assert.match(voice, /if \(shouldContinue\) this\.startRecording\(\)/);
+  assert.match(voice, /case 'response\.text\.delta':/);
+  assert.match(voice, /case 'response\.text\.done':/);
+  assert.match(voice, /snfx-talk-text-task/);
 
   console.log('OpenClaw browser realtime checks passed');
 }

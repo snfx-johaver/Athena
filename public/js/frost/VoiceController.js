@@ -1317,6 +1317,27 @@ export class VoiceController {
       ws.onopen = () => {
         console.log('[Frost] Realtime pipeline connected');
 
+        try {
+          const pendingTextTaskId = localStorage.getItem('snfx-talk-text-task');
+          if (pendingTextTaskId) {
+            fetch(`/api/frost/tasks/${encodeURIComponent(pendingTextTaskId)}`, {
+              credentials: 'same-origin',
+              headers: { 'Accept': 'application/json' },
+            }).then(response => response.ok ? response.json() : null)
+              .then(payload => {
+                const task = payload?.task;
+                if (task && ['completed', 'failed', 'cancelled'].includes(task.status)) {
+                  const text = typeof task.resultSummary === 'string'
+                    ? task.resultSummary
+                    : typeof task.result_summary === 'string' ? task.result_summary
+                    : '';
+                  if (text) this.onResponseComplete(text);
+                  localStorage.removeItem('snfx-talk-text-task');
+                }
+              }).catch(() => {});
+          }
+        } catch {}
+
         // Configure the session
         ws.send(JSON.stringify({
           type: 'session.update',
@@ -1484,6 +1505,22 @@ export class VoiceController {
         if (event.delta) {
           this._realtimeAssistantText += event.delta;
           this.onResponse(event.delta);
+        }
+        break;
+
+      case 'response.text.delta':
+        if (event.delta) {
+          this._realtimeAssistantText += event.delta;
+          this.onResponse(event.delta);
+        }
+        break;
+
+      case 'response.text.done':
+        if (event.text) {
+          this._realtimeAssistantText = event.text;
+        }
+        if (event.taskId) {
+          try { localStorage.setItem('snfx-talk-text-task', event.taskId); } catch {}
         }
         break;
 
