@@ -362,7 +362,7 @@ const { createFrostTurnLedger } = require('./lib/frostTurnLedger');
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
 const { greetingTemplate } = require('./lib/frostGreetingTemplate');
 const { classifyTurn, createFastPathHandler } = require('./lib/turnRouter');
-const { createCalendarFastPath, createHouseholdFastPath, validateHouseholdSetting } = require('./lib/householdFastPath');
+const { createCalendarFastPath, createNativeCalendarLookup, createHouseholdFastPath, validateHouseholdSetting } = require('./lib/householdFastPath');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
@@ -473,7 +473,15 @@ const householdFastPath = createHouseholdFastPath({
   temperatureEntities: () => readJSON('settings.json')?.householdTemperatureEntities,
 });
 const calendarFastPath = createCalendarFastPath({
-  lookup: householdFastPath, sourceKey: () => JSON.stringify(resolveHouseholdMcp()), logger,
+  lookup: createNativeCalendarLookup({
+    enabled: () => frostEnabledWidgetIds().includes('calendar'),
+    connect: () => connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena calendar',
+    }),
+  }),
+  sourceKey: () => JSON.stringify([getGatewayEnv(), frostEnabledWidgetIds().includes('calendar')]),
+  waitMs: 1500, logger,
 });
 const weatherSourceCache = createWeatherSourceCache({
   sourceKey: () => {

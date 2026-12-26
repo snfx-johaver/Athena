@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const { createCalendarFastPath, createHouseholdFastPath, parseIntent } = require('../lib/householdFastPath');
+const { createCalendarFastPath, createNativeCalendarLookup, createHouseholdFastPath, parseIntent } = require('../lib/householdFastPath');
 
 let failed = 0;
 async function check(name, fn) {
@@ -318,16 +318,154 @@ function fake(entities, states = {}) {
     const run = createCalendarFastPath({ sourceKey: () => source, logger: { warn() {} },
       lookup: async () => { calls++; return pending; } });
     const cold = await run("what's on my calendar tomorrow");
-    assert.match(cold.text, /cannot check/i);
-    assert.match((await run("what's on my calendar tomorrow")).text, /cannot check/i);
+    assert.match(cold.text, /still checking/i);
+    assert.match((await run("what's on my calendar tomorrow")).text, /still checking/i);
     await new Promise(done => setImmediate(done));
     assert.equal(calls, 1);
     resolve({ text: 'Tomorrow: 1 event.' });
     await new Promise(done => setImmediate(done));
     assert.equal((await run("what's on my calendar tomorrow")).text, 'Tomorrow: 1 event.');
     source = 'two';
-    assert.match((await run("what's on my calendar tomorrow")).text, /cannot check/i);
+    assert.match((await run("what's on my calendar tomorrow")).text, /still checking/i);
     assert.equal(await run('add an event to my calendar tomorrow'), null);
+  });
+
+  await check('cold and expired chat reads enumerate all five native calendars and complete event pages', async () => {
+    const { classifyTurn, createFastPathHandler } = require('../lib/turnRouter');
+    let stamp = Date.parse('2026-10-25T10:00:00Z');
+    const calls = [];
+    let stopped = 0;
+    const receipt = (action, items, extra = {}) => ({ ok: true, source: 'plugin', toolName: 'outlook_calendar_read',
+      output: { structuredContent: { ok: true, action, items, truncated: false, ...extra } } });
+    const lookup = createNativeCalendarLookup({ now: () => stamp, enabled: () => true, connect: async () => ({
+      methods: ['tools.invoke'], stop() { stopped++; }, request: async (method, params) => {
+        calls.push({ method, params: structuredClone(params) });
+        assert.equal(method, 'tools.invoke');
+        assert.equal(params.name, 'outlook_calendar_read');
+        assert.equal(params.agentId, 'frost');
+        const { action, calendarId, continuation } = params.args;
+        if (action === 'list_calendars') return receipt(action,
+          Array.from({ length: continuation ? 3 : 2 }, (_, index) => ({
+            id: `calendar-${index + (continuation ? 2 : 0)}`, name: 'Holiday fixture', canEdit: false,
+          })), continuation ? {} : { truncated: true, continuation: 'calendars-page-2' });
+        assert.equal(action, 'list_events', 'no writes or unrelated tools');
+        assert.equal(params.args.startDateTime, '2026-10-24T22:00:00.000Z');
+        assert.equal(params.args.endDateTime, '2026-10-25T23:00:00.000Z', 'local DST day is 25 hours');
+        return receipt(action, [{
+          id: 'same-id-across-calendars' + (continuation ? '-page-2' : ''),
+          subject: 'Synthetic event', isAllDay: false, isCancelled: false,
+          start: { dateTime: '2026-10-25T12:00:00', timeZone: 'UTC' },
+          end: { dateTime: '2026-10-25T13:00:00', timeZone: 'UTC' },
+        }], calendarId === 'calendar-4' && !continuation
+          ? { truncated: true, continuation: 'events-page-2' } : {});
+      },
+    }) });
+    const calendarFastPath = createCalendarFastPath({ lookup, sourceKey: () => 'native',
+      now: () => stamp, waitMs: 1500, logger: { warn() {} } });
+    const handle = createFastPathHandler({ calendarFastPath });
+    const prompt = 'What is on my calendar today?';
+    assert.equal(classifyTurn(prompt).reason, 'calendar-read');
+    for (let pass = 0; pass < 2; pass++) {
+      const result = await handle(classifyTurn(prompt), prompt);
+      assert.match(result.text, /^Today: 6 events\./);
+      stamp += 60001;
+    }
+    assert.equal(stopped, 2);
+    assert.equal(calls.length, 16, 'two calendar pages and six event pages per refresh');
+    assert.deepEqual([...new Set(calls.filter(call => call.params.args.action === 'list_events')
+      .map(call => call.params.args.calendarId))].sort(), Array.from({ length: 5 }, (_, i) => `calendar-${i}`));
+    assert.equal(await calendarFastPath('add an event to my calendar'), null);
+    assert.equal(calls.length, 16);
+    const server = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
+    const wiring = server.slice(server.indexOf('const calendarFastPath ='), server.indexOf('const weatherSourceCache ='));
+    assert.match(wiring, /lookup: createNativeCalendarLookup/);
+    assert.match(wiring, /waitMs: 1500/);
+    assert.doesNotMatch(wiring, /resolveHouseholdMcp|lookup: householdFastPath/);
+  });
+
+  await check('bounded calendar waits distinguish pending, empty and failed sources without leaking errors', async () => {
+    const warnings = [];
+    const logger = { warn: (...args) => warnings.push(args) };
+    let finish;
+    const run = createCalendarFastPath({ sourceKey: () => 'fixture', waitMs: 10, logger,
+      lookup: () => new Promise(resolve => { finish = resolve; }) });
+    const result = await Promise.race([run('What is on my calendar today?'),
+      new Promise((_, reject) => { const timer = setTimeout(() => reject(Error('Unbounded foreground wait')), 500); timer.unref(); })]);
+    assert.match(result.text, /still checking/);
+    assert.doesNotMatch(result.text, /cannot check|no events/);
+    finish({ text: 'Today: 1 event.' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await run('What is on my calendar today?')).text, 'Today: 1 event.');
+    for (const lookup of [async () => null, async () => { throw Error('PRIVATE_EVENT_OR_CREDENTIAL'); }]) {
+      const failedRun = createCalendarFastPath({ sourceKey: () => 'fixture', waitMs: 100, lookup, logger });
+      assert.match((await failedRun('What is on my calendar today?')).text, /cannot check/);
+    }
+    assert.doesNotMatch(JSON.stringify(warnings), /PRIVATE_EVENT_OR_CREDENTIAL/);
+  });
+
+  await check('cancellation interrupts the caller and refresh deadlines abort native work', async () => {
+    let finish;
+    const run = createCalendarFastPath({ sourceKey: () => 'fixture', waitMs: 1000, logger: { warn() {} },
+      lookup: () => new Promise(resolve => { finish = resolve; }) });
+    const controller = new AbortController();
+    const answer = run('What is on my calendar today?', { signal: controller.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort();
+    await assert.rejects(answer, { name: 'AbortError' });
+    finish({ text: 'Today: 1 event.' });
+    await new Promise(resolve => setImmediate(resolve));
+    let aborted = false;
+    const timeoutRun = createCalendarFastPath({ sourceKey: () => 'fixture', waitMs: 100, refreshMs: 10,
+      logger: { warn() {} }, lookup: (_text, { signal }) => new Promise(resolve => {
+        signal.addEventListener('abort', () => { aborted = true; resolve(null); }, { once: true });
+      }) });
+    assert.match((await timeoutRun('What is on my calendar today?')).text, /cannot check/);
+    assert.equal(aborted, true);
+  });
+
+  await check('native calendar denial, partial reads and disabled access never become an empty agenda', async () => {
+    const receipt = (action, items) => ({ ok: true, source: 'plugin', toolName: 'outlook_calendar_read',
+      output: { structuredContent: { ok: true, action, items, truncated: false } } });
+    for (const failure of ['denied', 'partial', 'empty']) {
+      let stopped = 0;
+      const lookup = createNativeCalendarLookup({ enabled: () => true, connect: async () => ({
+        methods: ['tools.invoke'], stop() { stopped++; }, request: async (_method, { args }) => {
+          if (failure === 'denied') return { requiresApproval: true };
+          if (args.action === 'list_calendars') return receipt(args.action, failure === 'empty' ? []
+            : [{ id: 'one', name: 'Fixture', canEdit: false }, { id: 'two', name: 'Fixture', canEdit: false }]);
+          return args.calendarId === 'two' ? { ok: false } : receipt(args.action, []);
+        },
+      }) });
+      const run = createCalendarFastPath({ sourceKey: () => 'fixture', lookup, waitMs: 100, logger: { warn() {} } });
+      assert.match((await run('What is on my calendar today?')).text, /cannot check/);
+      assert.equal(stopped, 1);
+    }
+    const disabled = createNativeCalendarLookup({ enabled: () => false, connect: () => { throw Error('Must not connect'); } });
+    await assert.rejects(disabled('What is on my calendar today?'), /disabled/);
+    const empty = createNativeCalendarLookup({ enabled: () => true, connect: async () => ({
+      methods: ['tools.invoke'], stop() {}, request: async (_method, { args }) => receipt(args.action,
+        args.action === 'list_calendars' ? [{ id: 'one', name: 'Fixture', canEdit: false }] : []),
+    }) });
+    assert.match((await empty('What is on my calendar today?')).text, /You have no events today/);
+  });
+
+  await check('source changes abort old refreshes and cannot cache their late private results', async () => {
+    let source = 'one';
+    let finish;
+    let oldSignal;
+    const run = createCalendarFastPath({ sourceKey: () => source, logger: { warn() {} },
+      lookup: (_text, { signal }) => source === 'one' ? new Promise(resolve => {
+        finish = resolve;
+        oldSignal = signal;
+      }) : Promise.resolve({ text: 'Current source answer.' }) });
+    await run('What is on my calendar today?');
+    await new Promise(resolve => setImmediate(resolve));
+    source = 'two';
+    await run('What is on my calendar today?');
+    assert.equal(oldSignal.aborted, true);
+    finish({ text: 'OLD_PRIVATE_RESULT' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await run('What is on my calendar today?')).text, 'Current source answer.');
   });
 
   process.exit(failed ? 1 : 0);
