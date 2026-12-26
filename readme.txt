@@ -1701,6 +1701,7 @@ snfx-online/
      frostTurnLedger.js        Durable received/acknowledged turn lifecycle ledger
     frostCalendar.js          Read-only native Outlook and Google calendar adapters
     frostCalls.js             Authenticated reviewed outbound call and report projection adapter
+    frostWidgetCallApproval.js Owner-only exact prepared-call review and receipt issuance boundary
     frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
     frostHubTeam.js           Employee-bound safe prep evidence, five sentences and eight-field table
     sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle

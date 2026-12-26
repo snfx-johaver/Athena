@@ -135,12 +135,24 @@ binding are retained. The owner session and credential version are checked
 under database locks before committing. A receipt is not evidence that an effect
 was dispatched or completed.
 
-There is deliberately no HTTP issuer or widget integration yet. A future
-integration must authenticate and CSRF-protect the owner decision, display and
-independently validate the exact complete action and origin, retain the same
-current HTTP session through consumption, and preserve the existing widget and
-provider admission checks. The native Communication bridge does not carry that
-session authority. Do not pass an HTTP session ID through the bridge or treat a
-bridge bearer, browser-supplied receipt fields or `confirmed` flag as approval.
-Calls and Calendar are not made ready by this foundation; the NEXUS
+For Calls, the binding additionally requires the reviewed call revision and the
+originating native agent, session key and session ID. This records the reviewed
+generation; it does not independently verify that generation remains current at
+dispatch or that a report reaches that same generation.
+
+The Calls review and decision HTTP endpoints require an authenticated
+administrator, CSRF protection and the configured owner session. A review
+reconstructs the exact prepared action from the native Calls service. Decision
+is one-use and rechecks the action, revision and native session generation
+before issuing an opaque receipt tied to that same owner session. Review state
+is short-lived and process-local; a restart or a different process fails closed.
+These endpoints do not dispatch a call and no widget consumes the receipt yet.
+
+A future widget integration must display the complete action in the owner's
+turn language and retain the same current HTTP session through consumption.
+The native Calls dispatch and Communication bridges do not carry that session
+authority, and a generation check at review is not an atomic dispatch or
+report-delivery guarantee. Do not pass an HTTP session ID through a bridge or
+treat a bridge bearer, browser-supplied receipt fields or `confirmed` flag as
+approval. Calls and Calendar are not made ready by these endpoints; the NEXUS
 generation-bound report hold remains unchanged.

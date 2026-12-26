@@ -306,10 +306,17 @@ async function checkWidgetReceipts() {
   const receipts = createFrostWidgetReceipts({ getPool: () => pool, ownerPrincipal });
   const effects = createFrostEffectsStore(() => pool, { widgetOwnerPrincipal: ownerPrincipal });
   const request = { sessionID: 'owner-session', session, socket: { destroyed: false } };
-  const origin = { widget: 'calls', conversationId: 'conversation-one' };
+  const origin = { widget: 'calls', conversationId: '00000000-0000-4000-8000-000000000205', revision: 'a'.repeat(64),
+    nativeSession: { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'generation-one' } };
   const input = { actionId: '00000000-0000-4000-8000-000000000201', idempotencyKey: 'widget-call-one',
     taskId: 'widget-call-one', tool: 'twilio.call', args: { to: '+15550001111', message: 'fixture' } };
   try {
+    await receipts.authorize(request);
+    await assert.rejects(receipts.issue(request, input, origin, { expectedSessionHash: '0'.repeat(64) }),
+      { code: 'widget-owner-required' });
+    await assert.rejects(receipts.issue(request, input, origin, { notAfter: Date.now() - 1 }),
+      { code: 'widget-review-expired' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_widget_receipts')).rows[0].n, 0);
     await assert.rejects(receipts.issue({ ...request, session: { ...session, authenticated: false } }, input, origin),
       { code: 'widget-owner-required' });
     await assert.rejects(receipts.issue({ ...request, sessionID: 'missing' }, input, origin), { code: 'widget-owner-required' });
@@ -326,8 +333,17 @@ async function checkWidgetReceipts() {
       { taskId: 'another-task' }, { idempotencyKey: 'another-key' }, { args: { ...input.args, message: 'changed' } }]) {
       await assert.rejects(effects.beginWithWidgetReceipt({ ...input, ...change }, auth), { code: 'widget-receipt-unavailable' });
     }
-    await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth, origin: { ...origin, conversationId: 'other' } }),
+    await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth,
+      origin: { ...origin, conversationId: '00000000-0000-4000-8000-000000000206' } }),
       { code: 'widget-receipt-unavailable' });
+    await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth, origin: { ...origin, revision: 'b'.repeat(64) } }),
+      { code: 'widget-receipt-unavailable' });
+    await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth,
+      origin: { ...origin, nativeSession: { ...origin.nativeSession, sessionId: 'generation-two' } } }),
+    { code: 'widget-receipt-unavailable' });
+    await assert.rejects(receipts.issue(request, input,
+      { widget: 'calls', conversationId: '00000000-0000-4000-8000-000000000205' }),
+      { code: 'invalid-widget-action' });
     await assert.rejects(effects.beginWithWidgetReceipt(input, { ...auth, receipt: { ...receipt, token: 'A'.repeat(43) } }),
       { code: 'widget-receipt-unavailable' });
     await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", ['other-session', session]);
@@ -384,6 +400,65 @@ async function checkWidgetReceipts() {
       { request, receipt: interruptedReceipt, origin }), { code: 'widget-owner-required' });
     await assert.rejects(receipts.issue(request, input, origin), { code: 'widget-owner-required' });
   } finally { await db.close(); }
+}
+
+async function checkWidgetCallHttpReceipt() {
+  const express = require('express');
+  const { randomUUID } = require('node:crypto');
+  const { createFrostWidgetReceipts } = require('../lib/frostWidgetReceipts');
+  const { createFrostWidgetCallApprovalRouter } = require('../lib/frostWidgetCallApproval');
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8'));
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
+  const principal = 'admin:00000000-0000-4000-8000-000000000101';
+  const session = { authenticated: true, userId: principal, username: 'owner', credentialVersion: 3, createdAt: Date.now() };
+  await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", ['widget-http', session]);
+  const query = (...args) => db.query(...args);
+  const pool = { query, connect: async () => ({ query, release() {} }) };
+  const ownerPrincipal = () => principal;
+  const receipts = createFrostWidgetReceipts({ getPool: () => pool, ownerPrincipal });
+  const conversationId = randomUUID(), id = randomUUID(), revision = 'a'.repeat(64);
+  const nativeSession = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'generation-one' };
+  const call = { source: 'frost-calls', operation: 'detail', id, revision, phase: 'prepared', state: 'prepared',
+    terminal: false, callId: null, ledger: null, request: { objective: 'Ask about availability',
+      destinationName: 'Fixture', telephoneNumber: '+15550001234', category: 'availability',
+      openingMessage: 'Hello, I am Frost, an AI assistant.' } };
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { req.sessionID = 'widget-http'; req.session = session; next(); });
+  app.use('/approval', createFrostWidgetCallApprovalRouter({ receipts, enabled: () => true,
+    readConversation: async () => ({ mode: 'agent', provider: 'openclaw', native_agent_id: nativeSession.agentId,
+      native_session_key: nativeSession.sessionKey, native_session_id: nativeSession.sessionId }),
+    connect: async () => ({ methods: ['snfx.calls.execute'],
+      async request(method, params) {
+        if (method === 'sessions.describe') return { session: { key: params.key, sessionId: nativeSession.sessionId } };
+        assert.equal(params.operation, 'detail');
+        return call;
+      },
+      async stop() {},
+    }),
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}/approval`;
+    const post = (route, body) => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body) });
+    const reviewResponse = await post('/review', { conversationId, id, revision });
+    assert.equal(reviewResponse.status, 200);
+    const review = await reviewResponse.json();
+    const decisionResponse = await post('/decision', { reviewId: review.reviewId });
+    assert.equal(decisionResponse.status, 200);
+    const decision = await decisionResponse.json();
+    const effects = createFrostEffectsStore(() => pool, { widgetOwnerPrincipal: ownerPrincipal });
+    const auth = { request: { sessionID: 'widget-http', session, socket: { destroyed: false } },
+      receipt: decision.receipt, origin: review.origin };
+    assert.equal((await effects.beginWithWidgetReceipt(review.action, auth)).state, 'intended');
+    await assert.rejects(effects.beginWithWidgetReceipt(review.action, auth), { code: 'widget-receipt-unavailable' });
+  } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
 }
 
 async function checkApprovalReceiptView() {
@@ -580,7 +655,8 @@ async function checkApprovalReceiptPostgresRace() {
     const receipts = createFrostWidgetReceipts({ getPool: () => scoped, ownerPrincipal });
     const effects = createFrostEffectsStore(() => scoped, { widgetOwnerPrincipal: ownerPrincipal });
     const request = { sessionID: 'widget-session', session: widgetSession, socket: { destroyed: false } };
-    const widgetOrigin = { widget: 'calls', conversationId: 'conversation' };
+    const widgetOrigin = { widget: 'calls', conversationId: randomUUID(), revision: 'a'.repeat(64),
+      nativeSession: { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'generation-one' } };
     const widgetInput = { actionId: randomUUID(), idempotencyKey: randomUUID(), taskId: 'widget-task',
       tool: 'twilio.call', args: { to: '+15555550123', message: 'fixture' } };
     const receipt = await receipts.issue(request, widgetInput, widgetOrigin);
@@ -612,6 +688,7 @@ async function checkApprovalReceiptPostgresRace() {
 
 async function main() {
   await checkWidgetReceipts();
+  await checkWidgetCallHttpReceipt();
   await checkLegacyUpgrade();
   await checkApprovalReceipts();
   await checkApprovalReceiptView();

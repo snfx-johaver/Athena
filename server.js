@@ -192,6 +192,8 @@ const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
 const { createCalendarRouter } = require('./lib/frostCalendar');
 const { createNavigator, createNavigatorRouter, createNavigatorAdminRouter } = require('./lib/navigator');
 const { createFrostCallsRouter } = require('./lib/frostCalls');
+const { createFrostWidgetCallApprovalRouter } = require('./lib/frostWidgetCallApproval');
+const { createFrostWidgetReceipts } = require('./lib/frostWidgetReceipts');
 const { weatherContext: navigatorWeatherContext } = require('./integrations/openclaw/snfx-navigator/journey.cjs');
 const { createUnifiCameraRouter } = require('./lib/unifiCameraWidget');
 const { captureNativeBrowserFrame } = require('./lib/nativeBrowserFrame');
@@ -2043,6 +2045,18 @@ app.use('/api/frost/calendar', requireAuth, verifyCsrfUnsafe, createCalendarRout
     scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena calendar',
   }),
   onError: details => logger.warn('app', 'Native calendar read failed', details),
+}));
+app.use('/api/frost/calls/approval', requireAuth, verifyCsrfUnsafe, createAdministratorGuard({
+  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+}), createFrostWidgetCallApprovalRouter({
+  enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+  readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
+  connect: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena Frost Calls review',
+  }),
+  receipts: createFrostWidgetReceipts({ getPool: dal.getPool }),
+  onError: details => logger.warn('app', 'Frost Calls approval failed', details),
 }));
 app.use('/api/frost/calls', requireAuth, verifyCsrfUnsafe, createAdministratorGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
