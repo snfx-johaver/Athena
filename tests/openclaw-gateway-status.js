@@ -685,7 +685,8 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
   await check('/api/ai/chat: an unavailable OpenClaw is an honest terminal error frame, never a silent fallback', () => {
     const start = serverJs.indexOf("app.post('/api/ai/chat'");
     const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
-    assert.match(route, /error: 'OpenClaw is unavailable'/);
+    assert.match(route, /error: chatUnavailable/);
+    assert.match(route, /responseLanguage === 'nl'\s+\? 'De chatservice is niet beschikbaar\.'\s+: responseLanguage === 'en'\s+\? 'The chat service is unavailable\.'/);
     assert.match(route, /reason: signal\.aborted \? 'timeout' : 'upstream_error'/);
     assert.doesNotMatch(route, /LOCALAI_BASE|fetchLocalInference/);
   });

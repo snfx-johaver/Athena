@@ -17,6 +17,11 @@ const { executionPrompt, normaliseExecutionRequest, parseExecutionResult } =
   require('../lib/agentExecutionContracts');
 const { nativeContinuation } = require('../lib/nativeAgentProjection');
 const { classifyTurn } = require('../lib/turnRouter');
+const {
+  detectResponseLanguage, foregroundCapAnswer, localizeKeeperRecall, resolveConversationResponseLanguage, resolveResponseLanguage,
+  responseLanguageFailure, responseLanguageInstruction, responseLanguageUnavailable, validateResponseLanguage,
+} = require('../lib/responseLanguage');
+const { greetingTemplate } = require('../lib/frostGreetingTemplate');
 
 const {
   createDeviceStore,
@@ -385,7 +390,7 @@ async function httpTurnFixture(options = {}) {
   const end = source.indexOf("\n});\n\napp.post('/api/frost/voice/events'", start);
   assert(start !== -1 && end > start, 'must execute the actual native chat route');
   const body = source.slice(start + marker.length, end);
-  const modelMessages = [{ role: 'user', content: options.prompt || 'what ios the time' }];
+  const modelMessages = options.messages || [{ role: 'user', content: options.prompt || 'what ios the time' }];
   const timers = new Set();
   const calls = [];
   let cancelled = false;
@@ -425,6 +430,13 @@ async function httpTurnFixture(options = {}) {
     executionVisibility: () => ({}),
     setExecutionVisibilityHeaders: () => {},
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+    resolveResponseLanguage,
+    localizeKeeperRecall,
+    responseLanguageFailure,
+    responseLanguageInstruction,
+    handoverHoldingAnswer: require('../lib/responseLanguage').handoverHoldingAnswer,
+    responseLanguageUnavailable: require('../lib/responseLanguage').responseLanguageUnavailable,
+    validateResponseLanguage,
     mcpContentChunk: require('../lib/mcpToolLoop').contentChunk,
     aiLimiter: (req, res, next) => next(),
     requireAuth: (req, res, next) => next(),
@@ -456,7 +468,7 @@ async function httpTurnFixture(options = {}) {
           turn.signal.removeEventListener('abort', abort);
           if (options.throwError) reject(new Error('fixture upstream error'));
           else resolve(options.result || {
-            ok: true, text: 'measured reply', agentName: 'Frost', agentId: 'main',
+            ok: true, text: 'The measured reply is ready.', agentName: 'Frost', agentId: 'main',
             timings: { connectMs: 2, historyMs: 3, dispatchMs: 4, agentRunMs: proxyIdleMs * 3, resultReadMs: 5 },
           });
         };
@@ -4390,7 +4402,7 @@ async function httpTurnFixture(options = {}) {
       sessionId: 'conversation-owner',
       result: {
         ok: true,
-        text: 'measured reply',
+        text: 'The measured reply is ready.',
         agentName: 'Frost',
         agentId: 'main',
         nativeTimings: {
@@ -4406,6 +4418,8 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.calls.length, 1);
     assert.strictEqual(outcome.calls[0].agentId, 'frost');
     assert.strictEqual(outcome.calls[0].liveRequestKey, 'conversation-owner');
+    assert.strictEqual(outcome.calls[0].messages[0].role, 'system');
+    assert.strictEqual(outcome.calls[0].messages[0].content, responseLanguageInstruction('en'));
     assert.match(outcome.calls[0].sessionId, /^conversation-owner:voice:[0-9a-f-]{36}$/);
     assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / Frost');
     assert.match(outcome.output, /measured reply/);
@@ -4422,6 +4436,12 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.timingLogs[0].eval.status, 'unavailable');
     assert.match(outcome.timingLogs[0].eval.reason, /does_not_report_separate/);
     assert.strictEqual(outcome.timingLogs[0].providerProcessingMs, 456);
+    const fallback = await httpTurnFixture({ messages: [
+      { role: 'user', content: 'Is het licht aan in mijn kantoor?' },
+      { role: 'assistant', content: 'Ja.' },
+      { role: 'user', content: 'Okay.' },
+    ] });
+    assert.strictEqual(fallback.calls[0].messages[0].content, responseLanguageInstruction('nl'));
   });
 
   await check('chat uses cached calendar and weather fast paths without waiting for cold sources', async () => {
@@ -4479,7 +4499,10 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(outcome.calls.length, 1);
       assert.strictEqual(outcome.calls[0].liveRequestKey, sessionId);
       assert.match(outcome.calls[0].sessionId, new RegExp('^' + sessionId + ':voice:'));
-      assert.deepStrictEqual(outcome.calls[0].messages, [{ role: 'user', content: 'what ios the time' }]);
+      assert.deepStrictEqual(outcome.calls[0].messages, [
+        { role: 'system', content: responseLanguageInstruction('en') },
+        { role: 'user', content: 'what ios the time' },
+      ]);
       let text = '';
       const metadata = [];
       const parser = createChatStreamParser({
@@ -4487,7 +4510,7 @@ async function httpTurnFixture(options = {}) {
       });
       parser.push(outcome.output);
       parser.finish();
-      assert.strictEqual(text, 'measured reply');
+      assert.strictEqual(text, "I'm working on it. The measured reply is ready.");
       assert.strictEqual(outcome.cancelled, false);
       assert.deepStrictEqual(metadata, [{ terminalOutcome: 'success' }]);
       assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / Frost');
@@ -4521,7 +4544,7 @@ async function httpTurnFixture(options = {}) {
     }
     const failure = await httpTurnFixture({ appLocals, throwError: true });
     assert.strictEqual(failure.timingLogs.length, 0);
-    assert.match(failure.output, /OpenClaw is unavailable/);
+    assert.match(failure.output, /The chat service is unavailable/);
     assert.strictEqual(appLocals.serverChatMeasurementTurn, 4);
   });
 
@@ -4653,6 +4676,162 @@ async function httpTurnFixture(options = {}) {
     assert.doesNotMatch(JSON.stringify(injected.timingLogs), /secret/);
   });
 
+  await check('per-turn English and Dutch resolution keeps templates, model instructions and cap replies single-language', async () => {
+    assert.equal(resolveResponseLanguage('Are the lights on in my office?', 'Is het licht aan in mijn kantoor?'), 'en');
+    assert.equal(resolveResponseLanguage('Is het licht aan in mijn kantoor?', 'Are the lights on in my office?'), 'nl');
+    assert.equal(resolveResponseLanguage('Okay.', 'Kun je het licht controleren?'), 'nl',
+      'ambiguous current turns use the previous owner turn');
+    assert.equal(resolveResponseLanguage('Okay.', 'Kun je het licht controleren?', 'en'), 'en',
+      'current-turn speech language takes precedence over previous-turn fallback');
+    assert.equal(resolveResponseLanguage('Okay.', 'Sure.'), null,
+      'no language evidence must not silently select a fixed default');
+    assert.equal(resolveResponseLanguage('Good morning', 'Goedemorgen'), 'en',
+      'clear current-turn language takes precedence over the previous turn');
+    assert.equal(detectResponseLanguage('Would you check the calendar tomorrow?'), 'en');
+    assert.equal(detectResponseLanguage('Good morning'), 'en');
+    assert.equal(detectResponseLanguage('Kun je mijn agenda morgen controleren?'), 'nl');
+    assert.equal(greetingTemplate('Good morning'), 'Hello!');
+    assert.equal(greetingTemplate('Goedemorgen'), 'Hallo!');
+    assert.equal(greetingTemplate('Hey frost', 'nl'), 'Hallo!',
+      'an ambiguous current greeting uses the resolved previous-turn language');
+    assert.deepEqual(validateResponseLanguage('The lights are on.', 'en'),
+      { status: 'match', detectedLanguage: 'en' });
+    assert.deepEqual(validateResponseLanguage('De lichten zijn aan.', 'nl'),
+      { status: 'match', detectedLanguage: 'nl' });
+    assert.deepEqual(validateResponseLanguage('The lights are on.', 'nl'),
+      { status: 'mismatch', detectedLanguage: 'en' });
+    assert.deepEqual(validateResponseLanguage(
+      'Dat duurt te lang. Ik heb de beurt afgesloten; probeer het zo nog eens. That took too long.',
+      'nl',
+    ), { status: 'bilingual', detectedLanguage: null });
+    assert.equal(validateResponseLanguage('Dat duurt te lang. That took too long.', 'en').status, 'bilingual');
+    assert.equal(validateResponseLanguage('The lights are on in De Pijp.', 'en').status, 'match');
+    assert.equal(validateResponseLanguage('The source is https://example.test/de/aan.', 'en').status, 'match');
+    assert.deepEqual(validateResponseLanguage('Ready.', 'en'),
+      { status: 'uncertain', detectedLanguage: null },
+      'uncertain output is not treated as proof of a language match');
+    assert.deepEqual(validateResponseLanguage('', 'en'),
+      { status: 'uncertain', detectedLanguage: null },
+      'an empty model response is not treated as a language-neutral answer');
+    assert.deepEqual(validateResponseLanguage('The lights are on.', null),
+      { status: 'unverified', detectedLanguage: null },
+      'no owner-turn language does not create a default validation target');
+    assert.equal(await resolveConversationResponseLanguage('owner', '123e4567-e89b-42d3-a456-426614174000',
+      async (owner, conversationId, options) => {
+        assert.equal(owner, 'owner');
+        assert.equal(conversationId, '123e4567-e89b-42d3-a456-426614174000');
+        assert.deepEqual(options, { offset: 0 });
+        return { messages: [
+          { role: 'user', content: 'Is het licht aan in mijn kantoor?' },
+          { role: 'assistant', content: 'Ja.' },
+          { role: 'user', content: 'Okay.' },
+        ] };
+      }), 'nl', 'approval language comes from the last two owner turns in server-read history');
+    assert.equal(await resolveConversationResponseLanguage('owner', 'not-a-uuid', async () => {
+      throw new Error('invalid conversation must not be read');
+    }), null);
+
+    const languageSignals = {
+      en: /\b(?:this|taking|too|long|ended|the|turn|please|try|again)\b/i,
+      nl: /\b(?:deze|duurt|beurt|afgesloten|probeer|het|zo|nog|eens)\b/i,
+    };
+    const assertSingleLanguage = text => {
+      const signals = Object.entries(languageSignals).filter(([, pattern]) => pattern.test(text));
+      assert.ok(signals.length < 2, `bilingual output detected: ${text}`);
+    };
+    const englishCap = foregroundCapAnswer('en');
+    const dutchCap = foregroundCapAnswer('nl');
+    assertSingleLanguage(englishCap);
+    assertSingleLanguage(dutchCap);
+    assert.equal(foregroundCapAnswer(null), '…',
+      'missing language evidence must not silently produce a fixed-language cap message');
+    assert.throws(() => assertSingleLanguage(
+      'Dat duurt te lang. Ik heb de beurt afgesloten; probeer het zo nog eens. / That took too long, so I ended the turn; please try again.',
+    ), /bilingual output detected/);
+    assert.equal(validateResponseLanguage(
+      'Dat duurt te lang. Ik heb de beurt afgesloten; probeer het zo nog eens. / That took too long, so I ended the turn; please try again.',
+      'en',
+    ).status, 'bilingual');
+    assert.match(responseLanguageInstruction('en'), /English only.*Never mix in Dutch/s);
+    assert.match(responseLanguageInstruction('nl'), /uitsluitend in het Nederlands.*Meng er nooit Engels/s);
+    assert.match(responseLanguageFailure('en'), /English.*withheld it/);
+    assert.match(responseLanguageFailure('nl'), /Nederlands.*niet getoond/);
+    assert.equal(responseLanguageFailure(null), null,
+      'no fallback sentence is invented when no owner-turn language is known');
+    assert.match(responseLanguageUnavailable('en'), /English|complete this turn/);
+    assert.match(responseLanguageUnavailable('nl'), /deze beurt.*Probeer het opnieuw/);
+    assert.equal(responseLanguageUnavailable(null), '⚠',
+      'unknown-language errors remain language-neutral');
+    const suppressed = await httpTurnFixture({
+      prompt: 'Is het licht aan in mijn kantoor?',
+      result: { ok: true, text: 'The lights are on.' },
+    });
+    assert.match(suppressed.output, /Ik kon niet bevestigen/);
+    assert.doesNotMatch(suppressed.output, /The lights are on/);
+    assert.match(suppressed.output, /"terminalOutcome":"failed"/);
+    const uncertain = await httpTurnFixture({
+      prompt: 'What is the status?', result: { ok: true, text: 'Ready.' },
+    });
+    assert.match(uncertain.output, /Ready\./);
+    assert.match(uncertain.output, /"terminalOutcome":"success"/);
+
+    const calls = [];
+    const taskFor = (objective, dialogue = []) => ({
+      objective,
+      repository_context: { nativeAgent: {
+        origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost-mind',
+        sessionSeed: 'language-fixture', sessionKey: 'agent:frost-mind:language-fixture',
+        sessionId: 'language-session', runId: crypto.randomUUID(), envelope: { experience: 'chat' }, dialogue,
+      } },
+    });
+    const options = {
+      nativeAgentAdmission: async () => ({ ok: true }),
+      runConversation: input => {
+        calls.push(input);
+        return Promise.resolve({ ok: true, text: input.messages[0].content.startsWith('Schrijf')
+          ? 'De lichten zijn aan.' : 'The lights are on.' });
+      },
+    };
+    const holding = [];
+    const context = { onLifecycleEvent: event => holding.push(event.text) };
+    const english = await createOpenClawRuntimeAdapter({ ...options, foregroundCapMs: 10 })
+      .startNativeTurn(taskFor('Are the lights on in my office?'), context);
+    assert.equal(english.text, 'The lights are on.');
+    assert.equal(holding[0], "I'm working on it. ");
+    assert.equal(calls[0].messages[0].content, responseLanguageInstruction('en'));
+    const dutch = await createOpenClawRuntimeAdapter({ ...options, foregroundCapMs: 10 })
+      .startNativeTurn(taskFor('Okay.', [{ role: 'user', content: 'Is het licht aan in mijn kantoor?' }]), context);
+    assert.equal(dutch.text, 'De lichten zijn aan.');
+    assert.equal(holding[1], 'Ik ben ermee bezig. ');
+    assert.equal(calls[1].messages[0].content, responseLanguageInstruction('nl'));
+    const backgroundTask = taskFor('Okay.');
+    backgroundTask.repository_context.nativeAgent.executionMode = 'background';
+    backgroundTask.repository_context.nativeAgent.responseLanguage = 'nl';
+    const background = await createOpenClawRuntimeAdapter(options).startNativeTurn(backgroundTask);
+    assert.equal(background.text, 'De lichten zijn aan.');
+    assert.equal(calls[2].messages[0].content, responseLanguageInstruction('nl'));
+    const streamed = [];
+    const guarded = await createOpenClawRuntimeAdapter({
+      ...options,
+      runConversation: input => {
+        input.onLifecycleEvent({
+          type: 'runtime.answer_delta', purpose: 'interactive_chat',
+          correlationId: 'guarded-run', runtimeRunId: 'guarded-run', sequence: 1,
+          text: 'The lights are on.', replace: true,
+        });
+        return Promise.resolve({ ok: true, text: 'The lights are on.', nativeSubmission: { state: 'terminal' } });
+      },
+    }).startNativeTurn(taskFor('Is het licht aan in mijn kantoor?'), {
+      onLifecycleEvent: event => streamed.push(event),
+    });
+    assert.equal(guarded.ok, false);
+    assert.equal(guarded.responseLanguageValidation, 'mismatch');
+    assert.equal(guarded.text, responseLanguageFailure('nl'));
+    assert.deepEqual(streamed.map(event => event.text),
+      ['Ik ben ermee bezig. ', responseLanguageFailure('nl')],
+      'the mismatched model delta is withheld and replaced with a localized explanation');
+  });
+
   await check('foreground cap telemetry reports bounded route and input class with actual deadlines', async () => {
     const records = [];
     const originalLog = console.log;
@@ -4664,13 +4843,14 @@ async function httpTurnFixture(options = {}) {
       sessionSeed: 'fixture', sessionKey: 'agent:frost-mind:fixture', sessionId: 'session',
       runId, envelope: { experience: 'chat' },
     } } };
-    let aborted = 0;
+    let calls = 0;
+    const lifecycle = [];
     const common = {
       nativeAgentAdmission: async () => ({ ok: true }),
-      runConversation: ({ signal }) => {
-        Date.now = originalNow;
-        signal.addEventListener('abort', () => { aborted++; }, { once: true });
-        return new Promise(() => {});
+      runConversation: async () => {
+        calls++;
+        await new Promise(resolve => setTimeout(resolve, 30));
+        return { ok: true, text: 'completed in the single original run' };
       },
     };
     try {
@@ -4678,54 +4858,18 @@ async function httpTurnFixture(options = {}) {
         if (prefix === '[Frost] latency') records.push(JSON.parse(payload));
       };
       const configured = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 15 })
-        .startNativeTurn(task);
-      assert.strictEqual(configured.nativeOutcome.evidenceSource, 'foreground-cap');
-      assert.deepStrictEqual(records[0], { clock: 'server', unit: 'ms', turn: runId, model: null,
-        event: 'foreground_cap', route: 'native_chat', transcriptClass: 'short',
-        capMs: 15, capBasis: 'configured', elapsedMs: records[0].elapsedMs });
-      assert(records[0].elapsedMs >= 10);
-
-      const now = originalNow();
-      Date.now = () => now;
-      const recall = createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 100,
-        keeperChatContext: async () => {
-          Date.now = () => now + require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS - 20;
-          return { status: 'injected', context: 'private recall context' };
-        },
-      });
-      const recalled = await recall.startNativeTurn({ ...task, objective: 'remember private content' });
-      assert.strictEqual(recalled.nativeOutcome.evidenceSource, 'foreground-cap');
-      assert.strictEqual(records[1].route, 'native_chat_recall');
-      assert.strictEqual(records[1].capBasis, 'recall_deadline');
-      assert.strictEqual(records[1].capMs, 20);
-      assert(records[1].elapsedMs >= 15);
-
-      const other = { ...task, objective: 'private'.repeat(30), repository_context: {
-        nativeAgent: { ...task.repository_context.nativeAgent, runId: 'private invalid run id',
-          envelope: { experience: 'agent' } },
-      } };
-      await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5 }).startNativeTurn(other);
-      assert.strictEqual(records[2].route, 'native_other');
-      assert.strictEqual(records[2].transcriptClass, 'long');
-      assert.strictEqual(records[2].turn, null);
-      assert.strictEqual(records[2].capMs, 5);
-      assert.strictEqual(aborted, 3);
-      assert.doesNotMatch(JSON.stringify(records), /private|remember/);
-
-      const abortWinner = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 0.5,
-        runConversation: ({ signal }) => new Promise(resolve => {
-          signal.addEventListener('abort', () => resolve({ ok: false, reason: 'aborted' }), { once: true });
-        }),
-      }).startNativeTurn({ ...task, objective: ' ' });
-      assert.strictEqual(abortWinner.reason, 'aborted');
-      assert.strictEqual(records[3].transcriptClass, 'empty');
-      assert.strictEqual(records[3].capMs, 1);
-      assert.strictEqual(records[3].capBasis, 'configured');
-
-      const completed = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5,
-        runConversation: async () => ({ ok: true, text: 'completed' }) }).startNativeTurn(task);
-      assert.strictEqual(completed.text, 'completed');
-      assert.strictEqual(records.length, 4);
+        .startNativeTurn(task, {
+          onLifecycleEvent: async event => lifecycle.push(event),
+        });
+      assert.strictEqual(calls, 1, 'foreground holding does not replay the turn');
+      assert.strictEqual(configured.text, 'completed in the single original run');
+      assert(lifecycle.some(event => event.type === 'runtime.answer_delta'
+        && /working|…|ermee bezig/i.test(event.text)),
+        'holding text is emitted immediately in the original lifecycle');
+      assert(records.some(record => record.event === 'holding_to_native_final'
+        && record.status === 'delivered'
+        && record.boundaryKind === 'native_promise_resolution'));
+      assert.doesNotMatch(JSON.stringify(records), /foreground_cap|Dat duurt te lang|try again/i);
     } finally {
       Date.now = originalNow;
       console.log = originalLog;
@@ -4754,11 +4898,20 @@ async function httpTurnFixture(options = {}) {
         search: async () => { searchCalls++; return { engine: 'pgvector', retrieval: 'semantic', results: rows }; },
       }),
       weatherFastPath: async text => { weatherCalls++; return text === 'weather now' ? { text: 'Weather unavailable.' } : null; },
-      runConversation: async options => { calls++; return { ok: true, text: options.keeperContext ? 'Synthesized' : 'Native' }; },
+      runConversation: async options => {
+        calls++;
+        const objective = options.messages.at(-1).content;
+        return {
+          ok: true,
+          text: options.keeperContext
+            ? 'The synthesized reply is ready.'
+            : objective.startsWith('Wat ') ? 'Het native antwoord is klaar.' : 'The native reply is ready.',
+        };
+      },
     });
     const task = taskFor('frost');
     const answer = await adapter.startNativeTurn(task);
-    assert.strictEqual(answer.text, 'Volgens Keeper: "The office is painted blue."');
+    assert.strictEqual(answer.text, 'According to Keeper: "The office is painted blue."');
     assert.strictEqual(answer.answerSource, 'keeper-recall-template');
     assert.strictEqual(answer.nativeSubmission.state, 'not_submitted');
     assert.strictEqual(calls, 0);
@@ -4767,24 +4920,24 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(weather.answerSource, 'weather-fast-path');
     assert.strictEqual(calls, 0);
     for (const [objective, expected] of [['Hey Frost, what do you remember about Maple Office, please?',
-      'Volgens Keeper: "The office is painted blue."'], ['weather now', 'Weather unavailable.'],
-    ['Hey Frost, turn on the light', 'Native']]) {
+      'According to Keeper: "The office is painted blue."'], ['weather now', 'Weather unavailable.'],
+    ['Hey Frost, turn on the light', 'The native reply is ready.']]) {
       const answer = await adapter.startNativeTurn({ ...taskFor('frost'), objective });
       assert.strictEqual(answer.text, expected, objective);
     }
     assert.strictEqual(calls, 1, 'only a turn without an eligible direct answer enters the native session');
     rows = [{ ...planted, similarity: 0.6 }];
-    assert.strictEqual((await adapter.startNativeTurn(taskFor('frost-mind'))).text, 'Synthesized');
+    assert.strictEqual((await adapter.startNativeTurn(taskFor('frost-mind'))).text, 'The synthesized reply is ready.');
     assert.strictEqual(calls, 2);
     rows = [{ ...planted, similarity: 0.3 }];
     const empty = await adapter.startNativeTurn(taskFor('frost-mind'));
-    assert.strictEqual(empty.text, "I don't know");
+    assert.strictEqual(empty.text, "I don't know.");
     assert.strictEqual(empty.answerSource, 'keeper-recall-unknown');
     assert.strictEqual(calls, 2);
     const unavailable = await createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
     }).startNativeTurn(taskFor('frost-mind'));
-    assert.strictEqual(unavailable.text, "I don't know");
+    assert.strictEqual(unavailable.text, "I don't know.");
     assert.strictEqual(unavailable.answerSource, 'keeper-recall-unavailable');
     const priorSearch = searchCalls;
     const priorWeather = weatherCalls;
@@ -4863,7 +5016,14 @@ async function httpTurnFixture(options = {}) {
         settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
         now: () => new Date('2026-09-30T22:00:00Z'),
       }),
-      runConversation: async () => { models++; return { ok: true, text: 'Native' }; },
+      runConversation: async input => {
+        models++;
+        const objective = input.messages.at(-1).content;
+        return {
+          ok: true,
+          text: objective.startsWith('Wat ') ? 'Het native antwoord is klaar.' : 'The native test response is ready.',
+        };
+      },
     });
     const task = { objective: '', repository_context: { nativeAgent: {
       origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost-mind',
@@ -4890,13 +5050,14 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(models, 0);
     const householdCallsBeforeCalendar = householdCalls.length;
     for (const objective of ["What's on my calendar tomorrow?", 'Wat staat er morgen in mijn agenda?']) {
-      assert.strictEqual((await adapter.startNativeTurn({ ...task, objective })).text, 'Native');
+      const response = (await adapter.startNativeTurn({ ...task, objective })).text;
+      assert.match(response, objective.startsWith('Wat ') ? /Het native antwoord/ : /The native test response/);
     }
     assert.strictEqual(householdCalls.length, householdCallsBeforeCalendar,
       'calendar reads bypass the household integration and enter Frost Mind');
     assert.strictEqual(models, 2);
     const write = 'Add a meeting to my calendar tomorrow';
-    assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: write })).text, 'Native');
+    assert.match((await adapter.startNativeTurn({ ...task, objective: write })).text, /The native test response/);
     assert.strictEqual(householdCalls.at(-1), write, 'calendar writes retain the existing fast-path check');
     assert.strictEqual(models, 3);
   });
@@ -4956,7 +5117,12 @@ async function httpTurnFixture(options = {}) {
     await check(`${reason} remains a failed stream after heartbeats, never a successful 200 answer`, async () => {
       const outcome = await httpTurnFixture({ result: { ok: false, reason } });
       assert.equal(outcome.transportError, undefined, 'Parser assertions require a complete HTTP fixture response');
-      const parser = createChatStreamParser({ onDelta: () => assert.fail('failure must not emit model text') });
+      const parser = createChatStreamParser({
+        onDelta: delta => {
+          assert(/^(?:…|I'm working on it|Ik ben ermee bezig)/.test(delta),
+            'only the holding line may precede a terminal failure');
+        },
+      });
       assert.throws(() => parser.push(outcome.output), error => {
         assert.strictEqual(error.reason, reason);
         assert.strictEqual(error.provider, 'openclaw');
@@ -4975,7 +5141,7 @@ async function httpTurnFixture(options = {}) {
 
   await check('empty successful native output is not marked as a successful stream', async () => {
     const outcome = await httpTurnFixture({ result: { ok: true, text: '' } });
-    assert.match(outcome.output, /"reason":"empty_response"/);
+    assert.match(outcome.output, /The chat service is unavailable/);
     assert.match(outcome.output, /"terminalOutcome":"failed"/);
     assert.strictEqual((outcome.output.match(/"terminalOutcome"/g) || []).length, 1);
     assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
@@ -4988,7 +5154,12 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual((outcome.output.match(/"terminalOutcome"/g) || []).length, 1);
     assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     assert.doesNotMatch(outcome.output, /fixture upstream error/);
-    const parser = createChatStreamParser({ onDelta: () => assert.fail('unexpected reply') });
+    const parser = createChatStreamParser({
+      onDelta: delta => {
+        assert(/^(?:…|I'm working on it|Ik ben ermee bezig)/.test(delta),
+          'only the holding line may precede an upstream rejection');
+      },
+    });
     assert.throws(() => parser.push(outcome.output), error => error.reason === 'upstream_error');
   });
 

@@ -11,7 +11,7 @@ const { createChatHistoryRepository } = require('../migrate/chatHistoryRepositor
 const { createChatHistoryRouter } = require('../lib/chatHistoryRouter');
 const { createNativeConversations } = require('../lib/nativeConversations');
 const {
-  nativeAgentContext, nativeConversationBinding, validNativeBinding, ORIGIN,
+  nativeAgentContext, nativeConversationBinding, validNativeBinding, ORIGIN, TRUSTED_TURN_LANGUAGE,
 } = require('../lib/nativeAgentMode');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
@@ -212,6 +212,19 @@ async function backend() {
     assert.equal(ctx.context.nativeAgent.agentId, 'main');
     assert.equal(ctx.context.nativeAgent.sessionKey, oldKey);
     assert.equal(ctx.context.nativeAgent.sessionId, rows[0].sessionId);
+    const languageInput = { turnId: crypto.randomUUID(), conversationId: old.id,
+      objective: 'Okay.', mode: 'native-task', experience: 'chat' };
+    const untrustedLanguage = await nativeAgentContext({ ...languageInput, responseLanguage: 'nl' },
+      'alice', repository.getMetadata);
+    assert.equal(untrustedLanguage.context.nativeAgent.responseLanguage, undefined);
+    const trustedLanguage = await nativeAgentContext({ ...languageInput, [TRUSTED_TURN_LANGUAGE]: 'nl' },
+      'alice', repository.getMetadata);
+    assert.equal(trustedLanguage.context.nativeAgent.responseLanguage, 'nl');
+    assert.notEqual(trustedLanguage.context.nativeAgent.requestHash,
+      untrustedLanguage.context.nativeAgent.requestHash);
+    const invalidLanguage = await nativeAgentContext({ ...languageInput, [TRUSTED_TURN_LANGUAGE]: 'fr' },
+      'alice', repository.getMetadata);
+    assert.equal(invalidLanguage.status, 400);
     const beforeUnauthorized = calls.length;
     await assert.rejects(service.get('bob', old.id), error => error.status === 404);
     assert.equal(calls.length, beforeUnauthorized, 'Foreign local handles cannot trigger native RPC reads');

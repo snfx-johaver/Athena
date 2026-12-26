@@ -18,6 +18,13 @@ const {
 
 let passed = 0;
 let failed = 0;
+let suiteCompleted = false;
+process.on('beforeExit', () => {
+  if (!suiteCompleted) {
+    console.error('Agent fabric suite exited before its completion summary');
+    process.exitCode = 1;
+  }
+});
 
 async function check(name, fn) {
   try {
@@ -323,6 +330,36 @@ function memoryRepository() {
 (async () => {
   console.log('Agent fabric\n');
 
+  await check('native adapter receives timing only for measured foreground work', async () => {
+    const crypto = require('node:crypto');
+    const repository = memoryRepository();
+    const starts = [];
+    const service = createAgentFabric({
+      repository,
+      readConversation: async () => ({ mode: 'agent' }),
+      adapters: new Map([['openclaw', {
+        capabilities: {},
+        admitNativeTurn: async () => ({ ok: true }),
+        startNativeTurn: async (task, context) => {
+          starts.push({ id: task.id, timestamp: context.requestStartedAtMs });
+          return { ok: true, text: 'Done' };
+        },
+      }]]),
+    });
+    service.setDispatcher({ async enqueue(id) { await service.executeTask(id); } });
+    for (const [mode, experience] of [['native-agent', 'chat'], ['native-task', 'agent']]) {
+      const result = await service.createTask({
+        mode, experience, runtimeId: 'openclaw', objective: 'Read only',
+        conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(),
+      }, 'alice');
+      assert.equal(result.ok, true);
+      assert.equal(starts.at(-1)?.id, result.task.id, 'native adapter was actually invoked');
+    }
+    assert.equal(starts.length, 2);
+    assert(Number.isFinite(starts[0].timestamp));
+    assert.equal(starts[1].timestamp, undefined);
+  });
+
   await check('retired split task IDs are admitted only as canonical Frost tasks', async () => {
     const repository = memoryRepository();
     const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {
@@ -352,7 +389,7 @@ function memoryRepository() {
           sequence: 1, text: 'private answer', replace: true });
         options.onNativeRequest({ runtimeRunId: crypto.randomUUID() });
         await options.onLifecycleEvent(delta(crypto.randomUUID()));
-        if (options.messages[0].content === 'failure') {
+        if (options.messages.find(message => message.role === 'user')?.content === 'failure') {
           return { ok: false, code: 'native_timeout', protocol: 'openclaw-chat-v1',
             nativeSubmission: { runId: crypto.randomUUID(), state: 'submission_unknown' },
             nativeTimings: { providerProcessingMs: 999 } };
@@ -420,7 +457,10 @@ function memoryRepository() {
     assert.equal(failure.nativeRequestAtMs, null);
     assert.equal(failure.modelMetrics, 'unavailable');
     assert.equal(failure.nativeTimings, null);
-    assert.equal(delivered.length, 2, 'foreign deltas are not delivered, including on the fourth turn');
+    assert.equal(delivered.filter(event => !event.metadata.holding).length, 2,
+      'foreign deltas are not delivered, including on the fourth turn');
+    assert.equal(delivered.filter(event => event.metadata.holding).length, 3,
+      'holding messages are delivered but do not count as first answers');
     assert(!JSON.stringify(summaries).includes('private'));
   });
 
@@ -1528,7 +1568,7 @@ function memoryRepository() {
     const task = await service.readTask(created.task.id, 'alice');
     assert.equal(modelCalls, 0);
     assert.equal(task.status, 'completed');
-    assert.equal(task.result_summary, 'Volgens Keeper: "The office is painted blue."');
+    assert.equal(task.result_summary, 'According to Keeper: "The office is painted blue."');
     assert.equal(task.repository_context.answerSource, 'keeper-recall-template');
     assert.deepEqual(persistedAnswers, [['alice', conversationId]]);
     assert.ok(repository.events.some(event => event.event_type === 'task.template_answer'));
@@ -5342,6 +5382,7 @@ function memoryRepository() {
     }
   });
 
+  suiteCompleted = true;
   if (failed) {
     console.error(`\n${failed} failed, ${passed} passed`);
     process.exit(1);

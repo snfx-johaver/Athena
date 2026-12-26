@@ -67,6 +67,11 @@ function chatHandler(run, id) {
     mcpContentChunk: text => `data: ${JSON.stringify({ text })}\n\n`,
     runOpenclawConversation: run,
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+    resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
+    handoverHoldingAnswer: require('../lib/responseLanguage').handoverHoldingAnswer,
+    responseLanguageFailure: require('../lib/responseLanguage').responseLanguageFailure,
+    responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
+    validateResponseLanguage: require('../lib/responseLanguage').validateResponseLanguage,
     classifyTurn: require('../lib/turnRouter').classifyTurn,
     handleFastPath: async () => null,
     logger: { warn() {}, info() {} },
@@ -122,9 +127,12 @@ async function main() {
 
     const runId = crypto.randomUUID();
     const calls = [];
+    const answer = text.startsWith('Hoi')
+      ? 'Ik begrijp je vraag en help je graag.'
+      : 'Your question is ready, please continue.';
     const handler = chatHandler(async input => {
       calls.push(input);
-      return { ok: true, text: 'One native answer' };
+      return { ok: true, text: answer };
     }, runId);
     const res = response();
     await handler({ sessionID: 'fixture-session',
@@ -133,7 +141,7 @@ async function main() {
     assert.equal(calls[0].reservedRunId, runId);
     assert.equal(calls[0].sessionId, `fixture-session:voice:${runId}`);
     assert.equal(calls[0].messages.at(-1).content, text);
-    assert.equal(res.frames.filter(frame => frame.includes('One native answer')).length, 1);
+    assert.equal(res.frames.filter(frame => frame.includes(answer)).length, 1);
     assert.equal(res.frames.filter(frame => frame.includes('[DONE]')).length, 1);
   }
 
