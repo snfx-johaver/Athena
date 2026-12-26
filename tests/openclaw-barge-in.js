@@ -20,6 +20,7 @@ try {
   }
   fs.writeFileSync(path.join(tempDir, 'run.mjs'), `
     import assert from 'node:assert';
+    import { createRequire } from 'node:module';
     import { VoiceController } from './VoiceController.js';
     import { VOICE_CONFIG } from './config.js';
     import { isMeasuredRoomFloor } from './voiceTranscript.js';
@@ -1391,7 +1392,13 @@ try {
       }
     }
 
-    for (const stage of ['delivery', 'chat']) {
+    const require = createRequire(import.meta.url);
+    window.SNFXResponseLanguage = require(${JSON.stringify(path.join(root, 'public', 'js', 'response-language.js'))});
+    window.SNFXChatFailure = require(${JSON.stringify(path.join(root, 'public', 'js', 'chat-failure.js'))});
+    for (const [transcript, expected] of [
+      ['Show the requested view.', "Sorry, I couldn't reach the server. Check your connection and try again."],
+      ['Laat de gevraagde weergave zien.', 'De server is niet bereikbaar. Controleer je verbinding.'],
+    ]) for (const stage of ['delivery', 'chat']) {
       const failures = [];
       let modelCalls = 0;
       const downstream = new VoiceController({}, {
@@ -1403,7 +1410,7 @@ try {
       downstream.resumeListening = () => {};
       downstream._blobToBase64 = async () => '';
       downstream._fetchWithRetry = async () => ({
-        ok: true, json: async () => ({ text: 'Show the requested view.' }),
+        ok: true, json: async () => ({ text: transcript }),
       });
       downstream._doChat = async () => {
         modelCalls++;
@@ -1411,7 +1418,7 @@ try {
         throw new Error('Native chat unavailable');
       };
       await downstream._transcribeAudio(new Blob([new Uint8Array(6000)]));
-      assert.deepStrictEqual(failures, ['Sorry, the chat request failed.'],
+      assert.deepStrictEqual(failures, [expected],
         'successful STT followed by delivery/chat failure must not report a transcription failure');
       assert.strictEqual(modelCalls, stage === 'chat' ? 1 : 0);
       assert.strictEqual(downstream.isTranscribing, false);
