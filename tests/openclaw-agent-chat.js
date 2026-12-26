@@ -394,6 +394,7 @@ async function httpTurnFixture(options = {}) {
   const timingLogs = [];
   const finished = new Promise(resolve => { settled = resolve; });
   const dependencies = {
+    ...(options.responseLanguage ? { resolveResponseLanguage: () => options.responseLanguage } : {}),
     crypto,
     DIRECT_CHAT_TIMEOUT_MS: 60000,
     KEEPER_RECALL_TURN_TIMEOUT_MS: options.keeperRecallTurnTimeoutMs
@@ -496,6 +497,7 @@ async function httpTurnFixture(options = {}) {
         status = response.statusCode;
         response.on('data', chunk => {
           output += chunk.toString();
+          options.onData?.(chunk.toString());
           if (options.disconnect) request.destroy(new Error('fixture client left'));
         });
         response.on('end', resolve);
@@ -4441,17 +4443,22 @@ async function httpTurnFixture(options = {}) {
     });
     const handleFastPath = createFastPathHandler({
       calendarFastPath,
-      weatherFastPath: createWeatherFastPath({ loadForecast: () => weatherCache.read(), logger }),
+      weatherFastPath: createWeatherFastPath({ loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
+        ? weatherCache.readWhenReady(signal, onWaiting) : weatherCache.read(), logger }),
     });
     try {
-      for (const prompt of ["What's on my calendar tomorrow?", "What's the weather?"]) {
-        const cold = await httpTurnFixture({ prompt, handleFastPath });
-        assert.equal(cold.calls.length, 0);
-        assert.match(cold.output, prompt.includes('calendar') ? /still checking/i : /cannot check/i);
-      }
+      const coldCalendar = httpTurnFixture({ prompt: "What's on my calendar tomorrow?", handleFastPath });
+      await new Promise(resolve => setImmediate(resolve));
       calendarReady({ text: 'Tomorrow: 1 event.' });
+      const cold = await coldCalendar;
+      assert.equal(cold.calls.length, 0);
+      assert.match(cold.output, /Tomorrow: 1 event/);
+      const coldWeather = httpTurnFixture({ prompt: "What's the weather?", handleFastPath });
       weatherReady({ enabled: true, location: 'Fixture', current: { temperatureC: 20,
         condition: 'Clear', apparentC: 20, humidityPercent: 50, windKmh: 5 } });
+      const weather = await coldWeather;
+      assert.equal(weather.calls.length, 0);
+      assert.match(weather.output, /Fixture/);
       await new Promise(resolve => setImmediate(resolve));
       for (const [prompt, expected] of [["What's on my calendar tomorrow?", /Tomorrow: 1 event/],
         ["What's the weather?", /Fixture/]]) {
@@ -4465,6 +4472,64 @@ async function httpTurnFixture(options = {}) {
     } finally {
       weatherCache.close();
     }
+  });
+
+  await check('cold calendar and weather streams survive an idle proxy until the original read finishes', async () => {
+    const { createFastPathHandler } = require('../lib/turnRouter');
+    const { createCalendarFastPath } = require('../lib/householdFastPath');
+    const { createWeatherFastPath, createWeatherSourceCache } = require('../lib/weather');
+    const logger = { warn() {} };
+    const resolved = { calendar: false, weather: false };
+    const holdingBeforeResolution = { calendar: false, weather: false };
+    const delay = (kind, value) => new Promise(resolve => setTimeout(() => {
+      resolved[kind] = true;
+      resolve(value);
+    }, 650));
+    const weatherCache = createWeatherSourceCache({ sourceKey: () => 'fixture', logger,
+      load: () => delay('weather', { enabled: true, location: 'Fixture', current: { temperatureC: 20,
+        condition: 'Clear', apparentC: 20, humidityPercent: 50, windKmh: 5 } }) });
+    const handleFastPath = createFastPathHandler({
+      calendarFastPath: createCalendarFastPath({ sourceKey: () => 'fixture', logger, waitMs: 1500,
+        lookup: () => delay('calendar', { text: 'Tomorrow: 1 event.' }) }),
+      weatherFastPath: createWeatherFastPath({ logger,
+        loadForecast: (signal, { onWaiting }) => weatherCache.readWhenReady(signal, onWaiting) }),
+    });
+    try {
+      const cases = [["What's on my calendar tomorrow?", /Tomorrow: 1 event/, 'calendar'],
+        ["What's the weather?", /Fixture/, 'weather']];
+      const outcomes = await Promise.all(cases.map(([prompt, , kind]) => httpTurnFixture({
+        prompt, handleFastPath, responseLanguage: 'en',
+        onData: chunk => {
+          if (chunk.includes('I am checking that now.') && !resolved[kind]) holdingBeforeResolution[kind] = true;
+        },
+      })));
+      for (const [index, [, expected, kind]] of cases.entries()) {
+        const outcome = outcomes[index];
+        assert.strictEqual(outcome.transportError, undefined);
+        assert.equal(holdingBeforeResolution[kind], true, 'holding is visible before source completion');
+        assert.match(outcome.output, /: keepalive/);
+        assert.match(outcome.output, expected);
+        assert.strictEqual(outcome.calls.length, 0);
+      }
+    } finally {
+      weatherCache.close();
+    }
+  });
+
+  await check('a fast-path failure after holding terminates the stream as failed', async () => {
+    const outcome = await httpTurnFixture({
+      prompt: "What's on my calendar tomorrow?", responseLanguage: 'en',
+      handleFastPath: async (_route, _text, { onWaiting }) => {
+        onWaiting();
+        throw new Error('PRIVATE_SOURCE_FAILURE');
+      },
+    });
+    assert.strictEqual(outcome.transportError, undefined);
+    assert.match(outcome.output, /I am checking that now/);
+    assert.match(outcome.output, /The fast response is unavailable/);
+    assert.match(outcome.output, /"terminalOutcome":"failed"/);
+    assert.doesNotMatch(outcome.output, /PRIVATE_SOURCE_FAILURE|"terminalOutcome":"success"/);
+    assert.strictEqual(outcome.calls.length, 0);
   });
 
   for (const sessionId of ['new-conversation-cookie', 'existing-conversation-cookie']) {
