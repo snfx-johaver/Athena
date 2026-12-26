@@ -28,7 +28,7 @@ import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { createApprovalReceiptView } from './approvalReceiptView.js?v=3';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=14';
-import { VoiceController } from './VoiceController.js?v=411';
+import { VoiceController } from './VoiceController.js?v=412';
 import { createEchoMonitor } from './echoMonitor.js?v=410';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=23';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
@@ -155,6 +155,34 @@ function appendDeltaToChat(panel, delta) {
 function resetAssistantDelta() {
   _currentAssistantMsg = null;
   _currentExecutionMetadata = null;
+}
+
+function setupTalkTextInput(panel, controller) {
+  const input = panel.querySelector('.frost-input');
+  const box = panel.querySelector('.frost-input-box');
+  if (!input || !box) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'frost-send-btn';
+  button.textContent = 'Talk';
+  button.setAttribute('aria-label', 'Talk');
+  button.addEventListener('click', async () => {
+    const text = input.value.trim();
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      if (await controller.recoverRealtimeText()) return;
+      if (!text) return;
+      await controller.sendRealtimeText(text);
+      if (input.value.trim() === text) input.value = '';
+    } catch (error) {
+      console.error('[Frost] Talk text could not be sent:', error);
+      controller.onError('⚠');
+    } finally {
+      button.disabled = false;
+    }
+  });
+  box.appendChild(button);
 }
 
 async function setupVoice() {
@@ -6065,6 +6093,7 @@ async function setupVoice() {
   // the controller's own callbacks invoke -- so the reference has to be a
   // mutable binding filled in here rather than the `const` read directly.
   voiceControllerRef = voiceController;
+  if (VOICE_CONFIG.OPENCLAW_BROWSER_TALK) setupTalkTextInput(panel, voiceController);
 
   function stopLegacyTalkForNativeRoute(event) {
     if (window.SNFXNativeAgentModeEnabled === true
