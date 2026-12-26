@@ -156,27 +156,15 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     return result;
   }
   function approvalOriginMatches(origin, identity, id, revision) {
-    const text = value => typeof value === 'string' && value.length > 0 && value.length <= 1024
-      && !/[\u0000-\u001f\u007f]/.test(value);
     if (!origin || typeof origin !== 'object' || Array.isArray(origin)
+        || origin.kind !== 'calls-widget'
         || !UUID.test(origin.conversationId || '') || !identity.lifecycleRevision) return false;
     const sameRoot = root => root?.agentId === identity.agentId && root.sessionKey === identity.sessionKey
       && root.sessionId === identity.sessionId && root.lifecycleRevision === identity.lifecycleRevision;
-    if (origin.kind === 'calls-widget') {
-      return Object.keys(origin).sort().join(',') === 'callId,callRevision,conversationId,kind,requestId,root'
-        && Object.keys(origin.root || {}).sort().join(',') === 'agentId,lifecycleRevision,sessionId,sessionKey'
-        && origin.callId === id && origin.callRevision === revision && UUID.test(origin.requestId || '')
-        && sameRoot(origin.root);
-    }
-    return Object.keys(origin).sort().join(',') === 'child,conversationId,root,toolCallId'
-      && Object.keys(origin.root || {}).sort().join(',') === 'agentId,lifecycleRevision,runId,sessionId,sessionKey'
-      && Object.keys(origin.child || {}).sort().join(',') === 'agentId,lifecycleRevision,runId,sessionId,sessionKey'
-      && origin.child.agentId === identity.agentId && origin.child.sessionKey === identity.sessionKey
-      && origin.child.sessionId === identity.sessionId && origin.child.lifecycleRevision === identity.lifecycleRevision
-      && origin.child.runId === identity.runId && origin.toolCallId === identity.toolCallId
-      && UUID.test(origin.child.runId || '') && text(origin.root.runId)
-      && typeof origin.root.agentId === 'string' && origin.root.sessionKey.startsWith(`agent:${origin.root.agentId}:`)
-      && text(origin.toolCallId);
+    return Object.keys(origin).sort().join(',') === 'callId,callRevision,conversationId,kind,requestId,root'
+      && Object.keys(origin.root || {}).sort().join(',') === 'agentId,lifecycleRevision,sessionId,sessionKey'
+      && origin.callId === id && origin.callRevision === revision && UUID.test(origin.requestId || '')
+      && sameRoot(origin.root);
   }
   async function start(id, revision, identity, approvalClaim = null) {
     await assertCallCurrent(identity);
@@ -204,9 +192,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
             || approvalClaim.argsHash !== argsHash(effectArgs) || !UUID.test(approvalClaim.intentId || '')
             || typeof approvalClaim.toolCallId !== 'string' || !approvalClaim.toolCallId
             || !approvalOriginMatches(approvalClaim.origin, identity, id, revision)
-            || approvalClaim.taskId !== (approvalClaim.origin.kind === 'calls-widget' ? id : identity.runId)
-            || approvalClaim.toolCallId !== (approvalClaim.origin.kind === 'calls-widget'
-              ? approvalClaim.origin.requestId : identity.toolCallId)) {
+            || approvalClaim.taskId !== id || approvalClaim.toolCallId !== approvalClaim.origin.requestId) {
           fail('call-approval-receipt-required', 'The owner-approved call receipt could not be verified.', 409);
         }
         const effect = await effects.get(effectKeyValue);

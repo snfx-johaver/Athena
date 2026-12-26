@@ -1,14 +1,12 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';
 import { callGatewayTool } from 'openclaw/plugin-sdk/agent-harness-runtime';
-import { getSessionEntry } from 'openclaw/plugin-sdk/session-store-runtime';
 import { resolveConfiguredRealtimeVoiceProviderAsync } from 'openclaw/plugin-sdk/realtime-voice';
 import { isBlockedHostnameOrIp } from 'openclaw/plugin-sdk/ssrf-runtime';
 import requests from './request.cjs';
 import engines from './engine.cjs';
 import effectKeys from './effect-key.cjs';
 import twilioReconciliation from './twilioReconciliation.cjs';
-import { bindNexusCallTool, createNexusCallApprovalEffects, createNexusCallRunner } from './nexus-call.mjs';
 
 export const FROST_EFFECTS_BRIDGE_STATUS = 'runtime-http-postgresql';
 
@@ -298,7 +296,7 @@ export default definePluginEntry({
           requests.fail('invalid-call-operation', 'Choose a supported call operation.');
         }
         if (params.operation === 'start' && (!params.approvalClaim || typeof params.approvalClaim !== 'object'
-            || Array.isArray(params.approvalClaim))) {
+            || Array.isArray(params.approvalClaim) || params.approvalClaim.origin?.kind !== 'calls-widget')) {
           requests.fail('call-approval-receipt-required', 'The owner-approved call receipt is required.', 409);
         }
         await checkIdentity(params.identity || {});
@@ -321,12 +319,13 @@ export default definePluginEntry({
         options.respond(false, undefined, { code: 'UNAVAILABLE', message: error.code || 'native-call-unavailable' });
       }
     }, { scope: 'operator.write' });
-    api.registerTool({ contextVersion: 2, create: context => ({
-      name: 'frost_call', description: 'Prepare a reviewed telephone call in the existing Frost Calls widget, or inspect recent calls. '
+    const callTool = (context, name) => ({
+      name, description: 'Prepare a reviewed telephone call in the existing Calls widget, or inspect recent calls. '
         + 'Use only explicitly supplied/authorized profile facts. Resolve the real business and E.164 number with existing tools; '
         + 'ask for missing consequential details, not harmless conversational choices. Never invent booking dates or identity. '
-        + 'Prepare first and return the compact brief and approval boundaries. This tool cannot start a call; '
-        + 'leave the reviewed brief for the user in the Calls widget. Never retry an unconfirmed dial or bypass the lane with voice_call or CLI. '
+        + 'Prepare first and return the compact brief and approval boundaries. Briefs belong to this native conversation; '
+        + 'do not claim a brief appears in another conversation. This tool cannot start a call; '
+        + 'only the owner can start it from the Calls widget. Never retry an unconfirmed dial or bypass the lane with voice_call or CLI. '
         + requests.POLICY,
       parameters: { type: 'object', additionalProperties: false, required: ['operation'], properties: {
         operation: { type: 'string', enum: ['prepare', 'snapshot'] }, request: requests.requestSchema,
@@ -334,6 +333,9 @@ export default definePluginEntry({
       async execute(_id, input, signal) {
         signal?.throwIfAborted();
         context.assertInvocationCurrent();
+        if (name === 'nexus_call' && context.agentId !== 'nexus') {
+          requests.fail('call-owner-unavailable', 'Use an authorized NEXUS call conversation.', 409);
+        }
         if (!input || !['prepare', 'snapshot'].includes(input.operation)
             || Object.keys(input).some(key => !['operation', 'request'].includes(key))
             || input.operation === 'snapshot' && Object.hasOwn(input, 'request')) {
@@ -356,32 +358,10 @@ export default definePluginEntry({
         const receipt = { source: 'frost-calls', ...result };
         return { structuredContent: receipt, content: [{ type: 'text', text: JSON.stringify(receipt) }] };
       },
-    }) }, { optional: true, names: ['frost_call'] });
-    api.registerTool({ contextVersion: 2, create: context => bindNexusCallTool({
-      name: 'nexus_call',
-      description: 'Place one reviewed telephone call through the stock Voice Call plugin. This NEXUS-only tool '
-        + 'requires Joris to approve the exact destination, purpose and limits in Frost before any dial. '
-        + 'The approval receipt is consumed in the calls ledger before dispatch. Wait for the exact requester-session '
-        + 'report; an unconfirmed or unknown call is never retried.',
-      parameters: { type: 'object', additionalProperties: false, required: ['request'],
-        properties: { request: requests.requestSchema } },
-      async execute(input, boundContext) {
-        const signal = boundContext.abortSignal;
-        const call = async (method, params, _context, activeSignal) => {
-          activeSignal?.throwIfAborted();
-          boundContext.assertInvocationCurrent();
-          const result = await callGatewayTool(method, { timeoutMs: 60000 }, params,
-            { requireAgentRuntimeIdentity: true, signal: activeSignal });
-          activeSignal?.throwIfAborted();
-          boundContext.assertInvocationCurrent();
-          return result;
-        };
-        const runner = createNexusCallRunner({ call, effects,
-          approvals: createNexusCallApprovalEffects({ baseUrl: effectsBaseUrl, bearer: effectsBearer }),
-          getEntry: (agentId, sessionKey) => getSessionEntry({ agentId, sessionKey }) });
-        const result = await runner.run(boundContext, input.request);
-        return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
-      },
-    }, context) }, { optional: true, names: ['nexus_call'] });
+    });
+    api.registerTool({ contextVersion: 2, create: context => callTool(context, 'frost_call') },
+      { optional: true, names: ['frost_call'] });
+    api.registerTool({ contextVersion: 2, create: context => callTool(context, 'nexus_call') },
+      { optional: true, names: ['nexus_call'] });
   },
 });
