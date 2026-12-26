@@ -53,7 +53,12 @@ function group(summary, stage, category = 'home-state') {
 {
   const summary = collect([
     frost('turn_metadata', { elapsedMs: undefined }),
-    frost('native_request_dispatched', { elapsedMs: 100, model: 'MODEL_PRIVATE_SENTINEL' }),
+    frost('turn_route_stage', { version: undefined, appVersion: '5.142.0', requestToRouteMs: 45 }),
+    frost('native_request_dispatched', {
+      elapsedMs: 100,
+      routeToModelStartMs: 1300,
+      model: 'MODEL_PRIVATE_SENTINEL',
+    }),
     frost('native_provider_start', { elapsedMs: 300 }),
     frost('native_first_text_delta', { elapsedMs: 700, prompt: 'PROMPT_PRIVATE_SENTINEL' }),
     frost('final_pass', { elapsedMs: 1200, outcome: 'ok' }),
@@ -72,7 +77,79 @@ function group(summary, stage, category = 'home-state') {
     assert.equal(report.includes(secret), false, `report must omit ${secret}`);
   }
   assert.match(report, /home-state/);
-  assert.match(report, /request to route/);
+  assert.match(report, /request_to_route/);
+  assert.match(report, /Slowest measured stages[\s\S]*route_to_model_start/);
+}
+
+{
+  const delegated = (event, fields = {}) => frost(event, {
+    category: 'delegation',
+    language: 'nl',
+    ingress: 'talk',
+    ...fields,
+  });
+  const summary = collect([
+    delegated('turn_metadata'),
+    delegated('turn_route_stage', { requestToRouteMs: 24 }),
+    delegated('native_request_dispatched', { elapsedMs: 30, routeToModelStartMs: 6 }),
+    delegated('delegation_start', { callId: 'spawn-one', tool: 'sessions_spawn', status: 'started' }),
+    delegated('delegation_result', {
+      callId: 'spawn-one',
+      tool: 'sessions_spawn',
+      status: 'accepted',
+      elapsedMs: 220,
+    }),
+    delegated('delegation_start', { callId: 'spawn-two', tool: 'sessions_spawn', status: 'started' }),
+    delegated('delegation_result', {
+      callId: 'spawn-two',
+      tool: 'sessions_spawn',
+      status: 'failed',
+      elapsedMs: 400,
+    }),
+    delegated('delegation_start', { callId: 'spawn-three', tool: 'sessions_spawn', status: 'started' }),
+    delegated('delegation_result', {
+      callId: 'spawn-three',
+      tool: 'sessions_spawn',
+      status: 'result_unconfirmed',
+      elapsedMs: 300,
+    }),
+    delegated('child_completion_to_parent_final', { elapsedMs: 15, status: 'completed' }),
+    delegated('turn_route_stage', {
+      turn: 'b2d8e16c-f12a-4320-9b11-f5a0f8c1d4b2',
+      requestToRouteMs: null,
+    }),
+    delegated('native_request_dispatched', {
+      turn: 'b2d8e16c-f12a-4320-9b11-f5a0f8c1d4b2',
+      elapsedMs: 30,
+      routeToModelStartMs: null,
+    }),
+  ]);
+  const requestToRoute = group(summary, 'request_to_route', 'delegation');
+  assert.equal(requestToRoute.n, 2);
+  assert.equal(requestToRoute.unavailableN, 1);
+  assert.equal(requestToRoute.p50Ms, 24);
+  const routeToModelStart = group(summary, 'route_to_model_start', 'delegation');
+  assert.equal(routeToModelStart.n, 2);
+  assert.equal(routeToModelStart.unavailableN, 1);
+  assert.equal(routeToModelStart.p50Ms, 6);
+  assert.equal(group(summary, 'delegation_start_to_result', 'delegation').n, 3);
+  assert.equal(group(summary, 'delegation_start_to_result', 'delegation').failedN, 1);
+  assert.equal(group(summary, 'delegation_start_to_result', 'delegation').p95Ms, 400);
+  assert.equal(group(summary, 'delegation_start_to_acceptance', 'delegation').n, 1);
+  assert.equal(group(summary, 'delegation_start_to_acceptance', 'delegation').p50Ms, 220);
+  assert.equal(group(summary, 'child_completion_to_parent_final', 'delegation').p50Ms, 15);
+  assert.equal(summary.counters.ambiguousEvents, 0);
+  const report = renderReport(summary);
+  for (const secret of ['spawn-one', 'spawn-two', 'spawn-three']) {
+    assert.equal(report.includes(secret), false, `report must omit ${secret}`);
+  }
+  const uninstrumented = report.split('\n')
+    .find(line => line.startsWith('Uninstrumented boundaries:'));
+  assert.match(uninstrumented, /delegation acceptance to child completion/);
+  for (const measured of ['request to route', 'route to model start', 'delegation start to acceptance',
+    'child completion to parent final']) {
+    assert.equal(uninstrumented.includes(measured), false, `${measured} should not be listed as uninstrumented`);
+  }
 }
 
 {

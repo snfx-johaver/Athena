@@ -18,7 +18,8 @@ const FROST_EVENTS = new Set([
   'turn_metadata', 'foreground_cap', 'household_fast_path', 'native_request_dispatched',
   'native_provider_start', 'native_accepted', 'native_first_status',
   'native_first_tool', 'native_first_text_delta', 'native_terminal',
-  'native_provider_metrics', 'native_returned', 'final_pass',
+  'native_provider_metrics', 'native_returned', 'final_pass', 'turn_route_stage',
+  'delegation_start', 'delegation_result', 'child_completion_to_parent_final',
 ]);
 const EVENT_LATENCIES = new Map([
   ['native_request_dispatched', 'time_to_native_dispatch'],
@@ -105,6 +106,22 @@ function parseFrost(line) {
   if (value.elapsedMs !== undefined && value.elapsedMs !== null && elapsedMs === null) {
     return { kind: 'invalid', source: 'frost' };
   }
+  const requestToRouteMs = value.requestToRouteMs === undefined || value.requestToRouteMs === null
+    ? null : validMilliseconds(value.requestToRouteMs);
+  const routeToModelStartMs = value.routeToModelStartMs === undefined || value.routeToModelStartMs === null
+    ? null : validMilliseconds(value.routeToModelStartMs);
+  if ((value.requestToRouteMs !== undefined && value.requestToRouteMs !== null && requestToRouteMs === null)
+      || (value.routeToModelStartMs !== undefined && value.routeToModelStartMs !== null
+        && routeToModelStartMs === null)) {
+    return { kind: 'invalid', source: 'frost' };
+  }
+  const hasRouteToModelStart = Object.hasOwn(value, 'routeToModelStartMs');
+  const callId = value.callId === undefined ? null
+    : typeof value.callId === 'string' && SAFE_ID.test(value.callId) ? value.callId : null;
+  const tool = value.tool === undefined ? null
+    : typeof value.tool === 'string' && SAFE_TOOL.test(value.tool) ? value.tool : null;
+  if (['delegation_start', 'delegation_result'].includes(value.event)
+      && (!callId || !tool)) return { kind: 'invalid', source: 'frost' };
 
   const metrics = {};
   if (value.event === 'native_provider_metrics') {
@@ -118,10 +135,16 @@ function parseFrost(line) {
     context,
     event: value.event,
     elapsedMs,
+    requestToRouteMs,
+    routeToModelStartMs,
+    hasRouteToModelStart,
+    callId,
+    tool,
     outcome: ['ok', 'failed', 'timeout'].includes(value.outcome) ? value.outcome : 'unknown',
     timedOut: value.timedOut === true,
     capMs: validMilliseconds(value.capMs),
-    status: ['ok', 'error', 'timeout', 'unknown', 'handover'].includes(value.status)
+    status: ['ok', 'error', 'timeout', 'unknown', 'handover', 'accepted',
+      'failed', 'result_unconfirmed', 'started', 'completed'].includes(value.status)
       ? value.status : 'unknown',
     metrics,
   };
@@ -272,6 +295,10 @@ function nearestRank(values, percentile) {
 
 function sameEvent(left, right) {
   return left.elapsedMs === right.elapsedMs
+    && left.requestToRouteMs === right.requestToRouteMs
+    && left.routeToModelStartMs === right.routeToModelStartMs
+    && left.callId === right.callId
+    && left.tool === right.tool
     && left.outcome === right.outcome
     && left.status === right.status
     && contextKey(left.context) === contextKey(right.context)
@@ -311,14 +338,16 @@ function summarize(records, counters = {}) {
         events = new Map();
         turnEvents.set(record.context.turn, events);
       }
-      if (events.has(record.event)) {
-        const prior = events.get(record.event);
+      const eventKey = ['delegation_start', 'delegation_result'].includes(record.event)
+        ? `${record.event}:${record.callId}` : record.event;
+      if (events.has(eventKey)) {
+        const prior = events.get(eventKey);
         if (prior && sameEvent(prior, record)) duplicateRecords++;
         else {
-          events.set(record.event, null);
+          events.set(eventKey, null);
           ambiguousEvents++;
         }
-      } else events.set(record.event, record);
+      } else events.set(eventKey, record);
     } else if (record.kind === 'mcp' && record.context.turn) {
       const context = turnContexts.get(record.context.turn);
       if (!context) turnContexts.set(record.context.turn, record.context);
@@ -438,8 +467,34 @@ function summarize(records, counters = {}) {
 
 function addFrostObservations(groups, record) {
   const { context, event, elapsedMs } = record;
-  if (EVENT_LATENCIES.has(event)) {
+  if (event === 'turn_route_stage') {
+    addObservation(groups, context, 'request_to_route', 'latency', {
+      durationMs: record.requestToRouteMs,
+    });
+  } else if (event === 'native_request_dispatched') {
     addObservation(groups, context, EVENT_LATENCIES.get(event), 'latency', { durationMs: elapsedMs });
+    if (record.hasRouteToModelStart) {
+      addObservation(groups, context, 'route_to_model_start', 'latency', {
+        durationMs: record.routeToModelStartMs,
+      });
+    }
+  } else if (EVENT_LATENCIES.has(event)) {
+    addObservation(groups, context, EVENT_LATENCIES.get(event), 'latency', { durationMs: elapsedMs });
+  } else if (event === 'delegation_result') {
+    const status = record.status === 'failed' ? 'failed' : 'ok';
+    addObservation(groups, context, 'delegation_start_to_result', 'duration', {
+      durationMs: elapsedMs, status,
+    });
+    if (record.status === 'accepted') {
+      addObservation(groups, context, 'delegation_start_to_acceptance', 'duration', {
+        durationMs: elapsedMs,
+      });
+    }
+  } else if (event === 'child_completion_to_parent_final') {
+    addObservation(groups, context, 'child_completion_to_parent_final', 'duration', {
+      durationMs: elapsedMs,
+      status: record.status === 'failed' ? 'failed' : record.status === 'completed' ? 'ok' : 'unknown',
+    });
   } else if (event === 'native_returned') {
     addObservation(groups, context, 'native_conversation_to_return', 'latency', {
       durationMs: elapsedMs,
@@ -507,9 +562,9 @@ function renderReport(summary) {
       + `| ${formatBudgets(group.budgets)} | ${formatMs(group.p50Ms)} | ${formatMs(group.p95Ms)} `
       + `| ${formatCounts(group.censorBounds)} |`);
   }
-  const slow = groups.filter(group => group.measure === 'duration' && group.p95Ms !== null)
+  const slow = groups.filter(group => group.p95Ms !== null)
     .sort((a, b) => b.p95Ms - a.p95Ms || b.n - a.n).slice(0, 3);
-  lines.push('', '## Slowest measured duration stages');
+  lines.push('', '## Slowest measured stages');
   if (!slow.length) lines.push('', 'No completed stage-duration observations were available to rank.');
   else {
     lines.push('', '| Rank | Category | Language | Ingress | Stage / tool | n | p95 ms | Censored |',
@@ -532,7 +587,7 @@ function renderReport(summary) {
     '', '## Frost event coverage', '',
     '| Event | Records |', '|---|---:|');
   for (const { event, count } of summary.eventCoverage) lines.push(`| ${event} | ${count} |`);
-  lines.push('', 'Uninstrumented boundaries: request to route; route to model start; delegation start to acceptance; child completion to parent final; and handover to delivery in the same chat/Talk. `sessions_spawn` measures only the tool call, not child completion. No percentiles are reported for these boundaries.',
+  lines.push('', 'Uninstrumented boundaries: delegation acceptance to child completion; handover to report/delivery in the same chat/Talk (the emitter schema is pending revision verification). `sessions_spawn` measures start to tool result/acceptance, not child execution time. No percentiles are reported for these boundaries.',
     '', 'Raw prompts, replies, tool call IDs, arguments, results, model names and other unapproved fields are omitted.');
   return lines.join('\n');
 }
