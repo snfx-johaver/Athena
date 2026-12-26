@@ -50,10 +50,36 @@ function fake(entities, states = {}) {
     const run = createHouseholdFastPath(f.options);
     assert.match((await run('Are the lights on in my office')).text, /Office Light is on/);
     assert.match((await run('Is het licht aan in mijn kantoor')).text, /staat aan/);
+    assert.match((await run('Zijn de lampen aan in mijn kantoor')).text, /staat aan/);
+    assert.match((await run('Are the lights on in my offkce')).text, /Office Light is on/);
+    assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'),
+      'interrogative reads, including typo correction, never change devices');
     assert.match((await run('Are the switches on in my office')).text, /Office Fan is off/);
     assert.match((await run('Are the covers open in my office')).text, /Office Blinds is open/);
     assert.match((await run('Is the office door locked')).text, /Office Door is locked/);
     assert.match((await run('What is the office humidity sensor level')).text, /Office Humidity is 43/);
+  });
+
+  await check('read-only admission never dispatches household effects for questions or commands', async () => {
+    const f = fake([{ entity_id: 'light.office', friendly_name: 'Office Light' }], {
+      'light.office': { entity_id: 'light.office', state: 'on' },
+    });
+    const run = createHouseholdFastPath(f.options);
+    for (const phrase of ['Are the lights on in my office?', 'Are the lights on in my offkce?',
+      'Zijn de lampen aan in mijn kantoor?', 'Staat het licht aan in het kantoor?']) {
+      const result = await run(phrase, { readOnly: true });
+      assert.equal(result?.action, 'state', phrase);
+    }
+    for (const phrase of ['Are the lights on or off in my office?',
+      'Zijn de lampen aan of uit in mijn kantoor?']) {
+      const result = await run(phrase, { readOnly: true });
+      assert.ok(result === null || result.action === 'state', phrase);
+    }
+    for (const phrase of ['Turn the lights on in my office',
+      'Zet de lampen aan in mijn kantoor', 'Turn the lights on in my offkce']) {
+      assert.equal(await run(phrase, { readOnly: true }), null, phrase);
+    }
+    assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
   });
 
   await check('filler variants keep the original intent and entity identity', () => {

@@ -508,7 +508,7 @@ const weatherFastPath = createWeatherFastPath({
   timeoutMs: 9000, logger,
 });
 const clockFastPath = createClockFastPath({ settings: () => readJSON('settings.json') });
-const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath, clockFastPath });
+const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath, clockFastPath, householdFastPath });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   backgroundTasksEnabled: () => isBackgroundTasksEnabled(readJSON('settings.json'), process.env),
@@ -10849,7 +10849,7 @@ initData().then(async () => {
           }
           const homeIntent = !turn.taskId && !fastReply?.text ? parseIntent(text) : null;
           if (homeIntent?.kind !== 'calendar' && homeIntent?.action === 'state') {
-            fastReply = await householdFastPath(text, { signal: turn.signal, language: responseLanguage });
+            fastReply = await householdFastPath(text, { signal: turn.signal, language: responseLanguage, readOnly: true });
           }
           const routedAgentId = fastReply?.text ? 'fast-path' : 'frost';
           console.log('[Frost] realtime turn route', JSON.stringify({
