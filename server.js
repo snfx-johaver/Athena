@@ -1822,6 +1822,7 @@ function frostInteractiveAuth(req, res, next) {
   // through browser session/CSRF middleware before their own guards run.
   const machineRoute = req.method === 'POST' && (
     req.path === '/boards'
+    || req.path === '/boards/create-only'
     || req.path === '/knowledge/documents'
     || req.path === '/knowledge/search'
     || req.path === '/knowledge/get'
@@ -2596,19 +2597,32 @@ app.use('/api/boards', require('./lib/boardFrameworkRouter').createBoardFramewor
 }));
 
 // Ingest — bearer token only, no session, no CSRF (machine-to-machine).
-app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req, res) => {
+app.post(['/api/frost/boards', '/api/frost/boards/create-only'], frostIngestLimiter, requireFrostToken, async (req, res) => {
   try {
+    if (req.path.replace(/\/+$/, '').toLowerCase() === '/api/frost/boards/create-only') {
+      return res.status(503).json({ error: 'Create-only publication requires an authenticated owner approval and current-run admission at the write boundary' });
+    }
     const payload = req.body || {};
     if (Object.hasOwn(payload, 'validate_only') && typeof payload.validate_only !== 'boolean') {
       return res.status(400).json({ error: 'validate_only must be a boolean' });
     }
+    if (Object.hasOwn(payload, 'create_only') && typeof payload.create_only !== 'boolean') {
+      return res.status(400).json({ error: 'create_only must be a boolean' });
+    }
     const validateOnly = payload.validate_only === true;
+    const createOnly = payload.create_only === true;
+    if (createOnly !== (req.path === '/api/frost/boards/create-only')) {
+      return res.status(400).json({ error: 'create_only requires the dedicated create-only endpoint' });
+    }
     const incoming = Array.isArray(payload) ? payload
       : Array.isArray(payload.boards) ? payload.boards
       : [payload];
 
     if (!incoming.length) return res.status(400).json({ error: 'No boards supplied' });
     if (incoming.length > 100) return res.status(413).json({ error: 'Too many boards in one push (max 100)' });
+    if (createOnly && (validateOnly || incoming.length !== 1)) {
+      return res.status(400).json({ error: 'create_only requires exactly one board and cannot be combined with validate_only' });
+    }
 
     const agents = await dal.frost.agents({ includeHidden: true });
     const knownTabKeys = new Set([
@@ -2641,7 +2655,11 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
           content_hash: boardContentHash(board), action: 'validated' });
         continue;
       }
-      const saved = await dal.frost.upsertBoard(board);
+      const saved = await dal.frost.upsertBoard(board, { createOnly });
+      if (!saved) {
+        errors.push({ slug: board.slug, code: 'board_exists', error: 'Board already exists; no publication was made' });
+        continue;
+      }
       const echoReceipt = receiptPlan ? await echoReceipts.finish(receiptPlan, saved) : null;
       try {
         await syncFrostBoardEmbedding(saved.slug);
@@ -2677,7 +2695,9 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
       accepted: results.length, rejected: errors.length, slugs: results.map(r => r.slug),
     }, req.ip);
 
-    res.json({ success: true, accepted: results.length, rejected: errors.length, results, errors });
+    res.json({ success: createOnly ? errors.length === 0 : true,
+      ...(createOnly ? { create_only: true } : {}),
+      accepted: results.length, rejected: errors.length, results, errors });
   } catch (err) {
     logger.error('app', 'Frost ingest failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Ingest failed' });

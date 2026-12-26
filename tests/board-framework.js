@@ -44,6 +44,33 @@ async function main() {
   const db = new PGlite({ extensions: { uuid_ossp } });
   let http;
   try {
+    await check('create-only publication atomically refuses existing and competing boards', async () => {
+      const fresh = new PGlite({ extensions: { uuid_ossp } });
+      try {
+        await fresh.exec(schema);
+        const store = storeFor(fresh);
+        const board = { slug: 'fixture-create-only', agentKey: 'grid', title: 'Original',
+          bodyMd: 'First publication', visibility: 'private' };
+        const [first, second] = await Promise.all([
+          store.upsertBoard(board, { createOnly: true }),
+          store.upsertBoard({ ...board, title: 'Competitor', bodyMd: 'Must not replace' }, { createOnly: true }),
+        ]);
+        assert.equal([first, second].filter(Boolean).length, 1);
+        const before = (await fresh.query('SELECT * FROM frost_boards WHERE slug = $1', [board.slug])).rows[0];
+        const snapshots = (await fresh.query('SELECT count(*)::int AS count FROM athena_board_publications WHERE board_slug = $1',
+          [board.slug])).rows[0].count;
+        assert.equal(await store.upsertBoard({ ...board, bodyMd: 'Collision' }, { createOnly: true }), null);
+        assert.deepEqual((await fresh.query('SELECT * FROM frost_boards WHERE slug = $1', [board.slug])).rows[0], before);
+        assert.equal((await fresh.query('SELECT count(*)::int AS count FROM athena_board_publications WHERE board_slug = $1',
+          [board.slug])).rows[0].count, snapshots);
+        const updated = await store.upsertBoard({ ...board, bodyMd: 'Ordinary update' });
+        assert.equal(updated.inserted, false);
+        assert.equal((await fresh.query('SELECT body_md FROM frost_boards WHERE slug = $1', [board.slug])).rows[0].body_md,
+          'Ordinary update');
+      } finally {
+        await fresh.close();
+      }
+    });
     await check('fresh ATHENA is empty on first boot and restart', async () => {
       const fresh = new PGlite({ extensions: { uuid_ossp } });
       try {

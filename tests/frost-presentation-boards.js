@@ -65,7 +65,11 @@ function mountActualRoutes(app, store, keys, token, requireAuth) {
   app.use('/api/frost/presentation', createFrostPresentationRouter({
     requireToken: requirePublisher, readEnabledWidgets: async () => [], writeLimiter,
   }));
-  const begin = serverSource.indexOf("app.post('/api/frost/boards',");
+  const interactiveAuth = new Function('requireAuth', 'verifyCsrfUnsafe', 'sessionGuard', 'requireChatMessageSaveAuth',
+    extract(/function frostInteractiveAuth\(req, res, next\) \{[\s\S]*?\n\}/) + '\nreturn frostInteractiveAuth;')(
+    requireAuth, writeLimiter, { isChatMessageSavePost: () => false }, requireAuth);
+  app.use('/api/frost', interactiveAuth);
+  const begin = serverSource.indexOf("app.post(['/api/frost/boards',");
   const end = serverSource.indexOf("\napp.post(\n  '/api/frost/knowledge/documents'", begin);
   assert(begin > 0 && end > begin);
   new Function('app', 'frostIngestLimiter', 'requireFrostToken', 'dal', 'FROST_STATIC_TABS',
@@ -287,6 +291,46 @@ async function main() {
     assert.equal(configured[0].accent_color, '#123456');
     assert.equal(configured[0].static, false);
     assert.equal((await readBoard(slug(invalidReceipt))).agent_key, null);
+    const frost = { agentId: 'frost', sessionId: 'fixture-session',
+      sessionKey: 'agent:frost:offline', assertInvocationCurrent() {} };
+    const hook = { ...frost, runId: 'fixture-run', getPermissionMode: () => 'guarded' };
+    let createTool;
+    registerPresentationTools({ registerTool(registration) {
+      const tool = registration.create ? registration.create(frost) : registration;
+      if (tool.name === 'presentation_publish_board') createTool = tool;
+    } }, { endpoint: origin + '/api/frost/boards', token });
+    const input = { ...args(['grid', 'boundary-watch']), create_only: true };
+    const invokeCreate = async value => {
+      const prepared = await createTool.prepareBeforeToolCallParams(value, { toolCallId: 'create', hookContext: hook });
+      return createTool.execute('create', createTool.finalizeBeforeToolCallParams(prepared, prepared));
+    };
+    const beforeCreate = await snapshot();
+    const beforePublications = (await db.query('SELECT * FROM athena_board_publications ORDER BY id')).rows;
+    await assert.rejects(invokeCreate(input), /HTTP 503/);
+    const createRequest = (body, route = '/api/frost/boards/create-only') => fetch(origin + route, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json',
+        'x-test-owner': 'fixture-owner' },
+      body: JSON.stringify(body),
+    });
+    const attempts = [
+      [{ create_only: true, boards: [{ slug: slug(canonical), body_md: 'Must not replace' }] }],
+      [{ create_only: true, boards: [{ slug: slug(['grid', 'boundary-watch']) }],
+        ownerApproved: true, runId: hook.runId }],
+      [{ boards: [{ slug: slug(canonical), body_md: 'Must not replace' }] }, '/api/frost/boards/create-only/'],
+      [{ create_only: false, boards: [{ slug: slug(canonical), body_md: 'Must not replace' }] },
+        '/api/frost/boards/CREATE-ONLY'],
+    ];
+    for (const response of await Promise.all(attempts.map(([body, route]) => createRequest(body, route)))) {
+      assert.equal(response.status, 503);
+      assert.match((await response.json()).error, /authenticated owner approval/);
+    }
+    assert.deepEqual(await snapshot(), beforeCreate);
+    assert.deepEqual((await db.query('SELECT * FROM athena_board_publications ORDER BY id')).rows,
+      beforePublications);
+    assert.equal((await fetch(origin + '/api/frost/boards/create-only', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ create_only: true, boards: [] }),
+    })).status, 401, 'The machine route still requires the publisher credential');
     console.log('Frost presentation boards: real HTTP ingest/PostgreSQL/publisher receipts, exact authenticated reads, committed-error controls and persona tabs passed.');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
