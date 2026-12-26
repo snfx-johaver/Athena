@@ -121,6 +121,36 @@ async function main() {
   assert.equal(textFrames.some(frame => typeof frame.type === 'string'
     && frame.type.startsWith('response.audio')), false);
 
+  const recoveredClient = new FakeSocket();
+  recoveredClient.readyState = 1;
+  let recoveredTaskReads = 0;
+  const recoveredSession = createOpenclawRealtimeSession({
+    clientWs: recoveredClient,
+    createWhisperSocket() { return new FakeSocket(); },
+    runAgentTurn(request) {
+      if (request.taskId) {
+        recoveredTaskReads++;
+        return Promise.resolve({
+          ok: true,
+          text: 'Recovered terminal text.',
+          taskId: request.taskId,
+        });
+      }
+      throw new Error('recovery must use the exact task ID');
+    },
+    synthesize() { throw new Error('Recovered text must not synthesize audio'); },
+    logger: { warn() {}, error() {} },
+  });
+  recoveredSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  await recoveredSession.recoverTextTask('00000000-0000-4000-8000-000000000777');
+  assert.equal(recoveredTaskReads, 1);
+  const recoveredFrames = recoveredClient.sent.map(value => JSON.parse(value));
+  assert(recoveredFrames.some(frame => frame.type === 'response.text.done'
+    && frame.text === 'Recovered terminal text.'
+    && frame.taskId === '00000000-0000-4000-8000-000000000777'));
+  assert.equal(recoveredFrames.some(frame => typeof frame.type === 'string'
+    && frame.type.startsWith('response.audio')), false);
+
   const disconnectClient = new FakeSocket();
   disconnectClient.readyState = 1;
   let disconnectRequests = 0;
@@ -469,6 +499,7 @@ async function main() {
   assert.match(voice, /case 'response\.text\.done':/);
   assert.match(voice, /snfx-talk-text-task/);
   assert.match(voice, /\/api\/frost\/tasks\/\$\{encodeURIComponent\(pendingTextTaskId\)\}/);
+  assert.match(voice, /task\.recover/);
   assert.match(voice, /frost:delivery_timing/);
 
   console.log('OpenClaw browser realtime checks passed');

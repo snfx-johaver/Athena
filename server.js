@@ -10829,6 +10829,54 @@ initData().then(async () => {
           if (turn.textOnly) {
             const talkOwner = String(req.session?.username || clientIp || 'talk-owner');
             try {
+              if (typeof turn.taskId === 'string' && turn.taskId) {
+                const current = await agentFabricService.readTask(turn.taskId, talkOwner);
+                if (current && ['completed', 'failed', 'cancelled'].includes(current.status)) {
+                  if (current.status === 'completed' && typeof current.result_summary === 'string'
+                      && current.result_summary.trim()) {
+                    return { ok: true, text: current.result_summary, taskId: turn.taskId, responseLanguage };
+                  }
+                  return { ok: false, reason: current.error_code || 'talk_task_failed',
+                    code: current.error_code || 'talk_task_failed', taskId: turn.taskId,
+                    text: typeof responseLanguageUnavailable === 'function'
+                      ? responseLanguageUnavailable(responseLanguage) : '⚠',
+                    responseLanguage };
+                }
+                if (current?.status) {
+                  const holding = responseLanguage === 'nl'
+                    ? 'Ik zet dit op de achtergrond voort. Ik lever het eindantwoord hier af.'
+                    : responseLanguage === 'en'
+                      ? 'I am continuing this in the background. I will deliver the final result here.'
+                      : '…';
+                  return { ok: true, text: holding, taskId: turn.taskId,
+                    backgroundContinuation: (async () => {
+                      for (let attempt = 0; attempt < 480; attempt += 1) {
+                        const terminal = await agentFabricService.readTask(turn.taskId, talkOwner);
+                        if (terminal && ['completed', 'failed', 'cancelled'].includes(terminal.status)) {
+                          if (terminal.status === 'completed' && typeof terminal.result_summary === 'string'
+                              && terminal.result_summary.trim()) {
+                            return { ok: true, text: terminal.result_summary, taskId: turn.taskId, responseLanguage };
+                          }
+                          return { ok: false, reason: terminal.error_code || 'talk_task_failed',
+                            code: terminal.error_code || 'talk_task_failed', taskId: turn.taskId,
+                            text: typeof responseLanguageUnavailable === 'function'
+                              ? responseLanguageUnavailable(responseLanguage) : '⚠',
+                            responseLanguage };
+                        }
+                        await new Promise(resolve => setTimeout(resolve, 250));
+                      }
+                      return { ok: false, reason: 'talk_task_timeout', code: 'talk_task_timeout',
+                        taskId: turn.taskId, text: typeof responseLanguageUnavailable === 'function'
+                          ? responseLanguageUnavailable(responseLanguage) : '⚠',
+                        responseLanguage };
+                    })(),
+                    responseLanguage };
+                }
+                return { ok: false, reason: 'talk_task_unavailable', code: 'talk_task_unavailable',
+                  taskId: turn.taskId, text: typeof responseLanguageUnavailable === 'function'
+                    ? responseLanguageUnavailable(responseLanguage) : '⚠',
+                  responseLanguage };
+              }
               const conversation = await nativeConversations.create(talkOwner, {
                 experience: 'chat', agentId: 'frost', creationId: crypto.randomUUID(),
               });
