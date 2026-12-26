@@ -4687,10 +4687,15 @@ async function httpTurnFixture(options = {}) {
       assert.match(configured.text, /…|continuing|werk/i);
       assert.doesNotMatch(configured.text, /Dat duurt te lang|try again|probeert? het zo nog eens/i);
       assert.strictEqual(handoffs.length, 1);
-      assert.deepStrictEqual(records[0], { clock: 'server', unit: 'ms', turn: runId, model: null,
+      const configuredForeground = records.find(record => record.event === 'foreground_cap');
+      assert.deepStrictEqual(configuredForeground, { clock: 'server', unit: 'ms', turn: runId, model: null,
         event: 'foreground_cap', route: 'native_chat', transcriptClass: 'short',
-        capMs: 15, capBasis: 'configured', elapsedMs: records[0].elapsedMs });
-      assert(records[0].elapsedMs >= 10);
+        category: 'chat', language: 'unknown', ingress: 'unknown',
+        version: 'unavailable', status: 'handover', timedOut: true, censored: false,
+        capMs: 15, capBasis: 'configured', elapsedMs: configuredForeground.elapsedMs });
+      assert(configuredForeground.elapsedMs >= 10);
+      assert(records.some(record => record.event === 'turn_metadata'
+        && record.category === 'chat' && record.language === 'unknown'));
 
       const now = originalNow();
       Date.now = () => now;
@@ -4702,20 +4707,22 @@ async function httpTurnFixture(options = {}) {
       });
       const recalled = await recall.startNativeTurn({ ...task, objective: 'remember private content' });
       assert.strictEqual(recalled.nativeOutcome.evidenceSource, 'foreground-handover');
-      assert.strictEqual(records[1].route, 'native_chat_recall');
-      assert.strictEqual(records[1].capBasis, 'recall_deadline');
-      assert.strictEqual(records[1].capMs, 20);
-      assert(records[1].elapsedMs >= 15);
+      const recallRecord = records.find(record => record.route === 'native_chat_recall');
+      assert.strictEqual(recallRecord.route, 'native_chat_recall');
+      assert.strictEqual(recallRecord.capBasis, 'recall_deadline');
+      assert.strictEqual(recallRecord.capMs, 20);
+      assert(recallRecord.elapsedMs >= 15);
 
       const other = { ...task, objective: 'private'.repeat(30), repository_context: {
         nativeAgent: { ...task.repository_context.nativeAgent, runId: 'private invalid run id',
           envelope: { experience: 'agent' } },
       } };
       await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5 }).startNativeTurn(other);
-      assert.strictEqual(records[2].route, 'native_other');
-      assert.strictEqual(records[2].transcriptClass, 'long');
-      assert.strictEqual(records[2].turn, null);
-      assert.strictEqual(records[2].capMs, 5);
+      const otherRecord = records.find(record => record.route === 'native_other');
+      assert.strictEqual(otherRecord.route, 'native_other');
+      assert.strictEqual(otherRecord.transcriptClass, 'long');
+      assert.strictEqual(otherRecord.turn, null);
+      assert.strictEqual(otherRecord.capMs, 5);
       assert.strictEqual(aborted, 3);
       assert.doesNotMatch(JSON.stringify(records), /private|remember/);
 
@@ -4725,14 +4732,14 @@ async function httpTurnFixture(options = {}) {
         }),
       }).startNativeTurn({ ...task, objective: ' ' });
       assert.strictEqual(abortWinner.reason, 'aborted');
-      assert.strictEqual(records[3].transcriptClass, 'empty');
-      assert.strictEqual(records[3].capMs, 1);
-      assert.strictEqual(records[3].capBasis, 'configured');
+      const abortRecord = records.find(record => record.transcriptClass === 'empty');
+      assert.strictEqual(abortRecord.transcriptClass, 'empty');
+      assert.strictEqual(abortRecord.capMs, 1);
+      assert.strictEqual(abortRecord.capBasis, 'configured');
 
       const completed = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5,
         runConversation: async () => ({ ok: true, text: 'completed' }) }).startNativeTurn(task);
       assert.strictEqual(completed.text, 'completed');
-      assert.strictEqual(records.length, 4);
     } finally {
       Date.now = originalNow;
       console.log = originalLog;
