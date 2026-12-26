@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { admitEndpoint, localModel, fetchLocalInference, applicationEndpoint, applicationKey,
+const { admitEndpoint, localModel, loadLocalModel, fetchLocalInference, applicationEndpoint, applicationKey,
   applicationSettingsPatch, connectionBase, embeddingEndpoint, embeddingKey } = require('../lib/llamaConnection');
 const { migrateLlamaSettings, migrateLlamaBundle } = require('../lib/llamaSettingsMigration');
 const { applyLlamaBundle } = require('../lib/llamaSettingsApplicator');
@@ -63,6 +63,40 @@ async function main() {
   assert.equal(await localModel('llama/local-model', resolved), 'llama/local-model');
   assert.equal(await localModel('frontier/local-model', resolved), null);
   await assert.rejects(localModel('llama/local-model', { valid: true, config: {} }), /configuration_invalid/);
+  let admissionConnectionsClosed = 0;
+  const connectForAdmission = async options => {
+    assert.deepEqual(options.scopes, ['operator.admin']);
+    assert.equal(options.requireExistingScopes, true);
+    return {
+      request: async (method, params) => {
+        assert.equal(method, 'config.get');
+        assert.deepEqual(params, {});
+        return resolved;
+      },
+      stop: async () => { admissionConnectionsClosed++; },
+    };
+  };
+  assert.equal(await loadLocalModel('llama/local-model', connectForAdmission), 'llama/local-model');
+  await assert.rejects(loadLocalModel('llama/missing', connectForAdmission), /configuration_invalid/);
+  assert.equal(admissionConnectionsClosed, 2);
+  for (const snapshot of [
+    { valid: true, config: { models: { providers: { llama: { apiKey: '__OPENCLAW_REDACTED__' } } } } },
+    { valid: true, config: { models: { providers: { llama: { ...provider,
+      models: [{ id: 'local-model' }, { id: 'local-model' }] } } } } },
+  ]) {
+    await assert.rejects(loadLocalModel('llama/local-model', async options => {
+      assert.equal(options.requireExistingScopes, true);
+      return { request: async () => snapshot, stop: async () => { admissionConnectionsClosed++; } };
+    }), /configuration_invalid/);
+  }
+  await assert.rejects(loadLocalModel('llama/local-model', async () => {
+    throw new Error('fixture-admin-grant-required');
+  }), /fixture-admin-grant-required/);
+  await assert.rejects(loadLocalModel('llama/local-model', async () => ({
+    request: async () => { throw new Error('fixture-config-unavailable'); },
+    stop: async () => { admissionConnectionsClosed++; },
+  })), /fixture-config-unavailable/);
+  assert.equal(admissionConnectionsClosed, 5);
   const publicConfig = structuredClone(resolved);
   publicConfig.config.models.providers.llama.baseUrl = 'http://8.8.8.8/v1';
   await assert.rejects(localModel('llama/local-model', publicConfig), /not_local/);
@@ -123,6 +157,18 @@ async function main() {
       fetchImpl: () => assert.fail('Cancellation during admission must prevent transport'),
     }), /fixture_cancelled/);
   const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const admissionSource = serverSource.slice(serverSource.indexOf('async function resolveNativeLocalModel('),
+    serverSource.indexOf('async function validateOpenclawModel('));
+  assert.ok(admissionSource.startsWith('async function resolveNativeLocalModel('));
+  const resolveNativeLocalModel = new Function('connectGateway', 'getGatewayEnv', 'DATA_DIR', 'pkg',
+    'loadLocalModel', 'getLocalAIBase', admissionSource + '\nreturn resolveNativeLocalModel;')(
+    async options => {
+      assert.deepEqual(options.scopes, ['operator.admin']);
+      assert.equal(options.requireExistingScopes, true);
+      return connectForAdmission(options);
+    }, () => ({}), 'fixture-directory', { version: 'fixture' }, loadLocalModel,
+    () => 'http://127.0.0.1:8080');
+  assert.equal(await resolveNativeLocalModel('llama/local-model'), 'llama/local-model');
   const socialSource = fs.readFileSync(path.join(__dirname, '..', 'social', 'router.js'), 'utf8');
   const socialHelpers = socialSource.slice(socialSource.indexOf('let readEmbeddingIntegrations'),
     socialSource.indexOf('function saveSocialSettings'));
