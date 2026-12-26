@@ -450,6 +450,7 @@ async function checkWidgetCallHttpReceipt() {
     const reviewResponse = await post('/review', { conversationId, id, revision });
     assert.equal(reviewResponse.status, 200);
     const review = await reviewResponse.json();
+    assert.equal(review.language, null);
     const decisionResponse = await post('/decision', { reviewId: review.reviewId });
     assert.equal(decisionResponse.status, 200);
     const decision = await decisionResponse.json();

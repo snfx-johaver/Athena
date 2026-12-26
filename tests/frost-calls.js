@@ -23,7 +23,7 @@ test('owner widget call decisions recheck the complete prepared action and nativ
   const nativeSession = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'generation-one' };
   let describedId = nativeSession.sessionId, retireDuringDetail = false, call = { source: 'frost-calls', operation: 'detail', id, revision,
     request, phase: 'prepared', state: 'prepared', terminal: false, callId: null, ledger: null };
-  let issued = 0, calls = [];
+  let issued = 0, calls = [], language = 'en';
   const receipts = {
     async authorize(req) { if (!req.session?.owner) throw Object.assign(new Error('owner'), { code: 'widget-owner-required' }); },
     async issue(req, action, origin, options) {
@@ -39,6 +39,11 @@ test('owner widget call decisions recheck the complete prepared action and nativ
     },
   };
   const router = createFrostWidgetCallApprovalRouter({ enabled: () => true, receipts,
+    resolveLanguage: async (owner, selected) => {
+      assert.equal(owner, 'owner'); assert.equal(selected, conversationId);
+      if (language === 'error') throw new Error('history unavailable');
+      return language;
+    },
     readConversation: async (owner, selected) => owner === 'owner' && selected === conversationId
       ? { mode: 'agent', provider: 'openclaw', native_agent_id: nativeSession.agentId,
         native_session_key: nativeSession.sessionKey, native_session_id: nativeSession.sessionId } : null,
@@ -63,11 +68,22 @@ test('owner widget call decisions recheck the complete prepared action and nativ
   const createReview = async () => {
     const result = await post('/review', input);
     assert.equal(result.status, 200); assert.equal(result.body.receiptExecutionAvailable, false);
+    assert.equal(result.body.language, language);
     assert.equal(result.body.action.args.to, request.telephoneNumber);
     return result.body.reviewId;
   };
   assert.equal((await post('/review', { ...input, action: { to: 'forged' } })).status, 400);
+  assert.equal((await post('/review', { ...input, language: 'nl' })).status, 400);
   assert.equal((await post('/review', input, 'owner-session', false)).status, 403);
+  language = 'error';
+  assert.equal((await post('/review', input)).status, 503);
+  language = 'fr';
+  assert.equal((await post('/review', input)).status, 503);
+  language = 'nl';
+  await createReview();
+  language = null;
+  await createReview();
+  language = 'en';
   const first = await createReview();
   assert.equal((await post('/decision', { reviewId: first }, 'other-session')).status, 403);
   assert.equal((await post('/decision', { reviewId: first, action: {} })).status, 400);

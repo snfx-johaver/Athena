@@ -147,6 +147,8 @@ is one-use and rechecks the action, revision and native session generation
 before issuing an opaque receipt tied to that same owner session. Review state
 is short-lived and process-local; a restart or a different process fails closed.
 These endpoints do not dispatch a call and no widget consumes the receipt yet.
+Review responses expose the server-resolved turn language (`en`, `nl` or
+`null`); until a trusted history resolver is wired, the language is `null`.
 
 A future widget integration must display the complete action in the owner's
 turn language and retain the same current HTTP session through consumption.
