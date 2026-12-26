@@ -46,6 +46,12 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   invocation context is an explicit publication failure. Existing Council UI
   tabs are lenses, not workers. ATLAS uses `research-learning`; ECHO uses
   `frost-health`. Former HUB people records never become ECHO telemetry.
+  The opt-in `create_only: true` endpoint currently refuses every write. It
+  must not be enabled until authenticated owner approval is bound to the exact
+  operation and originating run at the database write boundary. The prepared
+  insert refuses existing or concurrently created slugs atomically. Ordinary
+  upserts and validation-only behavior are unchanged; the create-only hold
+  does not restrict the existing bearer-authorized publishing APIs.
 - `infrastructure_inspect` reads the app's configured infrastructure observations,
   preserving original observation times and explicit missing/stale sources.
   GRID's `infrastructure.inspect` board action uses this deterministic bounded

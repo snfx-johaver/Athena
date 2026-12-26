@@ -131,8 +131,9 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
     // Mirrors the real upsert's return shape (migrate/dal.js upsertBoard):
     // the saved row plus an `inserted` flag.
     frost: {
-      upsertBoard: async (b) => {
-        upsertCalls.push(b);
+      upsertBoard: async (b, options) => {
+        upsertCalls.push({ board: b, options });
+        if (opts.collision) return null;
         return {
           slug: b.slug, agent_key: b.agentKey, visibility: b.visibility, inserted: true,
           updated_at: new Date(),
@@ -147,7 +148,7 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
   // eslint-disable-next-line no-new-func
   const fn = new Function(
     'incoming', 'knownTabKeys', 'normaliseFrostBoard', 'dal', 'logger', 'res', 'req',
-    'syncFrostBoardEmbedding', 'communicationModule', 'productModules', 'echoReceipts', 'boardContentHash', 'validateOnly',
+    'syncFrostBoardEmbedding', 'communicationModule', 'productModules', 'echoReceipts', 'boardContentHash', 'validateOnly', 'createOnly',
     `return (async () => {\n${src}\n})();`,
   );
   return fn(
@@ -164,9 +165,22 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
     null,
     require('../lib/echoReceipt').boardContentHash,
     opts.validateOnly === true,
+    opts.createOnly === true,
   )
     .then(() => ({ body, securityCalls, auditCalls, upsertCalls, indexCalls }));
 }
+
+check('create-only collision is refused without indexing or a success-shaped receipt', async () => {
+  const valid = fixtureBoard('openclaw-grid-presentation-boundary-watch');
+  const result = await runIngest([valid], knownTabKeys, { createOnly: true, collision: true });
+  assert.strictEqual(result.body.success, false);
+  assert.strictEqual(result.body.create_only, true);
+  assert.strictEqual(result.body.accepted, 0);
+  assert.strictEqual(result.body.rejected, 1);
+  assert.strictEqual(result.body.errors[0].code, 'board_exists');
+  assert.strictEqual(result.upsertCalls[0].options.createOnly, true);
+  assert.strictEqual(result.indexCalls.length, 0);
+});
 
 check('validation uses the extracted ingest checks without publication, indexing or audit writes', async () => {
   const valid = fixtureBoard('openclaw-nexus-presentation-daily-brief');
