@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.145.1](https://github.com/snfx-johaver/Athena/compare/v5.145.0...v5.145.1) (2026-12-26)
+
+
+### Fixed
+
+* route household reads safely before Frost ([#991](https://github.com/snfx-johaver/Athena/issues/991)) ([c599ade](https://github.com/snfx-johaver/Athena/commit/c599ade9ea7fd282fb4029188a64e3d8002de763))
+
 ## [5.145.0](https://github.com/snfx-johaver/Athena/compare/v5.144.0...v5.145.0) (2026-12-26)
 
 
