@@ -4429,7 +4429,7 @@ async function httpTurnFixture(options = {}) {
       for (const prompt of ["What's on my calendar tomorrow?", "What's the weather?"]) {
         const cold = await httpTurnFixture({ prompt, handleFastPath });
         assert.equal(cold.calls.length, 0);
-        assert.match(cold.output, /cannot check/i);
+        assert.match(cold.output, prompt.includes('calendar') ? /still checking/i : /cannot check/i);
       }
       calendarReady({ text: 'Tomorrow: 1 event.' });
       weatherReady({ enabled: true, location: 'Fixture', current: { temperatureC: 20,

@@ -217,7 +217,7 @@ async function main() {
     for (const prompt of ["What's on my calendar tomorrow?", "What's the weather?"]) {
       submitted = undefined;
       const answer = await options.runAgentTurn({ messages: [{ role: 'user', content: prompt }] });
-      assert.match(answer.text, /cannot check/i);
+      assert.match(answer.text, prompt.includes('calendar') ? /still checking/i : /cannot check/i);
       assert.equal(submitted, undefined, 'a cold cache must not invoke a model or wait for its source');
     }
     calendarReady({ text: 'Calendar fixture' });
