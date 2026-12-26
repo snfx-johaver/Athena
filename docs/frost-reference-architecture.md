@@ -79,6 +79,16 @@ spawned and remains visible, steerable and cancellable. Calls and messaging
 are separate NEXUS tools with separate credentials, allow-list entries and
 ledger records. They execute only against the required matching approval.
 
+Calendar chat templates use the existing native Outlook read tool as `frost`,
+enumerating all granted calendars and completing each event range's bounded
+pagination. Home Assistant calendar entities are not proof of Outlook coverage.
+Fresh template results are cached for 60 seconds. Cold or expired reads wait
+at most 1.5 seconds; unfinished reads explicitly report that checking is still
+in progress, not that the source is unavailable or the agenda is empty.
+Refreshes have a 20-second deadline and preserve native approval requirements.
+Only complete reads can produce an empty agenda; partial or denied reads fail
+closed. No calendar writes or provider permission changes are involved.
+
 ## Personas and interface
 
 | Persona | Background responsibility |

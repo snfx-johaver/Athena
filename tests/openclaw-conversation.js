@@ -693,6 +693,27 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       nativeAgent: { ...native, agentId: 'forge' },
     } }, 'alice', readConversation)).status, 409, 'Client-supplied native identity remains rejected');
   });
+  await check('retired split sessions stay readable but new turns do not route to them', async () => {
+    for (const agentId of ['frost-mind', 'frost-voice']) {
+      const conversationId = crypto.randomUUID();
+      const readConversation = async (owner, id) => owner === 'alice' && id === conversationId
+        ? { mode: 'agent', native_agent_id: agentId, native_session_key: `agent:${agentId}:legacy`,
+          native_session_id: `legacy-${agentId}-session` } : null;
+      const input = { turnId: crypto.randomUUID(), conversationId, objective: 'Continue this Agent session',
+        mode: 'native-agent', experience: 'agent' };
+      const resumed = await nativeAgentContext(input, 'alice', readConversation);
+      assert.equal(resumed.status, 409, agentId);
+      assert.match(resumed.error, /read-only; start a new Frost conversation/i, agentId);
+
+      const background = await nativeAgentContext({ ...input, turnId: crypto.randomUUID(), mode: 'native-task' },
+        'alice', readConversation);
+      assert.equal(background.context.nativeAgent.agentId, undefined, agentId);
+      assert.equal(background.context.nativeAgent.sessionKey,
+        sessionKeyFor(background.context.nativeAgent.sessionSeed, 'frost'), agentId);
+      assert.equal(background.context.nativeAgent.executionMode, 'background', agentId);
+      assert.equal(validNativeBinding(background.context.nativeAgent), true, agentId);
+    }
+  });
   await check('background selected-agent turns preserve identity for chat and steering', async () => {
     const f = fixture({ agentId: 'atlas',
       terminalOutcome: { runId: 'reserved-run', status: 'ok',

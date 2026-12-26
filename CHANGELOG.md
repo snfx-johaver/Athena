@@ -3,6 +3,34 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.142.4](https://github.com/snfx-johaver/Athena/compare/v5.142.3...v5.142.4) (2026-12-26)
+
+
+### Fixed
+
+* **frost:** canonicalize retired split task routes ([#978](https://github.com/snfx-johaver/Athena/issues/978)) ([eb6db43](https://github.com/snfx-johaver/Athena/commit/eb6db4322278550b23dd6b8dfa6658043571b9c2))
+
+## [5.142.3](https://github.com/snfx-johaver/Athena/compare/v5.142.2...v5.142.3) (2026-12-26)
+
+
+### Fixed
+
+* **calendar:** read granted native calendars on chat cache misses ([#981](https://github.com/snfx-johaver/Athena/issues/981)) ([06e31d1](https://github.com/snfx-johaver/Athena/commit/06e31d14ecaf64a9b57e9cb97fb1e296ad1a3ea5))
+
+## [5.142.2](https://github.com/snfx-johaver/Athena/compare/v5.142.1...v5.142.2) (2026-12-26)
+
+
+### Fixed
+
+* restore clock routing and local model admission ([#980](https://github.com/snfx-johaver/Athena/issues/980)) ([4ba439f](https://github.com/snfx-johaver/Athena/commit/4ba439f43c4422228e07edddf9e6f324e8bfe765))
+
+## [5.142.1](https://github.com/snfx-johaver/Athena/compare/v5.142.0...v5.142.1) (2026-12-26)
+
+
+### Fixed
+
+* guard backup admission with current journal ([#979](https://github.com/snfx-johaver/Athena/issues/979)) ([7f8b662](https://github.com/snfx-johaver/Athena/commit/7f8b662141da731d00d0a925ecf1fd64e5bc2d61))
+
 ## [5.142.0](https://github.com/snfx-johaver/Athena/compare/v5.141.4...v5.142.0) (2026-12-26)
 
 

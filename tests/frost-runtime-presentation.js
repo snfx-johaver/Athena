@@ -807,7 +807,7 @@ async function main() {
         frostBoardProducts: require('../public/js/frost/boardProducts'),
         catalogActionItems: require('../lib/frostBoardActionCatalog').catalogActionItems,
       });
-    const ingestStart = source.indexOf("app.post('/api/frost/boards',");
+    const ingestStart = source.indexOf("app.post(['/api/frost/boards',");
     const ingestEnd = source.indexOf("\napp.post(\n  '/api/frost/knowledge/documents'", ingestStart);
     assert(ingestStart > 0 && ingestEnd > ingestStart);
     vm.runInNewContext(source.slice(ingestStart, ingestEnd), {
@@ -819,7 +819,8 @@ async function main() {
       logger: { security() {}, error() {} },
       dal: { audit: { log() {} }, frost: {
         agents: async () => [],
-        upsertBoard: async board => {
+        upsertBoard: async (board, { createOnly = false } = {}) => {
+          if (createOnly && savedBoards.has(board.slug)) return null;
           saveCount++;
           const saved = { slug: board.slug, agent_key: board.agentKey, title: board.title,
             summary: board.summary, body_md: board.bodyMd, visibility: board.visibility,
@@ -845,6 +846,16 @@ async function main() {
     });
     try {
       const endpoint = `http://127.0.0.1:${fixtureServer.address().port}`;
+      const requestBoard = (path, body) => fetch(endpoint + path, { method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body) });
+      assert.equal((await requestBoard('/api/frost/boards', { create_only: true, boards: [{}] })).status, 400);
+      assert.equal((await requestBoard('/api/frost/boards/create-only', { boards: [{}] })).status, 503);
+      assert.equal((await requestBoard('/api/frost/boards/create-only',
+        { create_only: true, validate_only: true, boards: [{}] })).status, 503);
+      assert.equal((await requestBoard('/api/frost/boards/create-only',
+        { create_only: true, boards: [{}, {}] })).status, 503);
+      assert.equal(saveCount, 0);
       const readReceipt = () => fetch(endpoint + '/api/frost/echo-receipt', { headers: { 'x-fixture-session': 'yes' } });
       assert.equal((await fetch(endpoint + '/api/frost/echo-receipt')).status, 401);
       const missing = await readReceipt();
@@ -866,6 +877,19 @@ async function main() {
       const initialEcho = { persona: 'echo', boardId: 'frost-health', title: 'AI Health',
         summary: 'Measured fixture sources', body_md: '# Read fixture sources', executive: assessment };
       const initialAtlas = { ...initialEcho, persona: 'atlas', boardId: 'research-learning', title: 'Research & Learning' };
+      const frost = { ...actor, agentId: 'frost', sessionKey: 'agent:frost:fixture' };
+      const createTool = tools({ fetchImpl: (url, options) => fetch(endpoint + url.pathname, options) },
+        frost).presentation_publish_board;
+      const hook = { ...frost, runId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+        getPermissionMode: () => 'guarded' };
+      const createBoard = { ...initialAtlas, create_only: true };
+      const invokeCreate = async value => {
+        const prepared = await createTool.prepareBeforeToolCallParams(value, { toolCallId: 'create', hookContext: hook });
+        return createTool.execute('create', createTool.finalizeBeforeToolCallParams(prepared, prepared));
+      };
+      await assert.rejects(invokeCreate(createBoard), /HTTP 503/);
+      assert.equal(saveCount, 0);
+      assert.equal(savedBoards.size, 0);
       async function prepareReceipt() {
         const first = await publish(initialEcho);
         await publish(initialAtlas);
@@ -1205,6 +1229,62 @@ async function main() {
   assert.equal(payload.metadata.agentId, 'main');
   assert.equal(payload.metadata.sessionKey, actor.sessionKey);
   assert.equal(payload.metadata.executive.kpis[0].value, '1');
+  {
+    let mode = 'guarded', admitted = false, writes = 0, conflict = false;
+    const frost = { ...actor, agentId: 'frost', sessionKey: 'agent:frost:fixture' };
+    const permission = () => mode;
+    permission.withCurrent = async consume => {
+      admitted = true;
+      try { consume(mode); } finally { admitted = false; }
+    };
+    const hook = { ...frost, runId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      getPermissionMode: permission };
+    const create = { ...board, boardId: 'boundary-watch', create_only: true };
+    const createTool = tools({ fetchImpl: async (url, options) => {
+      if (url.pathname.endsWith('/catalog')) return { ok: true, json: async () => catalog };
+      assert.equal(admitted, true, 'The board write starts inside current native permission');
+      assert.equal(url.pathname, '/api/frost/boards/create-only');
+      writes++;
+      const request = JSON.parse(options.body);
+      assert.equal(request.create_only, true);
+      assert.equal(request.boards[0].metadata.acting_agent_id, 'frost');
+      assert.equal(request.boards[0].metadata.runId, hook.runId);
+      const saved = { slug: request.boards[0].slug, agent_key: 'grid', visibility: 'private', action: 'created' };
+      return { ok: true, json: async () => conflict
+        ? { success: false, create_only: true, accepted: 0, rejected: 1, results: [],
+          errors: [{ slug: saved.slug, code: 'board_exists' }] }
+        : { success: true, create_only: true, accepted: 1, rejected: 0, results: [saved] } };
+    } }, frost).presentation_publish_board;
+    const prepare = () => createTool.prepareBeforeToolCallParams(create, { toolCallId: 'call', hookContext: hook });
+    const finalize = async () => {
+      const input = await prepare();
+      return createTool.finalizeBeforeToolCallParams(input, input);
+    };
+    await assert.rejects(createTool.execute('call', create), /native invocation binding/);
+    const modified = await prepare();
+    assert.throws(() => createTool.finalizeBeforeToolCallParams({ ...modified, body_md: 'changed' }, modified),
+      /input changed/);
+    assert.throws(() => createTool.finalizeBeforeToolCallParams(create, board), /native invocation binding/);
+    const restricted = await finalize();
+    mode = 'read-only';
+    await assert.rejects(createTool.execute('call', restricted), /permission denied/);
+    assert.equal(writes, 0);
+    mode = 'guarded';
+    const result = await createTool.execute('call', await finalize());
+    assert.equal(result.details.action, 'created');
+    assert.equal(writes, 1);
+    conflict = true;
+    await assert.rejects(createTool.execute('call', await finalize()), /refused without overwriting/);
+    assert.equal(writes, 2);
+    hook.getPermissionMode = async () => 'guarded';
+    await assert.rejects(prepare(), /permission unavailable/);
+    const oldServer = tools({ fetchImpl: async url => url.pathname.endsWith('/catalog')
+      ? { ok: true, json: async () => catalog } : { ok: false, status: 404 } }, frost).presentation_publish_board;
+    hook.getPermissionMode = () => 'guarded';
+    const oldPrepared = await oldServer.prepareBeforeToolCallParams(create, { toolCallId: 'old', hookContext: hook });
+    await assert.rejects(oldServer.execute('old', oldServer.finalizeBeforeToolCallParams(oldPrepared, oldPrepared)),
+      /HTTP 404/, 'An older server must not receive the legacy upsert request');
+  }
   await assert.rejects(invoke('presentation_publish_board', { ...board, persona: 'nexus', boardId: 'communication' }),
     /Unknown|not found|unavailable|canonical/i);
   for (const mutate of [

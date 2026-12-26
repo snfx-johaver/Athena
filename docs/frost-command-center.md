@@ -59,7 +59,7 @@ native terminal receipt. It never substitutes another run's history or treats
 a yielded root as a completed reply. Prompt usage includes native context
 tokens, not just the provider's uncached billing partition.
 
-HEARTH Chat uses the local 4B profile and eight direct tools:
+HEARTH Chat uses the canonical `frost` agent and eight direct tools:
 `weather_inspect`, `presentation_present_widget`, `session_status`,
 `keeper_semantic_search`, `agent_handoff`, `hearth_assist`, `web_search` and
 `web_fetch`. Fresh facts require one SearXNG `web_search` with only `query`;

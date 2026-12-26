@@ -323,6 +323,20 @@ function memoryRepository() {
 (async () => {
   console.log('Agent fabric\n');
 
+  await check('retired split task IDs are admitted only as canonical Frost tasks', async () => {
+    const repository = memoryRepository();
+    const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {
+      capabilities: { supportsApprovals: false },
+    }]]) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => true });
+    for (const agentId of ['frost-mind', 'frost-voice']) {
+      const result = await service.createTask({ agentId, runtimeId: 'openclaw',
+        objective: 'Summarize this short note.' }, 'alice');
+      assert.equal(result.ok, true, agentId);
+      assert.equal(result.task.agent_id, 'frost', agentId);
+    }
+  });
+
   await check('first three newly admitted native Chat turns have owned end-to-end timing summaries', async () => {
     const crypto = require('node:crypto');
     const { createRuntimeAdapters } = require('../lib/agentRuntimeAdapters');

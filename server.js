@@ -144,7 +144,7 @@ const {
 const { createModelWarmer, loadOpenclawWarmupTarget } = require('./lib/modelWarmer');
 const { createLlamaExplorer, nativeConnection: nativeLlamaConnection } = require('./lib/llamaExplorer');
 const { createLlamaModelManager } = require('./lib/llamaModelManager');
-const { localModel: admitLocalNativeModel, applicationEndpoint, applicationKey,
+const { loadLocalModel, applicationEndpoint, applicationKey,
   applicationSettingsPatch, connectionBase, fetchLocalInference, embeddingEndpoint, embeddingKey } = require('./lib/llamaConnection');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
@@ -362,7 +362,7 @@ const { createFrostTurnLedger } = require('./lib/frostTurnLedger');
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
 const { greetingTemplate } = require('./lib/frostGreetingTemplate');
 const { classifyTurn, createFastPathHandler } = require('./lib/turnRouter');
-const { createCalendarFastPath, createHouseholdFastPath, validateHouseholdSetting } = require('./lib/householdFastPath');
+const { createCalendarFastPath, createNativeCalendarLookup, createHouseholdFastPath, validateHouseholdSetting } = require('./lib/householdFastPath');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
@@ -473,7 +473,15 @@ const householdFastPath = createHouseholdFastPath({
   temperatureEntities: () => readJSON('settings.json')?.householdTemperatureEntities,
 });
 const calendarFastPath = createCalendarFastPath({
-  lookup: householdFastPath, sourceKey: () => JSON.stringify(resolveHouseholdMcp()), logger,
+  lookup: createNativeCalendarLookup({
+    enabled: () => frostEnabledWidgetIds().includes('calendar'),
+    connect: () => connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena calendar',
+    }),
+  }),
+  sourceKey: () => JSON.stringify([getGatewayEnv(), frostEnabledWidgetIds().includes('calendar')]),
+  waitMs: 1500, logger,
 });
 const weatherSourceCache = createWeatherSourceCache({
   sourceKey: () => {
@@ -485,7 +493,8 @@ const weatherSourceCache = createWeatherSourceCache({
   logger,
 });
 const weatherFastPath = createWeatherFastPath({ loadForecast: () => weatherSourceCache.read(), logger });
-const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath });
+const clockFastPath = createClockFastPath({ settings: () => readJSON('settings.json') });
+const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath, clockFastPath });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   backgroundTasksEnabled: () => isBackgroundTasksEnabled(readJSON('settings.json'), process.env),
@@ -515,7 +524,7 @@ const agentFabricService = createAgentFabric({
     householdFastPath,
     calendarFastPath,
     weatherFastPath,
-    clockFastPath: createClockFastPath({ settings: () => readJSON('settings.json') }),
+    clockFastPath,
     keeperChatContext: query => keeperChatContext
       ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
     dataDir: DATA_DIR,
@@ -1803,6 +1812,7 @@ function frostInteractiveAuth(req, res, next) {
   // through browser session/CSRF middleware before their own guards run.
   const machineRoute = req.method === 'POST' && (
     req.path === '/boards'
+    || req.path === '/boards/create-only'
     || req.path === '/knowledge/documents'
     || req.path === '/knowledge/search'
     || req.path === '/knowledge/get'
@@ -2577,19 +2587,32 @@ app.use('/api/boards', require('./lib/boardFrameworkRouter').createBoardFramewor
 }));
 
 // Ingest — bearer token only, no session, no CSRF (machine-to-machine).
-app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req, res) => {
+app.post(['/api/frost/boards', '/api/frost/boards/create-only'], frostIngestLimiter, requireFrostToken, async (req, res) => {
   try {
+    if (req.path.replace(/\/+$/, '').toLowerCase() === '/api/frost/boards/create-only') {
+      return res.status(503).json({ error: 'Create-only publication requires an authenticated owner approval and current-run admission at the write boundary' });
+    }
     const payload = req.body || {};
     if (Object.hasOwn(payload, 'validate_only') && typeof payload.validate_only !== 'boolean') {
       return res.status(400).json({ error: 'validate_only must be a boolean' });
     }
+    if (Object.hasOwn(payload, 'create_only') && typeof payload.create_only !== 'boolean') {
+      return res.status(400).json({ error: 'create_only must be a boolean' });
+    }
     const validateOnly = payload.validate_only === true;
+    const createOnly = payload.create_only === true;
+    if (createOnly !== (req.path === '/api/frost/boards/create-only')) {
+      return res.status(400).json({ error: 'create_only requires the dedicated create-only endpoint' });
+    }
     const incoming = Array.isArray(payload) ? payload
       : Array.isArray(payload.boards) ? payload.boards
       : [payload];
 
     if (!incoming.length) return res.status(400).json({ error: 'No boards supplied' });
     if (incoming.length > 100) return res.status(413).json({ error: 'Too many boards in one push (max 100)' });
+    if (createOnly && (validateOnly || incoming.length !== 1)) {
+      return res.status(400).json({ error: 'create_only requires exactly one board and cannot be combined with validate_only' });
+    }
 
     const agents = await dal.frost.agents({ includeHidden: true });
     const knownTabKeys = new Set([
@@ -2622,7 +2645,11 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
           content_hash: boardContentHash(board), action: 'validated' });
         continue;
       }
-      const saved = await dal.frost.upsertBoard(board);
+      const saved = await dal.frost.upsertBoard(board, { createOnly });
+      if (!saved) {
+        errors.push({ slug: board.slug, code: 'board_exists', error: 'Board already exists; no publication was made' });
+        continue;
+      }
       const echoReceipt = receiptPlan ? await echoReceipts.finish(receiptPlan, saved) : null;
       try {
         await syncFrostBoardEmbedding(saved.slug);
@@ -2658,7 +2685,9 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
       accepted: results.length, rejected: errors.length, slugs: results.map(r => r.slug),
     }, req.ip);
 
-    res.json({ success: true, accepted: results.length, rejected: errors.length, results, errors });
+    res.json({ success: createOnly ? errors.length === 0 : true,
+      ...(createOnly ? { create_only: true } : {}),
+      accepted: results.length, rejected: errors.length, results, errors });
   } catch (err) {
     logger.error('app', 'Frost ingest failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Ingest failed' });
@@ -8767,14 +8796,9 @@ async function loadLocalChatModels(signal, options = {}) {
 }
 
 async function resolveNativeLocalModel(model) {
-  const connection = await connectGateway({
-    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-    scopes: ['operator.read'], clientDisplayName: 'Athena local model endpoint admission',
-  });
-  try {
-    return await admitLocalNativeModel(model, await connection.request('config.get', {}),
-      { configuredEndpoint: getLocalAIBase() });
-  } finally { await connection.stop(); }
+  return loadLocalModel(model, options => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version, ...options,
+  }), { configuredEndpoint: () => getLocalAIBase() });
 }
 
 async function validateOpenclawModel(model, agentId = 'main', signal, requirements = {}) {

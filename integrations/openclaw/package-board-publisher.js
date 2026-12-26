@@ -159,6 +159,12 @@ function packageBoardPublisher(destination) {
     path.join(__dirname, '..', '..', 'config', 'openclaw-mcp-catalogue.policy.json'),
   ));
 
+  for (const [name, content] of files) {
+    if (content.toString('utf8').includes('qwen3-4b-instruct-2507')) {
+      throw new Error(`The retired 4B model must not be packaged for runtime: ${name}`);
+    }
+  }
+
   fs.mkdirSync(output, { mode: 0o755 });
   const manifest = [];
   for (const [name, content] of files) {

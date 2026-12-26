@@ -93,6 +93,39 @@ function requiredText(value, limit, name) {
   return value.trim();
 }
 
+function freezeJson(value) {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freezeJson);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+async function withPublicationPermission(hookContext, assertCurrent, action) {
+  assertCurrent();
+  if (typeof hookContext?.getPermissionMode !== "function") throw new Error("Native publication permission unavailable");
+  let consumed = false;
+  const check = mode => {
+    if (consumed || mode !== undefined && !["guarded", "workspace", "full"].includes(mode)) {
+      throw new Error("Native publication permission denied");
+    }
+    consumed = true;
+    assertCurrent();
+    action?.();
+  };
+  if (typeof hookContext.getPermissionMode.withCurrent === "function") {
+    await hookContext.getPermissionMode.withCurrent(check);
+  } else {
+    const mode = hookContext.getPermissionMode();
+    if (mode && typeof mode.then === "function") {
+      Promise.resolve(mode).catch(() => {});
+      throw new Error("Native publication permission unavailable");
+    }
+    check(mode);
+  }
+  if (!consumed) throw new Error("Native publication permission unavailable");
+}
+
 export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch }) {
   const pulseStore = new Map();
   async function request(path, body, assertCurrent, signal) {
@@ -370,9 +403,11 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     }, { names: [name] });
   }
 
-  const boardPublisher = (context, sourceBoundPulse = false) => ({
+  const boardPublisher = (context, sourceBoundPulse = false) => {
+    const prepared = new WeakMap(), finalized = new WeakMap();
+    return {
       name: "presentation_publish_board",
-      description: "Persist a canonical private Council board with executive metadata, or set validate_only true to run the same pre-publication checks without storing, indexing or publishing anything. Use the exact persona/boardId pair from the board product catalogue, never a slug, source path or persona name as boardId. PULSE requires pulse_boards_refresh instead. No work/Scout or standalone CURATOR boards. ENVOY draft-queue may propose strict public-safe preview actions.",
+      description: "Persist a canonical private Council board with executive metadata. Set create_only true for an app-approved creation that cannot overwrite an existing board; a collision is refused. Set validate_only true to run pre-publication checks without storing anything. Use the exact persona/boardId pair from the board product catalogue, never a slug, source path or persona name as boardId. PULSE requires pulse_boards_refresh instead. No work/Scout or standalone CURATOR boards. ENVOY draft-queue may propose strict public-safe preview actions.",
       parameters: {
         ...objectSchema({
           persona: { ...text(40), enum: [...products].filter(([persona, ids]) => ids.length
@@ -381,6 +416,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             targets.map(target => target.id)))] },
           title: text(200), summary: text(500), body_md: text(20000),
           executive: executiveSchema,
+          create_only: { type: "boolean", description: "Create one board only, refusing an existing slug; requires native app approval." },
           validate_only: { type: "boolean", description: "Validate only; no board upsert, indexing, publication or persistent receipt." },
           draft_previews: { type: "array", maxItems: 5, minItems: 1,
             description: "Only ENVOY draft-queue: public-safe preview candidates. Each is the exact eight-field ENVOY public preview object; this proposes a button, never queues/saves a draft.",
@@ -394,8 +430,48 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         }),
         required: ["persona", "boardId", "title", "summary", "body_md", "executive"],
       },
-      async execute(_id, params) {
+      async prepareBeforeToolCallParams(params, { toolCallId, hookContext, signal } = {}) {
+        if (params?.create_only !== true) return params;
+        if (!context?.sessionId || !toolCallId || !context.sessionKey || !context.agentId
+            || hookContext?.agentId !== context.agentId || hookContext.sessionId !== context.sessionId
+            || hookContext.sessionKey !== context.sessionKey || !hookContext.runId
+            || context.runId !== undefined && context.runId !== hookContext.runId
+            || typeof context.assertInvocationCurrent !== "function") {
+          throw new Error("Create-only publication requires a matching native run");
+        }
+        const snapshot = JSON.stringify(params);
+        const value = JSON.parse(snapshot);
+        const assertCurrent = () => { signal?.throwIfAborted(); context.assertInvocationCurrent(); };
+        await withPublicationPermission(hookContext, assertCurrent);
+        prepared.set(value, { snapshot, toolCallId, hookContext, signal, assertCurrent, runId: hookContext.runId });
+        return value;
+      },
+      finalizeBeforeToolCallParams(params, original) {
+        const binding = prepared.get(original);
+        if (!binding) {
+          if (params?.create_only === true || original?.create_only === true) {
+            throw new Error("Create-only publication requires its native invocation binding");
+          }
+          return params;
+        }
+        prepared.delete(original);
+        if (JSON.stringify(params) !== binding.snapshot) throw new Error("Create-only publication input changed");
+        binding.assertCurrent();
+        const value = freezeJson(JSON.parse(binding.snapshot));
+        finalized.set(value, binding);
+        return value;
+      },
+      async execute(callId, params, signal) {
+        const binding = finalized.get(params);
+        if (binding) finalized.delete(params);
+        if (binding && (binding.toolCallId !== callId || JSON.stringify(params) !== binding.snapshot)
+            || params?.create_only === true && !binding) {
+          throw new Error("Create-only publication requires its unchanged native invocation binding");
+        }
         const assertCurrent = () => {
+          signal?.throwIfAborted();
+          binding?.signal?.throwIfAborted();
+          if (binding && JSON.stringify(params) !== binding.snapshot) throw new Error("Create-only publication input changed");
           if (typeof context?.agentId !== "string" || !context.agentId.trim()
               || typeof context.sessionKey !== "string" || !context.sessionKey.trim()
               || typeof context.assertInvocationCurrent !== "function") {
@@ -404,9 +480,15 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
           context.assertInvocationCurrent();
         };
         assertCurrent();
-        exactObject(params, ["persona", "boardId", "title", "summary", "body_md", "executive", "draft_previews", "validate_only"]);
+        exactObject(params, ["persona", "boardId", "title", "summary", "body_md", "executive", "draft_previews", "validate_only", "create_only"]);
         if (params.validate_only !== undefined && typeof params.validate_only !== "boolean") {
           throw new Error("validate_only must be a boolean");
+        }
+        if (params.create_only !== undefined && typeof params.create_only !== "boolean") {
+          throw new Error("create_only must be a boolean");
+        }
+        if (params.create_only === true && params.validate_only === true) {
+          throw new Error("create_only cannot be combined with validate_only");
         }
         if (params.boardId === "wellbeing-trends" && !sourceBoundPulse) {
           throw new Error("PULSE requires pulse_boards_refresh; model-authored wellbeing facts are not accepted");
@@ -459,7 +541,8 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         }
         const title = target.title;
         const slug = boardSlug(params.persona, params.boardId, "private");
-        const receipt = await request("/boards", {
+        let receipt;
+        const publish = () => request(params.create_only === true ? "/boards/create-only" : "/boards", {
           ...(params.validate_only === true ? { validate_only: true } : {}), boards: [{
           slug, agent_key: params.persona, title, summary, body_md: body,
           visibility: "private", source_path: `openclaw:presentation:${params.persona}:${params.boardId}`,
@@ -467,11 +550,21 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
           metadata: { producer: "openclaw", action_runtime: "openclaw", trust_domain: "private",
             board_structure_version: 2,
             persona: params.persona, agentId: context.agentId, acting_agent_id: context.agentId,
-            sessionKey: context.sessionKey, runId: context.runId || null,
+            sessionKey: context.sessionKey, runId: binding?.runId || context.runId || null,
             ...(sourceBoundPulse ? { pulse_source_facts: context.pulseSourceFacts, physical_session_id: context.sessionId } : {}),
             ...(draftActions.length ? { action_items: draftActions } : {}),
             ...(normalized.executive ? { executive: normalized.executive } : {}) },
-        }] }, assertCurrent);
+        }], ...(params.create_only === true ? { create_only: true } : {}) }, assertCurrent, signal);
+        if (binding) {
+          await withPublicationPermission(binding.hookContext, assertCurrent, () => { receipt = publish(); });
+          try {
+            receipt = await receipt;
+          } catch (error) {
+            throw new Error(`Create-only publication outcome is uncertain; inspect ${slug} before any retry. ${error.message}`, { cause: error });
+          }
+        } else {
+          receipt = await publish();
+        }
         if (params.validate_only === true) {
           if (receipt?.success !== true || receipt.validate_only !== true || receipt.accepted !== 0
               || receipt.published !== 0 || receipt.validated !== 1 || receipt.rejected !== 0
@@ -490,14 +583,23 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             && receipt.errors[0].error === "Receipt transport must be one trailing ECHO receipt block") {
           throw new Error("Athena rejected the ECHO receipt before the board upsert: Receipt transport must be one trailing ECHO receipt block.");
         }
+        if (params.create_only === true && receipt?.success === false && receipt.create_only === true
+            && receipt.accepted === 0 && receipt.rejected === 1 && receipt.results?.length === 0
+            && receipt.errors?.length === 1 && receipt.errors[0]?.slug === slug
+            && receipt.errors[0]?.code === "board_exists") {
+          throw new Error("Board already exists; create-only publication was refused without overwriting");
+        }
         if (receipt?.accepted !== 1 || receipt.rejected !== 0 || receipt.results?.length !== 1
             || receipt.results[0].slug !== slug || receipt.results[0].agent_key !== params.persona
-            || receipt.results[0].visibility !== "private") {
+            || receipt.results[0].visibility !== "private"
+            || params.create_only === true && (receipt.success !== true || receipt.create_only !== true
+              || receipt.results[0].action !== "created")) {
           throw new Error("Athena did not confirm the requested private board upsert; it may already be stored. Do not retry automatically; verify the exact slug.");
         }
         return result({ status: "persisted", ...receipt.results[0] });
       },
-    });
+    };
+  };
   api.registerTool({
     contextVersion: 2,
     create: context => boardPublisher(context),

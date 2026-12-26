@@ -177,6 +177,10 @@ async function main() {
       handleFastPath: require('../lib/turnRouter').createFastPathHandler({
         calendarFastPath: async () => ({ text: 'Calendar fixture' }),
         weatherFastPath: async () => ({ text: 'Weather fixture' }),
+        clockFastPath: require('../lib/frostClock').createClockFastPath({
+          settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
+          now: () => new Date('2026-09-30T22:00:00Z'),
+        }),
       }),
       runOpenclawConversation: async value => { submitted = value; return { ok: true, text: 'answer' }; },
       createOpenclawRealtimeSession: value => {
@@ -202,6 +206,15 @@ async function main() {
     await options.runAgentTurn({ agentId: 'forge', messages: [{ role: 'user', content: 'A request' }] });
     assert.equal(submitted.agentId, expectedAgent, 'native turn uses the same server-selected agent');
     assert.equal(submitted.model, undefined);
+    for (const [prompt, expected] of [
+      ['What time is it?', 'It is 00:00 (Europe/Amsterdam).'],
+      ['Welke datum is het vandaag?', 'Het is donderdag 1 oktober 2026 (Europe/Amsterdam).'],
+    ]) {
+      submitted = undefined;
+      const answer = await options.runAgentTurn({ messages: [{ role: 'user', content: prompt }] });
+      assert.equal(answer.text, expected);
+      assert.equal(submitted, undefined, 'clock responses do not submit a native turn');
+    }
     let calendarReady;
     let weatherReady;
     const calendarPending = new Promise(resolve => { calendarReady = resolve; });
@@ -217,7 +230,7 @@ async function main() {
     for (const prompt of ["What's on my calendar tomorrow?", "What's the weather?"]) {
       submitted = undefined;
       const answer = await options.runAgentTurn({ messages: [{ role: 'user', content: prompt }] });
-      assert.match(answer.text, /cannot check/i);
+      assert.match(answer.text, prompt.includes('calendar') ? /still checking/i : /cannot check/i);
       assert.equal(submitted, undefined, 'a cold cache must not invoke a model or wait for its source');
     }
     calendarReady({ text: 'Calendar fixture' });

@@ -82,6 +82,13 @@ real source/publication acceptance before this is a live repair.
 
 ## Publishing contract
 
+The opt-in `create_only: true` path is unavailable: its dedicated ingest
+endpoint refuses all writes until authenticated owner approval of the exact
+operation and originating run can be enforced at the database write boundary.
+The prepared database insert refuses an existing or concurrently created slug
+atomically. Ordinary board upserts remain unchanged and retain their existing
+bearer-credential authority; the create-only hold does not protect those APIs.
+
 The existing bearer credential `FROST_INGEST_TOKEN` (at least 32 characters)
 authorizes both the unchanged `POST /api/frost/boards` legacy API and the generic
 `POST /api/boards/publish` boundary. The same timing-safe token check and ingest
