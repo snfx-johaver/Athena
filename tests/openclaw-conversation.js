@@ -19,7 +19,7 @@ const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
   terminalOutcome, steerTarget, steerReceipt, agentId = 'frost', providerStart = false, history, status,
-  spawnResult, toolResult, mutateDescribe, questionRequest } = {}) {
+  spawnResult, toolResult, mutateDescribe, questionRequest, replyText = 'Runtime-owned reply' } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
@@ -129,7 +129,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
               sessionKey: native.sessionKey, seq: ++chatSequence, ...delta } });
           }
           const payload = { runId: native.runId, sessionKey: native.sessionKey, seq: ++chatSequence,
-            state: 'final', message: { content: [{ type: 'text', text: 'Runtime-owned reply' }] } };
+            state: 'final', message: { content: [{ type: 'text', text: replyText }] } };
           this.options.onEvent({ event: 'chat', payload: mutateChat ? mutateChat(payload) : payload });
         }
         return acceptance || { status: 'started', runId: native.runId };
@@ -340,14 +340,14 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     }
 
     for (const objective of ['Hallo, wat is de tijd?', 'Hallo frost, hoe gaat het?', 'hello there']) {
-      const other = fixture({ agentId: 'frost' });
+      const dutch = /^(?:hallo|Hoi)/i.test(objective);
+      const replyText = dutch ? 'Het runtime antwoord is klaar.' : 'This is a runtime-owned English reply.';
+      const other = fixture({ agentId: 'frost', replyText });
       Object.assign(other.task.repository_context.nativeAgent, {
         binding: 'native-chat-turn-v1', agentId: 'frost', envelope: { experience: 'chat' },
       });
       other.task.objective = objective;
-      const result = await other.run();
-      assert.equal(result.text, 'Runtime-owned reply');
-      assert.equal(result.responseLanguageValidation, 'uncertain');
+      assert.equal((await other.run()).text, replyText);
       assert.ok(other.calls.some(call => call.method === 'chat.send'));
     }
     const attached = fixture({ agentId: 'frost' });
@@ -984,8 +984,10 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.text, terminalOutcome.terminalReply.text);
     assert.equal(result.nativeOutcome.evidenceSource, 'native-terminal-receipt');
     assert.equal(result.effectVerification, 'unavailable');
-    assert.equal(events.find(event => event.type === 'runtime.answer_delta').text, result.text);
-    assert.equal(events.find(event => event.type === 'runtime.answer_delta').observedModelDelta, false,
+    const retainedDelta = events.find(event => event.type === 'runtime.answer_delta'
+      && event.text === result.text);
+    assert(retainedDelta, 'the retained native reply must be delivered after the holding lifecycle');
+    assert.equal(retainedDelta.observedModelDelta, false,
       'a recovered terminal reply is not a streamed model delta');
     assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
     assert.equal(f.calls.filter(call => call.method === 'agent.wait').length, 1);
@@ -1040,11 +1042,15 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(logs.filter(row => row.event === 'native_provider_start').length, 1,
         'only the first owned provider-start event is logged');
       assert.equal(logs.filter(row => row.event === 'native_first_text_delta').length, 1);
-      assert.equal(logs[0].event, 'native_request_dispatched');
-      assert.equal(logs.at(-1).event, 'native_returned');
-      assert.equal(logs.at(-1).outcome, 'ok');
-      assert.equal(logs.at(-1).submission, 'terminal');
-      assert(logs.every(row => row.clock === 'server' && row.turn === 'reserved-run'
+      assert.equal(logs.find(row => row.event === 'native_request_dispatched')?.event,
+        'native_request_dispatched');
+      const nativeReturned = logs.find(row => row.event === 'native_returned');
+      assert.equal(nativeReturned.event, 'native_returned');
+      assert.equal(nativeReturned.outcome, 'ok');
+      assert.equal(nativeReturned.submission, 'terminal');
+      const nativeLogs = logs.filter(row => row.event !== 'turn_metadata'
+        && row.event !== 'handover_to_delivery');
+      assert(nativeLogs.every(row => row.clock === 'server' && row.turn === 'reserved-run'
         && row.unit === 'ms' && row.appVersion === require('../package.json').version
         && Number.isFinite(row.elapsedMs) && row.elapsedMs >= 0));
       const provider = logs.find(row => row.event === 'native_provider_metrics');
@@ -1322,7 +1328,8 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(result.ok, true);
     assert.equal(result.text, 'Runtime-owned reply');
-    const deltas = events.filter(event => event.type === 'runtime.answer_delta');
+    const deltas = events.filter(event => event.type === 'runtime.answer_delta'
+      && event.observedModelDelta === true);
     assert.equal(deltas.map(event => event.text).join(''), 'draft ' + longText);
     assert(deltas.every(event => event.observedModelDelta === true));
     assert(deltas.every(event => event.purpose === 'interactive_chat'

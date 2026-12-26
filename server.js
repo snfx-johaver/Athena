@@ -365,6 +365,7 @@ const { classifyTurn, createFastPathHandler } = require('./lib/turnRouter');
 const {
   resolveResponseLanguage,
   localizeKeeperRecall,
+  handoverHoldingAnswer,
   responseLanguageFailure,
   responseLanguageInstruction,
   responseLanguageUnavailable,
@@ -8876,16 +8877,23 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS)]);
   const runId = crypto.randomUUID();
   const routeStartedAt = Date.now();
+  const routeTimingStartedAt = routeStartedAt;
   const preRequestStartedAt = routeStartedAt;
   const locals = req.app?.locals || {};
   const measurementPosition = locals.serverChatMeasurementTurn
     = Math.min((Number.isSafeInteger(locals.serverChatMeasurementTurn) ? locals.serverChatMeasurementTurn : 0) + 1, 4);
-  const previousOwnerTurn = [...messages.slice(0, -1)].reverse().find(message => message.role === 'user')?.content;
-  const responseLanguage = resolveResponseLanguage(messages.at(-1).content, previousOwnerTurn);
-  const unknownAnswer = responseLanguage === 'nl' ? 'Ik weet het niet.'
-    : responseLanguage === 'en' ? "I don't know." : '—';
-  const chatUnavailable = responseLanguage === 'nl' ? 'De chatservice is niet beschikbaar.'
-    : responseLanguage === 'en' ? 'The chat service is unavailable.' : '⚠';
+  const previousOwnerTurn = [...messages.slice(0, -1)].reverse()
+    .find(message => message.role === 'user')?.content;
+  const responseLanguage = typeof resolveResponseLanguage === 'function'
+    ? resolveResponseLanguage(messages.at(-1).content, previousOwnerTurn) : null;
+  const unknownAnswer = typeof responseLanguageUnavailable === 'function'
+    ? (responseLanguage === 'nl' ? 'Ik weet het niet.'
+      : responseLanguage === 'en' ? "I don't know." : '—')
+    : "I don't know";
+  const chatUnavailable = typeof responseLanguageUnavailable === 'function'
+    ? (responseLanguage === 'nl' ? 'De chatservice is niet beschikbaar.'
+      : responseLanguage === 'en' ? 'The chat service is unavailable.' : '⚠')
+    : 'OpenClaw is unavailable';
   const greeting = greetingTemplate(messages.at(-1).content, responseLanguage);
   const turnRoute = greeting ? { agentId: 'fast-path', route: 'fast-path', reason: 'greeting' }
     : classifyTurn(messages.at(-1).content);
@@ -8898,9 +8906,27 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     if (signal.aborted || res.destroyed) return;
     logger.warn('chat', 'Fast-path response unavailable', { code: error.code || 'fast_path_unavailable' });
     return res.status(503).json({ error: responseLanguage === 'nl'
-      ? 'Het snelle antwoord is niet beschikbaar.' : responseLanguage === 'en'
-        ? 'The fast response is unavailable.' : '⚠' });
+      ? 'Het snelle antwoord is niet beschikbaar.'
+      : responseLanguage === 'en' ? 'The fast response is unavailable.' : '⚠' });
   }
+  console.log('[Frost] latency', JSON.stringify({
+    clock: 'server', unit: 'ms', appVersion: pkg.version, turn: runId,
+    event: 'turn_route_stage', ingress: 'chat',
+    requestToRouteMs: Math.max(0, Date.now() - routeTimingStartedAt),
+    category: turnRoute.reason === 'calendar-read' ? 'calendar'
+      : turnRoute.reason === 'clock' ? 'clock'
+      : turnRoute.reason === 'weather' ? 'weather'
+      : turnRoute.reason === 'keeper-recall' ? 'keeper'
+      : turnRoute.reason === 'household-temperature' ? 'home-state'
+      : /\b(?:mail|email)\b/i.test(messages.at(-1).content) ? 'mail'
+      : /\b(?:todo|task|to do)\b/i.test(messages.at(-1).content) ? 'todo'
+      : /\b(?:onedrive|one drive)\b/i.test(messages.at(-1).content) ? 'onedrive'
+      : /\b(?:web|search|fetch|research)\b/i.test(messages.at(-1).content) ? 'web'
+      : /\b(?:call history|calls?|phone)\b/i.test(messages.at(-1).content) ? 'call-history'
+      : turnRoute.reason === 'tool-or-multi-step' ? 'delegation'
+      : 'chat',
+    language: responseLanguage === 'en' || responseLanguage === 'nl' ? responseLanguage : 'unknown',
+  }));
   const routedAgentId = fastReply?.text ? 'fast-path' : 'frost';
   const recallTurn = !fastReply?.text && shouldRecall(messages.at(-1).content);
   const recallStartedAt = Date.now();
@@ -9041,14 +9067,28 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       keeperContext = buildKeeperRecallWorkContext(recall);
     }
     routePreDispatchMs = Math.max(0, Math.round(Date.now() - preRequestStartedAt));
-    let result = fastReply?.text ? { ok: true, text: fastReply.text } : await runOpenclawConversation({
-      env: getGatewayEnv(), agentId: routedAgentId, reservedRunId: runId,
-      sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
-      messages: turnMessages, timeoutMs: turnTimeoutMs,
-      keeperContext, clientVersion: pkg.version, signal: turnSignal,
-    });
+    let result = fastReply?.text ? { ok: true, text: fastReply.text } : null;
+    if (!result) {
+      const modelInput = {
+        env: getGatewayEnv(),
+        agentId: routedAgentId,
+        reservedRunId: runId,
+        sessionId: `${req.sessionID}:voice:${runId}`,
+        liveRequestKey: req.sessionID,
+        messages: turnMessages,
+        timeoutMs: turnTimeoutMs,
+        routeCompletedAtMs: Date.now(),
+        keeperContext,
+        clientVersion: pkg.version,
+        signal: turnSignal,
+      };
+      res.write(mcpContentChunk(handoverHoldingAnswer(responseLanguage)));
+      result = await runOpenclawConversation(modelInput);
+    }
     const languageValidation = !fastReply?.text && result?.ok === true
-      ? validateResponseLanguage(result.text, responseLanguage) : null;
+      ? (typeof validateResponseLanguage === 'function'
+        ? validateResponseLanguage(result.text, responseLanguage)
+        : { status: 'unverified', detectedLanguage: null }) : null;
     const languageRejected = responseLanguage !== null && languageValidation
       && ['mismatch', 'bilingual'].includes(languageValidation.status);
     const hasAnswer = !languageRejected && result?.ok === true
@@ -10708,67 +10748,96 @@ initData().then(async () => {
         },
         createWhisperSocket: () => new WebSocket(whisperUrl),
         runAgentTurn: async (turn) => {
+          const routeTimingStartedAt = Date.now();
           const runId = crypto.randomUUID();
           const text = turn.messages?.at(-1)?.content;
           const currentOwnerTurn = [...(turn.messages || [])].reverse()
             .find(message => message?.role === 'user')?.content || text;
           const previousOwnerTurn = [...dialogue].reverse()
             .find(message => message?.role === 'user')?.content;
-          const responseLanguage = resolveResponseLanguage(
-            currentOwnerTurn, previousOwnerTurn, turn.inputLanguage,
-          );
+          const responseLanguage = typeof resolveResponseLanguage === 'function'
+            ? resolveResponseLanguage(currentOwnerTurn, previousOwnerTurn, turn.inputLanguage) : null;
           try {
-            if (await readTalkAgent() !== talkAgentId) {
-              throw new Error('Native Talk agent changed; reconnect to continue');
-            }
-            const turnRoute = classifyTurn(text);
-            const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
-              ? greetingTemplate(turn.messages[0].content, responseLanguage) : null;
-            const fastReply = greeting ? { text: greeting }
-              : await handleFastPath(turnRoute, text, { signal: turn.signal, language: responseLanguage });
-            const routedAgentId = fastReply?.text ? 'fast-path' : 'frost';
-            console.log('[Frost] realtime turn route', JSON.stringify({
-              route: fastReply?.text ? 'fast-path' : turnRoute.route,
-              reason: greeting ? 'greeting' : turnRoute.reason,
-              agentId: routedAgentId,
-            }));
-            let result = fastReply?.text ? { ok: true, text: fastReply.text } : await runOpenclawConversation({
-              ...turn, agentId: routedAgentId, env: getGatewayEnv(), reservedRunId: runId,
-              sessionId: `${sessionId}:voice:${runId}`, liveRequestKey: sessionId,
-              messages: [
-                { role: 'system', content: responseLanguageInstruction(responseLanguage) },
-                ...dialogue.slice(-12), ...turn.messages,
-              ],
-              clientVersion: pkg.version,
-            });
-            if (!result?.ok || !result.text) {
-              result = { ...result, ok: false, text: responseLanguageUnavailable(responseLanguage), responseLanguage };
-            }
-            if (result?.ok && result.text && !fastReply?.text) {
-              const languageValidation = validateResponseLanguage(result.text, responseLanguage);
-              if (responseLanguage !== null
+          if (await readTalkAgent() !== talkAgentId) {
+            const error = new Error('Native Talk agent changed; reconnect to continue');
+            error.responseLanguage = responseLanguage;
+            throw error;
+          }
+          const turnRoute = classifyTurn(text);
+          const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
+            ? greetingTemplate(turn.messages[0].content, responseLanguage) : null;
+          const fastReply = greeting ? { text: greeting }
+            : await handleFastPath(turnRoute, text, { signal: turn.signal, language: responseLanguage });
+          const routedAgentId = fastReply?.text ? 'fast-path' : 'frost';
+          console.log('[Frost] realtime turn route', JSON.stringify({
+            route: fastReply?.text ? 'fast-path' : turnRoute.route,
+            reason: greeting ? 'greeting' : turnRoute.reason,
+            agentId: routedAgentId,
+          }));
+          console.log('[Frost] latency', JSON.stringify({
+            clock: 'server', unit: 'ms', appVersion: pkg.version, turn: runId,
+            event: 'turn_route_stage', ingress: 'talk',
+            requestToRouteMs: Math.max(0, Date.now() - routeTimingStartedAt),
+            category: turnRoute.reason === 'calendar-read' ? 'calendar'
+              : turnRoute.reason === 'clock' ? 'clock'
+              : turnRoute.reason === 'weather' ? 'weather'
+              : turnRoute.reason === 'keeper-recall' ? 'keeper'
+              : turnRoute.reason === 'household-temperature' ? 'home-state'
+              : /\b(?:mail|email)\b/i.test(text) ? 'mail'
+              : /\b(?:todo|task|to do)\b/i.test(text) ? 'todo'
+              : /\b(?:onedrive|one drive)\b/i.test(text) ? 'onedrive'
+              : /\b(?:web|search|fetch|research)\b/i.test(text) ? 'web'
+              : /\b(?:call history|calls?|phone)\b/i.test(text) ? 'call-history'
+              : turnRoute.reason === 'tool-or-multi-step' ? 'delegation'
+              : 'chat',
+            language: responseLanguage === 'en' || responseLanguage === 'nl' ? responseLanguage : 'unknown',
+          }));
+          let result = fastReply?.text ? { ok: true, text: fastReply.text } : await runOpenclawConversation({
+            ...turn,
+            agentId: routedAgentId,
+            env: getGatewayEnv(),
+            reservedRunId: runId,
+            sessionId: `${sessionId}:voice:${runId}`,
+            liveRequestKey: sessionId,
+            messages: [
+              ...((typeof responseLanguageInstruction === 'function'
+                ? [{ role: 'system', content: responseLanguageInstruction(responseLanguage) }]
+                : [])),
+              ...dialogue.slice(-12),
+              ...turn.messages,
+            ],
+            clientVersion: pkg.version,
+            routeCompletedAtMs: Date.now(),
+            signal: turn.signal,
+          });
+          if (!result?.ok || !result.text) {
+            result = { ...result, ok: false, text: responseLanguageUnavailable(responseLanguage), responseLanguage };
+          }
+          if (result?.ok && result.text && !fastReply?.text) {
+            const languageValidation = typeof validateResponseLanguage === 'function'
+              ? validateResponseLanguage(result.text, responseLanguage)
+              : { status: 'unverified', detectedLanguage: null };
+            if (responseLanguage !== null
                 && ['mismatch', 'bilingual'].includes(languageValidation.status)) {
-                result = {
-                  ...result,
-                  text: responseLanguageFailure(responseLanguage),
-                  responseLanguageValidation: languageValidation.status,
-                };
-              } else {
-                result = {
-                  ...result,
-                  responseLanguageValidation: languageValidation.status,
-                };
-              }
-              result.responseLanguage = responseLanguage;
-            } else if (result?.ok && result.text) {
-              result.responseLanguage = responseLanguage;
+              result = {
+                ...result,
+                text: typeof responseLanguageFailure === 'function'
+                  ? responseLanguageFailure(responseLanguage) : null,
+                responseLanguageValidation: languageValidation.status,
+              };
+            } else {
+              result = { ...result, responseLanguageValidation: languageValidation.status };
             }
-            if (!turn.signal?.aborted) {
-              dialogue.push(...turn.messages);
-              if (result.ok) dialogue.push({ role: 'assistant', content: result.text });
-              dialogue.splice(0, Math.max(0, dialogue.length - 12));
-            }
-            return result;
+            result.responseLanguage = responseLanguage;
+          } else if (result?.ok && result.text) {
+            result.responseLanguage = responseLanguage;
+          }
+          if (!turn.signal?.aborted) {
+            dialogue.push(...turn.messages);
+            if (result.ok) dialogue.push({ role: 'assistant', content: result.text });
+            dialogue.splice(0, Math.max(0, dialogue.length - 12));
+          }
+          return result;
           } catch (error) {
             if (turn.signal?.aborted) throw error;
             logger.warn('voice', 'Talk turn unavailable', { code: error.code || 'turn_unavailable' }, clientIp);

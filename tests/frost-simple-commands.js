@@ -68,6 +68,7 @@ function chatHandler(run, id) {
     runOpenclawConversation: run,
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
     resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
+    handoverHoldingAnswer: require('../lib/responseLanguage').handoverHoldingAnswer,
     responseLanguageFailure: require('../lib/responseLanguage').responseLanguageFailure,
     responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
     validateResponseLanguage: require('../lib/responseLanguage').validateResponseLanguage,
