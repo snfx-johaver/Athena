@@ -4768,7 +4768,7 @@ async function httpTurnFixture(options = {}) {
         search: async () => { searchCalls++; return { engine: 'pgvector', retrieval: 'semantic', results: rows }; },
       }),
       weatherFastPath: async text => { weatherCalls++; return text === 'weather now' ? { text: 'Weather unavailable.' } : null; },
-      runConversation: async options => { calls++; return { ok: true, text: options.keeperContext ? 'Synthesized' : 'Native' }; },
+      runConversation: async options => { calls++; return { ok: true, text: options.keeperContext ? 'Synthesized' : 'This is an English answer.' }; },
     });
     const task = taskFor('frost');
     const answer = await adapter.startNativeTurn(task);
@@ -4782,7 +4782,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(calls, 0);
     for (const [objective, expected] of [['Hey Frost, what do you remember about Maple Office, please?',
       'Volgens Keeper: "The office is painted blue."'], ['weather now', 'Weather unavailable.'],
-    ['Hey Frost, turn on the light', 'Native']]) {
+    ['Hey Frost, turn on the light', 'This is an English answer.']]) {
       const answer = await adapter.startNativeTurn({ ...taskFor('frost'), objective });
       assert.strictEqual(answer.text, expected, objective);
     }
@@ -4877,7 +4877,12 @@ async function httpTurnFixture(options = {}) {
         settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
         now: () => new Date('2026-09-30T22:00:00Z'),
       }),
-      runConversation: async () => { models++; return { ok: true, text: 'Native' }; },
+      runConversation: async options => {
+        models++;
+        const objective = String(options.messages?.at(-1)?.content || '');
+        return { ok: true, text: /\b(?:het|de|wat|staat|morgen)\b/i.test(objective)
+          ? 'Het antwoord is klaar.' : 'This is an English answer.' };
+      },
     });
     const task = { objective: '', repository_context: { nativeAgent: {
       origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost-mind',
@@ -4904,13 +4909,15 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(models, 0);
     const householdCallsBeforeCalendar = householdCalls.length;
     for (const objective of ["What's on my calendar tomorrow?", 'Wat staat er morgen in mijn agenda?']) {
-      assert.strictEqual((await adapter.startNativeTurn({ ...task, objective })).text, 'Native');
+      const answer = await adapter.startNativeTurn({ ...task, objective });
+      assert.strictEqual(answer.text, /\b(?:het|de|wat|staat|morgen)\b/i.test(objective)
+        ? 'Het antwoord is klaar.' : 'This is an English answer.');
     }
     assert.strictEqual(householdCalls.length, householdCallsBeforeCalendar,
       'calendar reads bypass the household integration and enter Frost Mind');
     assert.strictEqual(models, 2);
     const write = 'Add a meeting to my calendar tomorrow';
-    assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: write })).text, 'Native');
+    assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: write })).text, 'This is an English answer.');
     assert.strictEqual(householdCalls.at(-1), write, 'calendar writes retain the existing fast-path check');
     assert.strictEqual(models, 3);
   });
