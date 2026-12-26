@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.143.1](https://github.com/snfx-johaver/Athena/compare/v5.143.0...v5.143.1) (2026-12-26)
+
+
+### Fixed
+
+* **frost:** add generic turn handover and read fast paths ([#983](https://github.com/snfx-johaver/Athena/issues/983)) ([a4d7c57](https://github.com/snfx-johaver/Athena/commit/a4d7c5766d9f509594de36f24c764e633f58bdbf))
+* **frost:** preserve cold read continuations ([#987](https://github.com/snfx-johaver/Athena/issues/987)) ([a2a2870](https://github.com/snfx-johaver/Athena/commit/a2a2870ad1257ccb4c91cbe2130efa8db52a5cd5))
+
 ## [5.143.0](https://github.com/snfx-johaver/Athena/compare/v5.142.4...v5.143.0) (2026-12-26)
 
 
