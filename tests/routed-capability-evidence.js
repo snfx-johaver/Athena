@@ -97,7 +97,7 @@ async function drive(rounds, responses, options = {}) {
 async function main() {
   await check('native chat route has no routed preflight: grants, web grounding and capability markers cannot reach it', () => {
     const start = server.indexOf("app.post('/api/ai/chat'");
-    const end = server.indexOf("\napp.post('/api/ai/transcribe'", start);
+    const end = server.indexOf("\napp.post('/api/frost/voice/events'", start);
     assert.ok(start >= 0 && end > start);
     const chat = server.slice(start, end);
     for (const forbidden of ['capabilityProfiles', 'webSearch', 'routedReadToolRequirement',
@@ -105,7 +105,9 @@ async function main() {
       assert.ok(!chat.includes(forbidden), 'native route must not consume ' + forbidden);
     }
     assert.match(chat, /req\.body\?\.messages/);
-    assert.match(chat, /env: getGatewayEnv\(\),\s*agentId: routedAgentId,\s*reservedRunId: runId,/);
+    assert.match(chat, /const modelInput = \{\s*env: getGatewayEnv\(\),\s*agentId: routedAgentId,\s*reservedRunId: runId,/,
+      'native model input must bind to the routed agent');
+    assert.match(chat, /runOpenclawConversation\(modelInput\)/);
     assert.match(chat, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/);
     assert.ok(!/requireCapabilityEvidence/.test(app), 'the client no longer marks routed private MCP turns');
   });

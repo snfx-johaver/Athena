@@ -113,15 +113,17 @@ const mutations = [
     name: 'native chat route consumes client capability grants like the retired routed preflight',
     target: 'server',
     routed: true,
-    anchor: 'env: getGatewayEnv(), agentId: routedAgentId, reservedRunId: runId,',
-    replacement: 'env: getGatewayEnv(), agentId: routedAgentId, capabilityProfiles: req.body.capabilityProfiles, reservedRunId: runId,',
+    anchor: 'env: getGatewayEnv(),\n        agentId: routedAgentId,\n        reservedRunId: runId,',
+    replacement: 'env: getGatewayEnv(),\n        agentId: routedAgentId,\n        capabilityProfiles: req.body.capabilityProfiles,\n        reservedRunId: runId,',
+    expectedFailure: /native route must not consume capabilityProfiles/,
   },
   {
-    name: 'native chat route leaves frost-mind and runs an unrestricted agent',
+    name: 'native chat route leaves frost and runs an unrestricted agent',
     target: 'server',
     routed: true,
-    anchor: 'env: getGatewayEnv(), agentId: routedAgentId, reservedRunId: runId,',
-    replacement: "env: getGatewayEnv(), agentId: 'main', reservedRunId: runId,",
+    anchor: 'env: getGatewayEnv(),\n        agentId: routedAgentId,\n        reservedRunId: runId,',
+    replacement: "env: getGatewayEnv(),\n        agentId: 'main',\n        reservedRunId: runId,",
+    expectedFailure: /native model input must bind to the routed agent/,
   },  {
     name: 'routed round diagnostics omit stopped native calls',
     target: 'loop',
@@ -188,6 +190,10 @@ try {
     const result = run(env, selectedSuite);
     assert.notStrictEqual(result.status, 0,
       `MUST-FAIL CONTROL missed: ${mutation.name}\n${result.stdout}\n${result.stderr}`);
+    if (mutation.expectedFailure) {
+      assert.match(`${result.stdout}\n${result.stderr}`, mutation.expectedFailure,
+        `mutant failed for an unrelated reason: ${mutation.name}`);
+    }
     caught += 1;
     console.log(`  \u2713 caught: ${mutation.name}`);
   }
