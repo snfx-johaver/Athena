@@ -269,8 +269,23 @@ check('the native chat route no longer injects board or live task context itself
   const route = server.slice(server.indexOf("app.post('/api/ai/chat'"),
     server.indexOf("app.post('/api/frost/voice/events'"));
   assert.ok(route.length > 200, 'actual native chat route extracted');
-  assert.doesNotMatch(route, /withAgentBoardContext\(|withSiteRag\(|boardMessages|modelMessages/);
-  assert.match(route, /runOpenclawConversation\(\{[\s\S]*?messages:\s*(?:messages\.slice\(-13\)|turnMessages)/);
+  function assertRouting(source) {
+    assert.doesNotMatch(source, /withAgentBoardContext\(|withSiteRag\(|boardMessages|modelMessages/);
+    assert.match(source, /let turnMessages = \[\s*\{ role: 'system', content: responseLanguageInstruction\(responseLanguage\) \},\s*\.\.\.messages\.slice\(-13\),\s*\];/);
+    assert.match(source, /const modelInput = \{[\s\S]*?messages: turnMessages,/);
+    assert.match(source, /runOpenclawConversation\(modelInput\)/);
+  }
+  assertRouting(route);
+  for (const [before, after] of [
+    ['messages: turnMessages,', 'messages: [],'],
+    ['...messages.slice(-13),', '...[],'],
+    ['runOpenclawConversation(modelInput)', 'runOpenclawConversation({})'],
+    ['let turnMessages = [', 'let turnMessages = [withSiteRag(messages),'],
+  ]) {
+    const mutant = route.replace(before, after);
+    assert.notStrictEqual(mutant, route);
+    assert.throws(() => assertRouting(mutant), assert.AssertionError);
+  }
 });
 
 check('OpenClaw receives task grounding inside its dispatched user turn', () => {

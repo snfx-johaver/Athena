@@ -588,7 +588,7 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
     const route = serverJs.slice(serverJs.indexOf("app.post('/api/ai/chat'"),
       serverJs.indexOf("app.post('/api/frost/voice/events'"));
     assert.ok(route.length > 200, 'the actual OpenClaw chat route must be bounded');
-    assert.match(route, /runOpenclawConversation\(\{/);
+    assert.match(route, /runOpenclawConversation\(modelInput\)/);
     assert.match(route, /X-SNFX-AI-Label/);
     assert.doesNotMatch(route, /LOCALAI_BASE/);
   });
@@ -685,16 +685,19 @@ function startFakeGateway({ password, behaviour = 'ok', hello = REAL_SHAPED_HELL
   await check('/api/ai/chat: an unavailable OpenClaw is an honest terminal error frame, never a silent fallback', () => {
     const start = serverJs.indexOf("app.post('/api/ai/chat'");
     const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
-    assert.match(route, /error: chatUnavailable/);
     assert.match(route, /responseLanguage === 'nl'\s+\? 'De chatservice is niet beschikbaar\.'\s+: responseLanguage === 'en'\s+\? 'The chat service is unavailable\.'/);
+    assert.match(route, /const chatUnavailable = [^]*?'OpenClaw is unavailable';/);
+    assert.match(route, /error: chatUnavailable,\s*status: 424, provider: 'openclaw'/);
     assert.match(route, /reason: signal\.aborted \? 'timeout' : 'upstream_error'/);
+    assert.match(route, /endChatStream\('failed'\)/);
     assert.doesNotMatch(route, /LOCALAI_BASE|fetchLocalInference/);
   });
 
   await check('/api/ai/chat: native and template responses have distinct labels', () => {
     const start = serverJs.indexOf("app.post('/api/ai/chat'");
     const route = serverJs.slice(start, serverJs.indexOf("app.post('/api/frost/voice/events'", start));
-    const labelStart = route.indexOf("res.setHeader('X-SNFX-AI-Label'");
+    assert.match(route, /res\.setHeader\('X-SNFX-AI-Label', 'Athena \/ template'\)/);
+    const labelStart = route.indexOf("res.setHeader('X-SNFX-AI-Label', greeting");
     assert.notStrictEqual(labelStart, -1, 'chat label header not found');
     const labelEnd = route.indexOf(';', labelStart);
     assert.notStrictEqual(labelEnd, -1, 'chat label header statement is incomplete');
