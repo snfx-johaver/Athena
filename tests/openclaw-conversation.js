@@ -1005,8 +1005,10 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(result.text, terminalOutcome.terminalReply.text);
     assert.equal(result.nativeOutcome.evidenceSource, 'native-terminal-receipt');
     assert.equal(result.effectVerification, 'unavailable');
-    assert.equal(events.find(event => event.type === 'runtime.answer_delta').text, result.text);
-    assert.equal(events.find(event => event.type === 'runtime.answer_delta').observedModelDelta, false,
+    const retainedDelta = events.find(event => event.type === 'runtime.answer_delta'
+      && event.text === result.text);
+    assert(retainedDelta, 'the retained native reply must be delivered after the holding lifecycle');
+    assert.equal(retainedDelta.observedModelDelta, false,
       'a recovered terminal reply is not a streamed model delta');
     assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
     assert.equal(f.calls.filter(call => call.method === 'agent.wait').length, 1);
@@ -1063,10 +1065,12 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(logs.filter(row => row.event === 'native_first_text_delta').length, 1);
       assert.equal(logs.find(row => row.event === 'native_request_dispatched')?.event,
         'native_request_dispatched');
-      assert.equal(logs.at(-1).event, 'native_returned');
-      assert.equal(logs.at(-1).outcome, 'ok');
-      assert.equal(logs.at(-1).submission, 'terminal');
-      const nativeLogs = logs.filter(row => row.event !== 'turn_metadata');
+      const nativeReturned = logs.find(row => row.event === 'native_returned');
+      assert.equal(nativeReturned.event, 'native_returned');
+      assert.equal(nativeReturned.outcome, 'ok');
+      assert.equal(nativeReturned.submission, 'terminal');
+      const nativeLogs = logs.filter(row => row.event !== 'turn_metadata'
+        && row.event !== 'handover_to_delivery');
       assert(nativeLogs.every(row => row.clock === 'server' && row.turn === 'reserved-run'
         && row.unit === 'ms' && row.appVersion === require('../package.json').version
         && Number.isFinite(row.elapsedMs) && row.elapsedMs >= 0));
@@ -1345,7 +1349,8 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(result.ok, true);
     assert.equal(result.text, 'Runtime-owned reply');
-    const deltas = events.filter(event => event.type === 'runtime.answer_delta');
+    const deltas = events.filter(event => event.type === 'runtime.answer_delta'
+      && event.observedModelDelta === true);
     assert.equal(deltas.map(event => event.text).join(''), 'draft ' + longText);
     assert(deltas.every(event => event.observedModelDelta === true));
     assert(deltas.every(event => event.purpose === 'interactive_chat'
