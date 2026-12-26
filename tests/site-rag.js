@@ -503,7 +503,7 @@ async function withFetch(fake, fn) {
     ["'fast-path' : 'frost'", "'fast-path' : 'grid'"],
     ['agentId: routedAgentId,\n        reservedRunId', "agentId: 'grid',\n        reservedRunId"],
     ['runOpenclawConversation(modelInput)', 'runOpenclawConversation({})'],
-    ['let turnMessages = messages.slice(-13);', 'let turnMessages = await withSiteRag(messages, req, res);'],
+    ['let turnMessages = [', 'let turnMessages = [await withSiteRag(messages, req, res),'],
   ]) {
     const mutated = nativeChatRoute.replace(original, replacement);
     assert.notStrictEqual(mutated, nativeChatRoute, 'mutation must change the route');
