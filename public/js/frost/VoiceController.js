@@ -513,6 +513,7 @@ export class VoiceController {
     this._conversationStartedAt = 0;
 
     this.chatHistory = [];
+    this._lastOwnerTurn = null;
     this.wakeWordDetector = null;
     // The speech-then-confirm trigger. Exactly one of this and
     // wakeWordDetector is ever non-null -- see initialize(), which branches on
@@ -1413,9 +1414,14 @@ export class VoiceController {
         });
       }
       if (ws.readyState !== WebSocket.OPEN) throw new Error('Talk text connection unavailable');
+      const resolver = typeof window !== 'undefined' && window.SNFXResponseLanguage;
+      const previous = this._lastOwnerTurn
+        || [...(this.chatHistory || [])].reverse().find(item => item.role === 'user')?.content;
+      const language = resolver ? resolver.resolveResponseLanguage(message, previous) : null;
       this.onTranscript(message);
       this.onResponseStart();
-      ws.send(JSON.stringify({ type: 'input_text', text: message }));
+      ws.send(JSON.stringify({ type: 'input_text', text: message, ...(language ? { language } : {}) }));
+      this._lastOwnerTurn = message;
     } catch (error) {
       this._realtimeTextBusy = false;
       throw error;
@@ -1531,6 +1537,7 @@ export class VoiceController {
       case 'conversation.item.input_audio_transcription.completed':
         if (event.transcript) {
           const transcript = normalizeVoiceTranscript(event.transcript);
+          this._lastOwnerTurn = transcript;
           console.log('[Frost] User said:', transcript);
           this.onTranscript(transcript);
         }
@@ -3333,8 +3340,10 @@ export class VoiceController {
   async _doChat(userText) {
     const timing = this._voiceTiming;
     const resolver = typeof window !== 'undefined' && window.SNFXResponseLanguage;
-    const previous = [...(this.chatHistory || [])].reverse().find(message => message.role === 'user');
-    const responseLanguage = resolver ? resolver.resolveResponseLanguage(userText, previous?.content) : null;
+    const previous = this._lastOwnerTurn
+      || [...(this.chatHistory || [])].reverse().find(message => message.role === 'user')?.content;
+    const responseLanguage = resolver ? resolver.resolveResponseLanguage(userText, previous) : null;
+    this._lastOwnerTurn = userText;
     if (this._pendingModelTurn) this._interruptHttpSpeech();
     const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let activityLabel = this.config.CHAT_MODEL;
@@ -4720,6 +4729,7 @@ export class VoiceController {
     this._resetState();
     this.conversationActive = false;
     this.chatHistory = [];
+    this._lastOwnerTurn = null;
     console.log('[Frost] Voice stopped');
   }
 }
