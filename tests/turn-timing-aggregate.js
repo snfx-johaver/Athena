@@ -72,7 +72,7 @@ function group(summary, stage, category = 'home-state') {
     assert.equal(report.includes(secret), false, `report must omit ${secret}`);
   }
   assert.match(report, /home-state/);
-  assert.match(report, /No route-duration event is defined/);
+  assert.match(report, /request to route/);
 }
 
 {
@@ -131,6 +131,22 @@ function group(summary, stage, category = 'home-state') {
   const handover = group(summary, 'foreground_handover');
   assert.equal(handover.completedN, 1);
   assert.equal(handover.censoredN, 0);
+}
+
+{
+  const summary = collect([
+    frost('native_request_dispatched', { elapsedMs: undefined }),
+    frost('native_provider_start', { elapsedMs: 300 }),
+    frost('native_first_text_delta', { elapsedMs: null, status: 'unknown' }),
+  ]);
+  const dispatch = group(summary, 'time_to_native_dispatch');
+  const firstText = group(summary, 'time_to_first_text_delta');
+  const interval = group(summary, 'dispatch_to_provider_start');
+  assert.equal(dispatch.unavailableN, 1);
+  assert.equal(firstText.unavailableN, 1);
+  assert.equal(interval.unavailableN, 1);
+  const report = renderReport(summary);
+  assert.equal(report.includes('NaN'), false);
 }
 
 {
