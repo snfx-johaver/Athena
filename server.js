@@ -502,7 +502,11 @@ const weatherSourceCache = createWeatherSourceCache({
   load: (signal, expectedKey) => loadWeatherForecast(undefined, undefined, signal, { forceRefresh: true, expectedKey }),
   logger,
 });
-const weatherFastPath = createWeatherFastPath({ loadForecast: () => weatherSourceCache.read(), logger });
+const weatherFastPath = createWeatherFastPath({
+  loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
+    ? weatherSourceCache.readWhenReady(signal, onWaiting) : weatherSourceCache.read(),
+  timeoutMs: 9000, logger,
+});
 const clockFastPath = createClockFastPath({ settings: () => readJSON('settings.json') });
 const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath, clockFastPath });
 const agentFabricService = createAgentFabric({
@@ -8918,17 +8922,40 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const greeting = greetingTemplate(messages.at(-1).content, responseLanguage);
   const turnRoute = greeting ? { agentId: 'fast-path', route: 'fast-path', reason: 'greeting' }
     : classifyTurn(messages.at(-1).content);
+  let keepalive;
+  const startFastPathStream = () => {
+    if (res.destroyed || res.writableEnded || res.headersSent) return;
+    setExecutionVisibilityHeaders(res, {
+      runtimeId: 'athena-template', executionClass: 'template', dataBoundary: 'local',
+      privacyLabel: 'Local template', routingReason: turnRoute.reason,
+    });
+    res.setHeader('X-SNFX-AI-Label', 'Athena / template');
+    startStreamingAiResponse(res);
+    res.write(': template pending\n\n');
+    res.write(mcpContentChunk(responseLanguage === 'nl' ? 'Ik controleer dit nog. '
+      : responseLanguage === 'en' ? 'I am checking that now. ' : '…'));
+    keepalive = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
+    }, 4000);
+    keepalive.unref?.();
+  };
   let fastReply;
   try {
     fastReply = greeting ? { text: greeting }
-      : await handleFastPath(turnRoute, messages.at(-1).content, { signal, language: responseLanguage });
+      : await handleFastPath(turnRoute, messages.at(-1).content,
+        { signal, language: responseLanguage, waitForRefresh: true, onWaiting: startFastPathStream });
   } catch (error) {
     unbind();
+    clearInterval(keepalive);
     if (signal.aborted || res.destroyed) return;
     logger.warn('chat', 'Fast-path response unavailable', { code: error.code || 'fast_path_unavailable' });
-    return res.status(503).json({ error: responseLanguage === 'nl'
-      ? 'Het snelle antwoord is niet beschikbaar.'
-      : responseLanguage === 'en' ? 'The fast response is unavailable.' : '⚠' });
+    const message = responseLanguage === 'nl' ? 'Het snelle antwoord is niet beschikbaar.'
+      : responseLanguage === 'en' ? 'The fast response is unavailable.' : '⚠';
+    if (!res.headersSent) return res.status(503).json({ error: message });
+    res.write('data: ' + JSON.stringify({ error: message, status: 503 }) + '\n\n');
+    res.write('data: ' + JSON.stringify({ snfx: { terminalOutcome: 'failed' } }) + '\n\n');
+    res.write('data: [DONE]\n\n');
+    return res.end();
   }
   console.log('[Frost] latency', JSON.stringify({
     clock: 'server', unit: 'ms', appVersion: pkg.version, turn: runId,
@@ -8965,23 +8992,26 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const recallElapsedMs = recallTurn ? Math.max(0, Date.now() - recallStartedAt) : null;
   if (res.destroyed || res.writableEnded || abort.signal.aborted) {
     unbind();
+    clearInterval(keepalive);
     return;
   }
   const recallTemplate = recallTurn && (recall.status !== 'injected'
     || recallElapsedMs >= KEEPER_RECALL_TURN_TIMEOUT_MS || recall.answer);
-  setExecutionVisibilityHeaders(res, fastReply?.text || recallTemplate ? {
-    runtimeId: 'athena-template', executionClass: 'template', dataBoundary: 'local',
-    privacyLabel: 'Local template', routingReason: fastReply?.text ? turnRoute.reason : 'keeper-recall',
-  } : executionVisibility('openclaw', 'native-binding'));
-  res.setHeader('X-SNFX-AI-Label', greeting ? 'Athena / greeting template'
-    : fastReply?.text ? 'Athena / template'
-    : recallTemplate ? 'Athena / Keeper recall template' : 'OpenClaw / Frost');
-  startStreamingAiResponse(res);
-  res.write(fastReply?.text || recallTemplate ? ': template pending\n\n' : ': openclaw pending\n\n');
-  const keepalive = setInterval(() => {
-    if (!res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
-  }, 4000);
-  keepalive.unref?.();
+  if (!res.headersSent) {
+    setExecutionVisibilityHeaders(res, fastReply?.text || recallTemplate ? {
+      runtimeId: 'athena-template', executionClass: 'template', dataBoundary: 'local',
+      privacyLabel: 'Local template', routingReason: fastReply?.text ? turnRoute.reason : 'keeper-recall',
+    } : executionVisibility('openclaw', 'native-binding'));
+    res.setHeader('X-SNFX-AI-Label', greeting ? 'Athena / greeting template'
+      : fastReply?.text ? 'Athena / template'
+      : recallTemplate ? 'Athena / Keeper recall template' : 'OpenClaw / Frost');
+    startStreamingAiResponse(res);
+    res.write(fastReply?.text || recallTemplate ? ': template pending\n\n' : ': openclaw pending\n\n');
+    keepalive = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
+    }, 4000);
+    keepalive.unref?.();
+  }
   let recallStatus = 'not_recalled';
   let routePreDispatchMs = null;
   const recallDecision = safeRecallDiagnostic(recall?.diagnostic);
@@ -10803,7 +10833,8 @@ initData().then(async () => {
           const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
             ? greetingTemplate(turn.messages[0].content, responseLanguage) : null;
           let fastReply = greeting ? { text: greeting }
-            : await handleFastPath(turnRoute, text, { signal: turn.signal, language: responseLanguage });
+            : await handleFastPath(turnRoute, text,
+              { signal: turn.signal, language: responseLanguage, waitForRefresh: true });
           const homeIntent = !turn.taskId && !fastReply?.text ? parseIntent(text) : null;
           if (homeIntent?.kind !== 'calendar' && homeIntent?.action === 'state') {
             fastReply = await householdFastPath(text, { signal: turn.signal, language: responseLanguage });

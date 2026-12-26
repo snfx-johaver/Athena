@@ -665,6 +665,24 @@ function harness(responses, options = {}) {
   ok(logged.slice(1).every(line => !/\b(?:elapsedMs|budgetMs)=/.test(line)),
     'pre-dispatch refusals do not claim a tool duration or budget');
 
+  for (const [turnCategory, expected] of [['unknown', ['mail', 'calendar']], ['web', ['web', 'web']]]) {
+    const stageLogs = [];
+    await executeToolCalls([
+      { id: 'mail', name: 'mail__read', arguments: '{}' },
+      { id: 'calendar', name: 'calendar__read', arguments: '{}' },
+    ], {
+      routes: { mail__read: {}, calendar__read: {} },
+      callTool: async () => ({ ok: true, text: 'fixture' }),
+      timingMetadata: { category: turnCategory },
+      logger: { log: line => stageLogs.push(line), warn() {} },
+    });
+    const categories = stageLogs.filter(line => line.startsWith('[MCP] stage=tool '))
+      .map(line => /\bcategory=([^ ]+)/.exec(line)?.[1]);
+    ok(JSON.stringify(categories) === JSON.stringify(expected),
+      `mixed tool batch uses ${turnCategory === 'unknown' ? 'per-call categories' : 'explicit turn category'}`,
+      JSON.stringify(categories));
+  }
+
   {
     let clock = 100;
     const originalNow = Date.now;

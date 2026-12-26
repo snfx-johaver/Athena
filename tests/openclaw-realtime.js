@@ -951,25 +951,53 @@ async function main() {
     assert(!householdCalls.includes('ha_call_service'));
     let calendarReady;
     let weatherReady;
+    let calendarCalls = 0;
+    let weatherCalls = 0;
     const calendarPending = new Promise(resolve => { calendarReady = resolve; });
     const weatherPending = new Promise(resolve => { weatherReady = resolve; });
     const { createCalendarFastPath } = require('../lib/householdFastPath');
     const { createWeatherFastPath, createWeatherSourceCache } = require('../lib/weather');
     const logger = { warn() {} };
-    const weatherCache = createWeatherSourceCache({ sourceKey: () => 'fixture', load: () => weatherPending, logger });
+    const weatherCache = createWeatherSourceCache({ sourceKey: () => 'fixture',
+      load: () => { weatherCalls++; return weatherPending; }, logger });
     context.handleFastPath = require('../lib/turnRouter').createFastPathHandler({
-      calendarFastPath: createCalendarFastPath({ sourceKey: () => 'fixture', lookup: () => calendarPending, logger }),
-      weatherFastPath: createWeatherFastPath({ loadForecast: () => weatherCache.read(), logger }),
+      calendarFastPath: createCalendarFastPath({ sourceKey: () => 'fixture',
+        lookup: () => { calendarCalls++; return calendarPending; }, logger }),
+      weatherFastPath: createWeatherFastPath({ loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
+        ? weatherCache.readWhenReady(signal, onWaiting) : weatherCache.read(), logger }),
     });
-    for (const prompt of ["What's on my calendar tomorrow?", "What's the weather?"]) {
-      submitted = undefined;
-      const answer = await options.runAgentTurn({ messages: [{ role: 'user', content: prompt }] });
-      assert.match(answer.text, prompt.includes('calendar') ? /still checking/i : /cannot check/i);
-      assert.equal(submitted, undefined, 'a cold cache must not invoke a model or wait for its source');
-    }
+    const talkClient = new FakeSocket();
+    talkClient.readyState = 1;
+    const talkSession = createOpenclawRealtimeSession({
+      clientWs: talkClient, sessionId: 'cold-read-fixture', createWhisperSocket: () => new FakeSocket(),
+      runAgentTurn: options.runAgentTurn, logger: { warn() {}, error() {} },
+    });
+    submitted = undefined;
+    const coldCalendar = talkSession.commitTextTurn("What's on my calendar tomorrow?", 'en');
+    let frames = talkClient.sent.map(JSON.parse);
+    assert(frames.some(event => event.type === 'response.text.delta' && event.delta === "I'm working on it. "),
+      'Talk emits holding before the calendar source resolves');
+    assert(!frames.some(event => event.type === 'response.text.done'));
     calendarReady({ text: 'Calendar fixture' });
+    await coldCalendar;
+    frames = talkClient.sent.map(JSON.parse);
+    assert(frames.some(event => event.type === 'response.text.done' && /Calendar fixture/.test(event.text)));
+    assert.equal(submitted, undefined, 'a cold calendar read must not invoke a model');
+    talkClient.sent.length = 0;
+    const coldWeather = talkSession.commitTextTurn("What's the weather?", 'en');
+    frames = talkClient.sent.map(JSON.parse);
+    assert(frames.some(event => event.type === 'response.text.delta' && event.delta === "I'm working on it. "),
+      'Talk emits holding before the weather source resolves');
+    assert(!frames.some(event => event.type === 'response.text.done'));
     weatherReady({ enabled: true, location: 'Weather fixture', current: { temperatureC: 20,
       condition: 'Clear', apparentC: 20, humidityPercent: 50, windKmh: 5 } });
+    await coldWeather;
+    frames = talkClient.sent.map(JSON.parse);
+    assert(frames.some(event => event.type === 'response.text.done' && /Weather fixture/.test(event.text)));
+    assert.equal(submitted, undefined);
+    assert.equal(calendarCalls, 1);
+    assert.equal(weatherCalls, 1);
+    talkSession.close();
     await new Promise(resolve => setImmediate(resolve));
     for (const [prompt, expected] of [["What's on my calendar tomorrow?", /Calendar fixture/],
       ["What's the weather?", /Weather fixture/]]) {
@@ -979,6 +1007,49 @@ async function main() {
       assert.equal(submitted, undefined, 'a warm cache must not invoke a model');
     }
     weatherCache.close();
+    for (const kind of ['calendar', 'weather']) {
+      let finish;
+      let reads = 0;
+      const source = new Promise(resolve => { finish = resolve; });
+      const audioWeatherCache = createWeatherSourceCache({ sourceKey: () => 'fixture', logger,
+        load: () => { reads++; return source; } });
+      context.handleFastPath = require('../lib/turnRouter').createFastPathHandler({
+        calendarFastPath: createCalendarFastPath({ sourceKey: () => 'fixture', logger,
+          lookup: () => { reads++; return source; } }),
+        weatherFastPath: createWeatherFastPath({
+          loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
+            ? audioWeatherCache.readWhenReady(signal, onWaiting) : audioWeatherCache.read(), logger,
+        }),
+      });
+      const audioClient = new FakeSocket();
+      audioClient.readyState = 1;
+      const whisper = new FakeSocket();
+      const audioSession = createOpenclawRealtimeSession({
+        clientWs: audioClient, sessionId: 'cold-audio-fixture', createWhisperSocket: () => whisper,
+        runAgentTurn: options.runAgentTurn, synthesize: async () => wav24k([1, 2, 3]),
+        logger: { warn() {}, error() {} },
+      });
+      audioSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+      whisper.emit('message', JSON.stringify({ text: kind === 'calendar'
+        ? "What's on my calendar tomorrow?" : "What's the weather?", language: 'en' }));
+      const turn = audioSession.commitTurn();
+      let audioFrames = audioClient.sent.map(JSON.parse);
+      assert(audioFrames.some(event => event.type === 'response.audio_transcript.delta'
+        && event.delta === "I'm working on it. "), `${kind} audio emits holding before its source resolves`);
+      assert(!audioFrames.some(event => event.type === 'response.audio.done'));
+      finish(kind === 'calendar' ? { text: 'Calendar audio fixture' }
+        : { enabled: true, location: 'Weather audio fixture', current: { temperatureC: 20,
+          condition: 'Clear', apparentC: 20, humidityPercent: 50, windKmh: 5 } });
+      await turn;
+      audioFrames = audioClient.sent.map(JSON.parse);
+      assert(audioFrames.some(event => event.type === 'response.audio_transcript.delta'
+        && event.delta.includes(kind === 'calendar' ? 'Calendar audio fixture' : 'Weather audio fixture')));
+      assert(audioFrames.some(event => event.type === 'response.audio.done'));
+      assert.equal(reads, 1, 'the original source read is not replayed');
+      assert.equal(submitted, undefined);
+      audioSession.close();
+      audioWeatherCache.close();
+    }
     submitted = undefined;
     await options.runAgentTurn({ messages: [{ role: 'user', content: 'Add an event to my calendar tomorrow' }] });
     assert.equal(submitted.agentId, 'frost', 'calendar writes remain model-routed');
