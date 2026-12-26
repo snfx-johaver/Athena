@@ -695,6 +695,22 @@ function harness(responses, options = {}) {
     ok(!!stage && /\belapsedMs=7\b/.test(stage) && /\bbudgetMs=20\b/.test(stage),
       'stage timing measures only initial dispatch and records its effective budget', stage);
   }
+  {
+    const stageLogs = [];
+    await executeToolCalls([{ id: 'unverified', name: 'homeassistant__entity_action',
+      arguments: '{"entity_id":"light.fixture","action":"turn_on"}' }], {
+      routes: { homeassistant__entity_action: { id: 'hub', url: 'http://hub/mcp' } },
+      knownEntityIds: new Set(['light.fixture']),
+      homeAssistantVerificationAttempts: 1,
+      callTool: async (_server, name) => name === 'homeassistant__entity_action'
+        ? { ok: true, text: 'accepted' }
+        : { ok: true, text: JSON.stringify({ entity_id: 'light.fixture', state: 'off' }) },
+      logger: { log: line => stageLogs.push(line), warn() {} },
+    });
+    const stage = stageLogs.find(line => line.startsWith('[MCP] stage=tool '));
+    ok(!!stage && /\bstatus=error\b/.test(stage) && /\belapsedMs=\d+\b/.test(stage),
+      'stage status reflects failed verification after the timed wrapper succeeds', stage);
+  }
 
   const slow = await executeToolCalls(
     [{ id: 'slow', name: 'homeassistant__get_version', arguments: '{}' }],

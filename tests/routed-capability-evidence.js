@@ -105,7 +105,7 @@ async function main() {
       assert.ok(!chat.includes(forbidden), 'native route must not consume ' + forbidden);
     }
     assert.match(chat, /req\.body\?\.messages/);
-    assert.match(chat, /env: getGatewayEnv\(\), agentId: routedAgentId, reservedRunId: runId,/);
+    assert.match(chat, /env: getGatewayEnv\(\),\s*agentId: routedAgentId,\s*reservedRunId: runId,/);
     assert.match(chat, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/);
     assert.ok(!/requireCapabilityEvidence/.test(app), 'the client no longer marks routed private MCP turns');
   });
@@ -348,6 +348,36 @@ async function main() {
     assert.strictEqual(seen.length, 2);
     assert.strictEqual(seen[1].search, 'specific query');
     assert.strictEqual(results[0].content, 'Recovery transport failed');
+  });
+  await check('metadata recovery shares the effective per-tool budget', async () => {
+    const name = 'network__unifi_tool_index';
+    const originalNow = Date.now;
+    try {
+      for (const [timeoutMs, perToolTimeoutMs, firstDuration, expected] of [
+        [1000, 30, 20, [30, 10]],
+        [1000, 30, 31, [30]],
+        [undefined, undefined, 20, [8000, 7980]],
+      ]) {
+        let clock = 0;
+        const budgets = [];
+        Date.now = () => clock;
+        await executeToolCalls([{ id: 'index', name, arguments: '{"category":"health"}' }], {
+          routes: { [name]: { url: 'http://offline.invalid' } }, timeoutMs, perToolTimeoutMs,
+          callTool: async (_server, _name, _args, options) => {
+            budgets.push(options.timeoutMs);
+            if (budgets.length === 1) {
+              clock += firstDuration;
+              return success({ tools: [], categories: ['network', 'system'] });
+            }
+            return success(discoveredRead);
+          },
+          logger: { log() {}, warn() {} },
+        });
+        assert.deepStrictEqual(budgets, expected);
+      }
+    } finally {
+      Date.now = originalNow;
+    }
   });
   await check('invalid category recovery still reaches concrete read and synthesis within five model rounds', async () => {
     const result = await drive([

@@ -235,6 +235,82 @@ async function main() {
     });
     assert.strictEqual(batchCalls, 1);
   });
+  await check('the MCP timeout option is per call, not a shared multi-round deadline', async () => {
+    let clock = 0, models = 0;
+    const budgets = [];
+    const realNow = Date.now;
+    try {
+      Date.now = () => clock;
+      const outcome = await loop.runOpenAiToolLoop({
+        messages: [], tools: [], routes: catalogue.routes, timeoutMs: 100, perToolTimeoutMs: 100,
+        requestUpstream: async () => {
+          models++;
+          return { ok: true, chunks: models <= 2 ? chunks('', names[1]) : chunks('Finished') };
+        },
+        callTool: async (_server, _name, _args, options) => {
+          budgets.push(options.timeoutMs);
+          clock += 60;
+          return { ok: true, text: '{}' };
+        },
+        write() {}, logger: silent,
+      });
+      assert.strictEqual(outcome.ok, true);
+      assert.deepStrictEqual(budgets, [100, 100]);
+      assert.strictEqual(clock, 120, 'two calls can consume more than the nominal per-call timeout');
+      assert.strictEqual(models, 3);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+  await check('an external deadline aborts an in-flight second-batch MCP fetch without replay', async () => {
+    const deadline = new AbortController();
+    let models = 0, calls = 0, rpcSignal, entered;
+    const ready = new Promise(resolve => { entered = resolve; });
+    const running = loop.runOpenAiToolLoop({
+      messages: [], tools: [], routes: catalogue.routes, timeoutMs: 1000, signal: deadline.signal,
+      requestUpstream: async () => {
+        models++;
+        return { ok: true, chunks: chunks('', names[1]) };
+      },
+      callTool: (server, name, args, options) => client.callTool(server, name, args, {
+        ...options,
+        fetchImpl: async (_url, init) => {
+          calls++;
+          if (calls === 1) return { ok: true, text: async () => JSON.stringify({
+            jsonrpc: '2.0', result: { content: [{ type: 'text', text: '{}' }] },
+          }) };
+          rpcSignal = init.signal;
+          return new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+            entered();
+          });
+        },
+      }),
+      write() {}, logger: silent,
+    });
+    await ready;
+    deadline.abort(new DOMException('Turn deadline', 'TimeoutError'));
+    const outcome = await running;
+    assert.strictEqual(rpcSignal.aborted, true);
+    assert.strictEqual(outcome.reason, 'cancelled');
+    assert.strictEqual(calls, 2);
+    assert.strictEqual(models, 2, 'no replay or later model round starts');
+  });
+  await check('the loop cannot interrupt an upstream transport that does not observe the deadline', async () => {
+    const deadline = new AbortController();
+    let release, settled = false;
+    const upstream = new Promise(resolve => { release = resolve; });
+    const running = loop.runOpenAiToolLoop({
+      messages: [], tools: [], routes: {}, signal: deadline.signal,
+      requestUpstream: async () => upstream, callTool: async () => assert.fail('no tool should run'),
+      write() {}, logger: silent,
+    }).then(result => { settled = true; return result; });
+    deadline.abort();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(settled, false, 'the upstream callback must observe the signal itself');
+    release({ ok: true, chunks: chunks('late') });
+    assert.strictEqual((await running).reason, 'cancelled');
+  });
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;
 }
