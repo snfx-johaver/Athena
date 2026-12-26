@@ -54,11 +54,14 @@ Target (Option B):
 
 Checked-in source contracts route supported fast paths deterministically and
 other turns to `frost`; the Talk configuration guard rejects any agent other
-than `frost`. This establishes source behavior, not deployed configuration.
-Full Option B—including NEXUS ownership, explicit slot selection and other
-runtime boundaries—remains a target and is not deployment-qualified. Retained
-v4 staging, legacy identity aliases and split-era records exist for recovery or
-compatibility; do not treat them as active policy or deployment evidence.
+than `frost`. New interactive turns cannot resume split-era Frost sessions, and
+new background tasks from those sessions bind to `frost`; their historical
+transcripts remain readable. This establishes source behavior, not deployed
+configuration. Full Option B—including NEXUS ownership, explicit slot
+selection and other runtime boundaries—remains a target and is not
+deployment-qualified. Retained v4 staging, legacy identity aliases and
+split-era records exist for recovery or compatibility; do not treat them as
+active policy or deployment evidence.
 
 ## Deployment and onboarding
 
