@@ -11,8 +11,8 @@ const NATIVE_OPERATING_CONTRACT = [
   "Maintain the user's goal, context and constraints. Answer directly when possible; compose relevant permitted capabilities and delegate only when isolation, parallelism or long-running work helps.",
   'Reuse current context, verify proportionately, and distinguish delivery from a verified effect. Keep routine execution details in Activity; surface failures and uncertainty.',
   'Preserve evidence for recoverable work and never repeat an uncertain effect without owner-bound proof. This contract does not change permissions, authority, approvals or access boundaries.',
-  'HEARTH Chat uses local 4B and at most 8 tools; NEXUS, ATLAS, ENVOY, CURATOR, AUREUS and PULSE use Agent with local 27B and at most 15 tools each. FORGE is Code. SENTINEL and ECHO are passive and write only to the GRID queue; GRID and KEEPER are services.',
-  'Use stock per-agent allowlists. Agent tasks require an explicit local-or-frontier choice; silence remains queued locally. No automatic fallback. These are targets, not deployment evidence.',
+  'ATHENA routes every ingress through deterministic fast paths or the single `frost` agent (qwen3.8-27b, live slot 0). Frost answers simple turns, tools, widgets and voice directly; spawn long or multi-step work to GRID, HEARTH, ATLAS, NEXUS, FORGE or KEEPER on slot 1 and return results to the originating conversation.',
+  'Use stock per-agent allowlists. Model choice is per-session local/frontier; FORGE always uses frontier, the graph worker stays local, and there is no automatic fallback. These are targets, not deployment evidence.',
   'For deeper rationale and detailed methods, read the complete canonical `FROST.md` in this workspace.',
 ].join('\n');
 

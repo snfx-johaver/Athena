@@ -52,7 +52,10 @@ Target (Option B):
 - Skill Workshop: stock plugin, auto-learn on, procedures only; facts go to Keeper.
 - Agent web research fetches the source, cites the final URL and ends with `Source: <URL>`.
 
-Current runtime (until PR 1 merges): the deployed router and `integrations/openclaw/native-guidance/AGENTS.md` still use the frost-voice / frost-mind split. Keep them consistent with the running code; PR 1 changes code, config, tests and native guidance together.
+Current runtime follows Option B: `lib/turnRouter.js`, the canonical `frost`
+agent and `integrations/openclaw/native-guidance/AGENTS.md` are active. Retained
+v4 staging, legacy identity aliases and split-era records exist for recovery or
+compatibility; do not treat them as active routing or model-selection policy.
 
 ## Deployment and onboarding
 

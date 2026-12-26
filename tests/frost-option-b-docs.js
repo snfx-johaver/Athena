@@ -7,8 +7,6 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const allow = new Set([
   'docs/decisions/2026-12-20-athena-turn-routing.md',
-  // Root instructions describe both the current deployment and the target.
-  'AGENTS.md',
   // Historical v4 staging guidance is not installed as native guidance.
   'integrations/openclaw/frost-core/guidance/FROST.md',
 ]);
@@ -29,6 +27,19 @@ function walk(directory) {
 assert.match('Talk binds to\n`frost-voice`', splitRequirement);
 assert.match('frost-voice uses the 4B model', splitRequirement);
 assert.doesNotMatch('The frost-voice / frost-mind split is retired.', splitRequirement);
+
+const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const currentDocs = read('docs/frost-command-center.md');
+assert.match(currentDocs, /HEARTH Chat uses the canonical `frost` agent/);
+assert.doesNotMatch(currentDocs, /\b4B\b|qwen3-4b|frost-(?:voice|mind)/i);
+
+const operatingContract = read('integrations/openclaw/guidance-sync.cjs');
+assert.match(operatingContract, /single `frost` agent/);
+assert.doesNotMatch(operatingContract, /\b4B\b|qwen3-4b|frost-(?:voice|mind)/i);
+
+const repositoryInstructions = read('AGENTS.md');
+assert.match(repositoryInstructions, /Current runtime follows Option B/);
+assert.doesNotMatch(repositoryInstructions, /Current runtime \(until PR 1 merges\)/);
 
 for (const full of walk(root)) {
   const relative = path.relative(root, full).split(path.sep).join('/');
