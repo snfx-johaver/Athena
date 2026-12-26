@@ -13,7 +13,7 @@ const { sessionKeyFor } = require('../lib/openclawAgent');
 const { classifyTurn } = require('../lib/turnRouter');
 const {
   resolveResponseLanguage, responseLanguageInstruction, responseLanguageFailure,
-  responseLanguageUnavailable, validateResponseLanguage,
+  responseLanguageUnavailable, validateResponseLanguage, handoverHoldingAnswer,
 } = require('../lib/responseLanguage');
 
 const root = path.join(__dirname, '..');
@@ -131,7 +131,7 @@ async function main() {
     mcpContentChunk: text => 'data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n',
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
     resolveResponseLanguage, responseLanguageInstruction, responseLanguageFailure,
-    responseLanguageUnavailable, validateResponseLanguage,
+    responseLanguageUnavailable, validateResponseLanguage, handoverHoldingAnswer,
     runOpenclawConversation: openclaw,
     fetch() { modelServerCalls++; throw new Error('ATHENA must not contact a model server'); },
   });
@@ -194,8 +194,11 @@ async function main() {
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
       assert.equal(lastOptions.agentId, expectedAgent);
       assert.equal(lastOptions.model, undefined);
+      const previousOwnerTurn = [...messages.slice(0, -1)].reverse()
+        .find(message => message.role === 'user')?.content;
+      const language = resolveResponseLanguage(messages.at(-1).content, previousOwnerTurn);
       assert.deepEqual(JSON.parse(JSON.stringify(lastOptions.messages)), [
-        { role: 'system', content: responseLanguageInstruction(resolveResponseLanguage(messages.at(-1).content)) },
+        { role: 'system', content: responseLanguageInstruction(language) },
         ...messages,
       ]);
       assert.equal(modelServerCalls, 0);

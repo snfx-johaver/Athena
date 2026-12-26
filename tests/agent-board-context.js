@@ -271,14 +271,16 @@ check('the native chat route no longer injects board or live task context itself
   assert.ok(route.length > 200, 'actual native chat route extracted');
   function assertRouting(source) {
     assert.doesNotMatch(source, /withAgentBoardContext\(|withSiteRag\(|boardMessages|modelMessages/);
-    assert.match(source, /const modelInput = \{[\s\S]*?messages:\s*\[[\s\S]*?\.\.\.turnMessages/);
+    assert.match(source, /let turnMessages = \[\s*\{ role: 'system', content: responseLanguageInstruction\(responseLanguage\) \},\s*\.\.\.messages\.slice\(-13\),\s*\];/);
+    assert.match(source, /const modelInput = \{[\s\S]*?messages: turnMessages,/);
     assert.match(source, /runOpenclawConversation\(modelInput\)/);
   }
   assertRouting(route);
   for (const [before, after] of [
-    ['...turnMessages,', '...[],'],
+    ['messages: turnMessages,', 'messages: [],'],
+    ['...messages.slice(-13),', '...[],'],
     ['runOpenclawConversation(modelInput)', 'runOpenclawConversation({})'],
-    ['let turnMessages = messages.slice(-13);', 'let turnMessages = withSiteRag(messages);'],
+    ['let turnMessages = [', 'let turnMessages = [withSiteRag(messages),'],
   ]) {
     const mutant = route.replace(before, after);
     assert.notStrictEqual(mutant, route);

@@ -364,6 +364,8 @@ const { greetingTemplate } = require('./lib/frostGreetingTemplate');
 const { classifyTurn, createFastPathHandler } = require('./lib/turnRouter');
 const {
   resolveResponseLanguage,
+  localizeKeeperRecall,
+  handoverHoldingAnswer,
   responseLanguageFailure,
   responseLanguageInstruction,
   responseLanguageUnavailable,
@@ -373,6 +375,7 @@ const { createCalendarFastPath, createNativeCalendarLookup, createHouseholdFastP
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
+const { TRUSTED_TURN_LANGUAGE } = require('./lib/nativeAgentMode');
 const { createGridFindingsRouter } = require('./lib/gridFindings');
 const { createGridServiceSessions } = require('./lib/gridServiceSession');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
@@ -9064,7 +9067,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     res.end();
   };
   try {
-    let turnMessages = messages.slice(-13);
+    let turnMessages = [
+      { role: 'system', content: responseLanguageInstruction(responseLanguage) },
+      ...messages.slice(-13),
+    ];
     let turnSignal = signal;
     let turnTimeoutMs = DIRECT_CHAT_TIMEOUT_MS;
     let keeperContext;
@@ -9095,7 +9101,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           route: turnRoute.route, reason: turnRoute.reason, agentId: routedAgentId,
         }));
         logServerChatTiming({ outcome: 'ok', earlySse: 'recall_template' });
-        res.write(mcpContentChunk(recall.answer));
+        res.write(mcpContentChunk(localizeKeeperRecall(recall.answer, responseLanguage)));
         endChatStream('success');
         return;
       }
@@ -9103,7 +9109,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         abort.signal,
         AbortSignal.timeout(remainingMs),
       ]);
-      turnMessages = messages.slice(-13);
+      turnMessages = [
+        { role: 'system', content: responseLanguageInstruction(responseLanguage) },
+        ...messages.slice(-13),
+      ];
       turnSignal = recallSignal;
       turnTimeoutMs = remainingMs;
       keeperContext = buildKeeperRecallWorkContext(recall);
@@ -9118,25 +9127,15 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         reservedRunId: runId,
         sessionId: `${req.sessionID}:voice:${runId}`,
         liveRequestKey: req.sessionID,
-        messages: [
-          ...((typeof responseLanguageInstruction === 'function'
-            ? [{ role: 'system', content: responseLanguageInstruction(responseLanguage) }]
-            : [])),
-          ...turnMessages,
-        ],
+        messages: turnMessages,
         timeoutMs: turnTimeoutMs,
         routeCompletedAtMs: Date.now(),
         keeperContext,
         clientVersion: pkg.version,
         signal: turnSignal,
       };
-      const holding = responseLanguage === 'nl'
-        ? 'Ik zet dit op de achtergrond voort. Ik lever het eindantwoord hier af.'
-        : responseLanguage === 'en'
-          ? 'I am continuing this in the background. I will deliver the final result here.'
-          : '…';
       chatHoldingEmittedAtMs = Date.now();
-      res.write(mcpContentChunk(holding));
+      res.write(mcpContentChunk(handoverHoldingAnswer(responseLanguage)));
       result = await runOpenclawConversation(modelInput);
     }
     const languageValidation = !fastReply?.text && result?.ok === true
@@ -9144,7 +9143,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         ? validateResponseLanguage(result.text, responseLanguage)
         : { status: 'unverified', detectedLanguage: null }) : null;
     const languageRejected = responseLanguage !== null && languageValidation
-      && !['match', 'neutral'].includes(languageValidation.status);
+      && ['mismatch', 'bilingual'].includes(languageValidation.status);
     const hasAnswer = !languageRejected && result?.ok === true
       && typeof result.text === 'string' && Boolean(result.text.trim());
     logServerChatTiming({
@@ -9156,8 +9155,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     });
     if (res.destroyed || res.writableEnded || abort.signal.aborted) return;
     if (languageRejected) {
-      res.write(mcpContentChunk(typeof responseLanguageFailure === 'function'
-        ? responseLanguageFailure(responseLanguage) : null));
+      res.write(mcpContentChunk(responseLanguageFailure(responseLanguage)));
       endChatStream('failed');
       return;
     }
@@ -10812,7 +10810,6 @@ initData().then(async () => {
         },
         createWhisperSocket: () => new WebSocket(whisperUrl),
         runAgentTurn: async (turn) => {
-          try {
           const routeTimingStartedAt = Date.now();
           const runId = crypto.randomUUID();
           const text = turn.messages?.at(-1)?.content;
@@ -10822,6 +10819,11 @@ initData().then(async () => {
             .find(message => message?.role === 'user')?.content;
           const responseLanguage = typeof resolveResponseLanguage === 'function'
             ? resolveResponseLanguage(currentOwnerTurn, previousOwnerTurn, turn.inputLanguage) : null;
+          if (turn.textOnly && text) {
+            dialogue.push(...turn.messages);
+            dialogue.splice(0, Math.max(0, dialogue.length - 12));
+          }
+          try {
           if (await readTalkAgent() !== talkAgentId) {
             const error = new Error('Native Talk agent changed; reconnect to continue');
             error.responseLanguage = responseLanguage;
@@ -10863,34 +10865,37 @@ initData().then(async () => {
             language: responseLanguage === 'en' || responseLanguage === 'nl' ? responseLanguage : 'unknown',
           }));
           if (turn.textOnly) {
-            const talkOwner = String(req.session?.username || clientIp || 'talk-owner');
+            const talkOwner = typeof req.session?.username === 'string' ? req.session.username.trim() : '';
             try {
+              if (!talkOwner) {
+                return { ok: false, reason: 'talk_owner_unavailable', code: 'talk_owner_unavailable',
+                  text: responseLanguageUnavailable(responseLanguage), responseLanguage };
+              }
               if (!turn.taskId && fastReply?.text) {
                 if (!turn.signal?.aborted) {
-                  dialogue.push(...turn.messages, { role: 'assistant', content: fastReply.text });
+                  dialogue.push({ role: 'assistant', content: fastReply.text });
                   dialogue.splice(0, Math.max(0, dialogue.length - 12));
                 }
                 return { ok: true, text: fastReply.text, responseLanguage };
               }
               if (typeof turn.taskId === 'string' && turn.taskId) {
                 const current = await agentFabricService.readTask(turn.taskId, talkOwner);
+                const recoveryLanguage = ['en', 'nl'].includes(current?.repository_context?.nativeAgent?.responseLanguage)
+                  ? current.repository_context.nativeAgent.responseLanguage : responseLanguage;
                 if (current && ['completed', 'failed', 'cancelled'].includes(current.status)) {
                   if (current.status === 'completed' && typeof current.result_summary === 'string'
                       && current.result_summary.trim()) {
-                    return { ok: true, text: current.result_summary, taskId: turn.taskId, responseLanguage };
+                    return { ok: true, text: current.result_summary, taskId: turn.taskId,
+                      responseLanguage: recoveryLanguage };
                   }
                   return { ok: false, reason: current.error_code || 'talk_task_failed',
                     code: current.error_code || 'talk_task_failed', taskId: turn.taskId,
                     text: typeof responseLanguageUnavailable === 'function'
-                      ? responseLanguageUnavailable(responseLanguage) : '⚠',
-                    responseLanguage };
+                      ? responseLanguageUnavailable(recoveryLanguage) : '⚠',
+                    responseLanguage: recoveryLanguage };
                 }
                 if (current?.status) {
-                  const holding = responseLanguage === 'nl'
-                    ? 'Ik zet dit op de achtergrond voort. Ik lever het eindantwoord hier af.'
-                    : responseLanguage === 'en'
-                      ? 'I am continuing this in the background. I will deliver the final result here.'
-                      : '…';
+                  const holding = handoverHoldingAnswer(recoveryLanguage);
                   return { ok: true, text: holding, taskId: turn.taskId,
                     backgroundContinuation: (async () => {
                       for (let attempt = 0; attempt < 480; attempt += 1) {
@@ -10898,22 +10903,23 @@ initData().then(async () => {
                         if (terminal && ['completed', 'failed', 'cancelled'].includes(terminal.status)) {
                           if (terminal.status === 'completed' && typeof terminal.result_summary === 'string'
                               && terminal.result_summary.trim()) {
-                            return { ok: true, text: terminal.result_summary, taskId: turn.taskId, responseLanguage };
+                            return { ok: true, text: terminal.result_summary, taskId: turn.taskId,
+                              responseLanguage: recoveryLanguage };
                           }
                           return { ok: false, reason: terminal.error_code || 'talk_task_failed',
                             code: terminal.error_code || 'talk_task_failed', taskId: turn.taskId,
                             text: typeof responseLanguageUnavailable === 'function'
-                              ? responseLanguageUnavailable(responseLanguage) : '⚠',
-                            responseLanguage };
+                              ? responseLanguageUnavailable(recoveryLanguage) : '⚠',
+                            responseLanguage: recoveryLanguage };
                         }
                         await new Promise(resolve => setTimeout(resolve, 250));
                       }
                       return { ok: false, reason: 'talk_task_timeout', code: 'talk_task_timeout',
                         taskId: turn.taskId, text: typeof responseLanguageUnavailable === 'function'
-                          ? responseLanguageUnavailable(responseLanguage) : '⚠',
-                        responseLanguage };
+                          ? responseLanguageUnavailable(recoveryLanguage) : '⚠',
+                        responseLanguage: recoveryLanguage };
                     })(),
-                    responseLanguage };
+                    responseLanguage: recoveryLanguage };
                 }
                 return { ok: false, reason: 'talk_task_unavailable', code: 'talk_task_unavailable',
                   taskId: turn.taskId, text: typeof responseLanguageUnavailable === 'function'
@@ -10928,9 +10934,8 @@ initData().then(async () => {
                 runtimeId: 'openclaw',
                 agentId: 'frost',
                 experience: 'chat',
-                objective: previousOwnerTurn
-                  ? `Previous owner turn: ${previousOwnerTurn}\nCurrent owner turn: ${text}`
-                  : text,
+                objective: text,
+                ...(responseLanguage ? { [TRUSTED_TURN_LANGUAGE]: responseLanguage } : {}),
                 conversationId: conversation.conversationId,
                 turnId: crypto.randomUUID(),
               }, talkOwner);
@@ -10963,11 +10968,7 @@ initData().then(async () => {
                       ? responseLanguageUnavailable(responseLanguage) : '⚠',
                     responseLanguage };
               })();
-              const holding = responseLanguage === 'nl'
-                  ? 'Ik zet dit op de achtergrond voort. Ik lever het eindantwoord hier af.'
-                  : responseLanguage === 'en'
-                    ? 'I am continuing this in the background. I will deliver the final result here.'
-                    : '…';
+              const holding = handoverHoldingAnswer(responseLanguage);
               return { ok: true, text: holding, taskId, backgroundContinuation, responseLanguage };
             } catch (error) {
               logger.warn('voice', 'Talk text task unavailable', { code: error.code || 'talk_task_unavailable' }, clientIp);
@@ -10996,16 +10997,14 @@ initData().then(async () => {
             signal: turn.signal,
           });
           if (!result?.ok || !result.text) {
-            const failureText = typeof responseLanguageFailure === 'function'
-              ? responseLanguageFailure(responseLanguage) : null;
-            if (failureText) result = { ok: true, text: failureText, responseLanguage };
+            result = { ...result, ok: false, text: responseLanguageUnavailable(responseLanguage), responseLanguage };
           }
           if (result?.ok && result.text && !fastReply?.text) {
             const languageValidation = typeof validateResponseLanguage === 'function'
               ? validateResponseLanguage(result.text, responseLanguage)
               : { status: 'unverified', detectedLanguage: null };
             if (responseLanguage !== null
-                && !['match', 'neutral'].includes(languageValidation.status)) {
+                && ['mismatch', 'bilingual'].includes(languageValidation.status)) {
               result = {
                 ...result,
                 text: typeof responseLanguageFailure === 'function'
@@ -11019,19 +11018,18 @@ initData().then(async () => {
           } else if (result?.ok && result.text) {
             result.responseLanguage = responseLanguage;
           }
-          if (result.ok && !turn.signal?.aborted) {
-            dialogue.push(...turn.messages, { role: 'assistant', content: result.text });
+          if (!turn.signal?.aborted) {
+            dialogue.push(...turn.messages);
+            if (result.ok) dialogue.push({ role: 'assistant', content: result.text });
             dialogue.splice(0, Math.max(0, dialogue.length - 12));
           }
           return result;
           } catch (error) {
             if (turn.signal?.aborted) throw error;
             logger.warn('voice', 'Talk turn unavailable', { code: error.code || 'turn_unavailable' }, clientIp);
-            const responseLanguage = error.responseLanguage
-              || (typeof resolveResponseLanguage === 'function'
-                ? resolveResponseLanguage(turn.messages?.at(-1)?.content, '', turn.inputLanguage) : null);
-            return { ok: true, text: typeof responseLanguageUnavailable === 'function'
-              ? responseLanguageUnavailable(responseLanguage) : '⚠', responseLanguage };
+            dialogue.push(...turn.messages);
+            dialogue.splice(0, Math.max(0, dialogue.length - 12));
+            return { ok: false, text: responseLanguageUnavailable(responseLanguage), responseLanguage };
           }
         },
         synthesize: async (text, options = {}) => xttsSynthesisQueue(async () => {

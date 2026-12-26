@@ -415,7 +415,7 @@ function memoryRepository() {
     assert.equal(completed.repository_context.answerSource, 'household-fast-path');
     assert.deepEqual(deltas.map(event => [event.runtimeRunId, event.holding, event.text]),
       [[created.task.repository_context.nativeAgent.runId, true,
-        'I am continuing this in the background. I will deliver the final result here.'],
+        "I'm working on it. "],
       [created.task.repository_context.nativeAgent.runId, false, 'Today: 1 event.']]);
     assert.equal(lookups, 1);
     assert.equal(modelCalls, 0);
@@ -484,7 +484,7 @@ function memoryRepository() {
           sequence: 1, text: 'private answer', replace: true });
         options.onNativeRequest({ runtimeRunId: crypto.randomUUID() });
         await options.onLifecycleEvent(delta(crypto.randomUUID()));
-        if (options.messages.at(-1).content === 'failure') {
+        if (options.messages.find(message => message.role === 'user')?.content === 'failure') {
           return { ok: false, code: 'native_timeout', protocol: 'openclaw-chat-v1',
             nativeSubmission: { runId: crypto.randomUUID(), state: 'submission_unknown' },
             nativeTimings: { providerProcessingMs: 999 } };
@@ -1663,7 +1663,7 @@ function memoryRepository() {
     const task = await service.readTask(created.task.id, 'alice');
     assert.equal(modelCalls, 0);
     assert.equal(task.status, 'completed');
-    assert.equal(task.result_summary, 'Volgens Keeper: "The office is painted blue."');
+    assert.equal(task.result_summary, 'According to Keeper: "The office is painted blue."');
     assert.equal(task.repository_context.answerSource, 'keeper-recall-template');
     assert.deepEqual(persistedAnswers, [['alice', conversationId]]);
     assert.ok(repository.events.some(event => event.event_type === 'task.template_answer'));

@@ -248,7 +248,7 @@ check('the native chat route leaves responsibility questions to OpenClaw instead
     ['env: getGatewayEnv(),\n        agentId: routedAgentId,',
       "env: getGatewayEnv(),\n        agentId: 'grid',"],
     ['runOpenclawConversation(modelInput)', 'runOpenclawConversation({})'],
-    ['let turnMessages = messages.slice(-13);', 'let turnMessages = responsibilitySummary();'],
+    ['let turnMessages = [', 'let turnMessages = [responsibilitySummary(),'],
   ]) {
     const mutant = route.replace(before, after);
     assert.notStrictEqual(mutant, route);

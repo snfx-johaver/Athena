@@ -311,6 +311,24 @@ async function fastPathCases() {
     loadForecast: async () => evening, logger: { warn() {} },
     now: () => new Date('2026-09-25T15:00:00Z'),
   });
+  const resolvedDutch = await english("What's the weather today?", { language: 'nl' });
+  assert.match(resolvedDutch.text, /half bewolkt.*gevoelstemperatuur/);
+  assert.doesNotMatch(resolvedDutch.text, /partly cloudy|feels like|humidity/i);
+  const resolvedEnglish = await english('Hoe is het weer nu?', { language: 'en' });
+  assert.match(resolvedEnglish.text, /partly cloudy.*feels like/);
+  assert.doesNotMatch(resolvedEnglish.text, /half bewolkt|gevoelstemperatuur/i);
+  assert.match((await english("What's the forecast for tomorrow?", { language: 'nl' })).text,
+    /De verwachting morgen.*bewolkt.*9 tot 15 °C/);
+  assert.match((await english('Should I bring an umbrella tomorrow?', { language: 'nl' })).text,
+    /paraplu.*mogelijk niet nodig/);
+  assert.match((await english('How cold will it be tonight?', { language: 'nl' })).text,
+    /Vanavond.*tot middernacht.*neerslagkans/);
+  const cachedDutch = currentWeatherAnswer('Hoe is het weer nu?', { ...forecast, stale: true });
+  assert.match(cachedDutch, /half bewolkt.*uit cache/);
+  assert.doesNotMatch(cachedDutch, /partly cloudy|cached/);
+  assert.equal(currentWeatherAnswer('Hoe is het weer nu?', {
+    ...forecast, current: { ...forecast.current, condition: 'unrecognized condition' },
+  }), null, 'an unknown condition is not copied into a Dutch answer');
   for (const phrase of ["Hey Frost, could you please tell me what is tomorrow's forecast, please?",
     "What's the forecast for tomorrow?", 'What will the weather be like tomorrow?',
     "What's the weather going to be like tomorrow?", "What's the weather going to be tomorrow?",
@@ -385,6 +403,9 @@ async function fastPathCases() {
   assert.match((await acrossMidnight('Gaat het morgen regenen?')).text, /80%/);
   const unavailable = createWeatherFastPath({ loadForecast: async () => ({ enabled: false }), logger: { warn() {} } });
   assert.match((await unavailable("What's the weather?")).text, /cannot check/i);
+  assert.match((await unavailable("What's the weather?", { language: 'nl' })).text, /^Ik kan.*niet controleren/);
+  assert.equal(await unavailable('What is the weather and time?', { language: 'nl' }), null,
+    'a language override cannot bypass weather intent guards');
   let source = 'first';
   let resolveSource;
   const pendingSource = new Promise(resolve => { resolveSource = resolve; });
@@ -412,14 +433,15 @@ async function fastPathCases() {
     });
     try {
       let settled = false;
-      const answer = read("What's the weather today?", { waitForRefresh: true, onWaiting: notice })
+      const answer = read("What's the weather today?", { language: 'nl', waitForRefresh: true, onWaiting: notice })
         .then(value => { settled = true; return value; });
       await pendingNotice;
       assert.equal(settled, false, 'the holding notice must not settle a cold weather turn');
       assert.equal(fetches, 1);
       finish(forecast);
-      assert.match((await answer).text, /14 °C/);
-      assert.match((await read("What's the weather today?", { waitForRefresh: true })).text, /14 °C/);
+      assert.match((await answer).text, /14 °C.*half bewolkt.*gevoelstemperatuur/);
+      assert.match((await read("What's the weather today?", { language: 'en', waitForRefresh: true })).text,
+        /14 °C.*partly cloudy.*feels like/);
       assert.equal(fetches, 1, 'cached weather does not replay the source');
     } finally {
       cache.close();

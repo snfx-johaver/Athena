@@ -985,6 +985,11 @@ function harness(responses, options = {}) {
         setInterval: () => ({ unref() {} }), clearInterval() {}, getGatewayEnv: () => ({}),
         pkg: { version: 'fixture' }, console: silent, mcpContentChunk: text => text,
         greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+        resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
+        responseLanguageFailure: require('../lib/responseLanguage').responseLanguageFailure,
+        responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
+        handoverHoldingAnswer: require('../lib/responseLanguage').handoverHoldingAnswer,
+        validateResponseLanguage: require('../lib/responseLanguage').validateResponseLanguage,
         runOpenclawConversation: async () => { turns++; return { ok: false, summary: name, reason }; },
       });
       await handler({ body: { messages: [{ role: 'user', content: 'search the hub' }] }, sessionID: 's' }, res);

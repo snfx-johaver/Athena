@@ -353,6 +353,37 @@ function fake(entities, states = {}) {
     assert.equal(await run('add an event to my calendar tomorrow'), null);
   });
 
+  await check('calendar cache and lookup honor per-turn language even for shared words', async () => {
+    const calls = [];
+    const run = createCalendarFastPath({
+      sourceKey: () => 'fixture', waitMs: 100, logger: { warn() {} },
+      lookup: async (_objective, { language }) => {
+        calls.push(language);
+        return { text: language === 'nl' ? 'Vandaag: geen afspraken.' : 'Today: no events.' };
+      },
+    });
+    const english = 'What is on my agenda today?';
+    const dutch = 'Wat staat er vandaag op mijn agenda?';
+    const cold = createCalendarFastPath({
+      sourceKey: () => 'fixture', logger: { warn() {} },
+      lookup: async (_objective, { language }) => ({
+        text: language === 'nl' ? 'Vandaag: geen afspraken.' : 'Today: no events.',
+      }),
+    });
+    assert.match((await cold(english, { language: 'en' })).text, /^I am still checking your calendar/);
+    assert.match((await cold(dutch, { language: 'nl' })).text, /^Ik ben je agenda nog aan het controleren/);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await run(english, { language: 'en' })).text, 'Today: no events.');
+    assert.equal((await run(dutch, { language: 'nl' })).text, 'Vandaag: geen afspraken.');
+    assert.equal((await run(english, { language: 'nl' })).text, 'Vandaag: geen afspraken.',
+      'the caller-resolved language is authoritative and caches remain separated');
+    assert.deepStrictEqual(calls, ['en', 'nl']);
+    assert.equal(await run('agenda'), null, 'uncertain language must not default to Dutch or English');
+    const unavailable = createCalendarFastPath({ sourceKey() { throw new Error('offline'); }, logger: { warn() {} } });
+    assert.match((await unavailable(english, { language: 'en' })).text, /^I cannot/);
+    assert.match((await unavailable(dutch, { language: 'nl' })).text, /^Ik kan/);
+  });
+
   await check('cold and expired chat reads enumerate all five native calendars and complete event pages', async () => {
     const { classifyTurn, createFastPathHandler } = require('../lib/turnRouter');
     let stamp = Date.parse('2026-10-25T10:00:00Z');
@@ -388,6 +419,7 @@ function fake(entities, states = {}) {
     const handle = createFastPathHandler({ calendarFastPath });
     for (const [prompt, expected] of [
       ['What is on my calendar today?', /^Today: 6 events\./],
+      ['What is on my agenda today?', /^Today: 6 events\./],
       ['Heb ik vandaag afspraken?', /^Vandaag: 6 afspraken\./],
       ['Wat staat er vandaag in mijn agenda?', /^Vandaag: 6 afspraken\./],
       ['Wat staat er vandaag op mijn agenda?', /^Vandaag: 6 afspraken\./],
@@ -398,8 +430,8 @@ function fake(entities, states = {}) {
       assert.match(result.text, expected, prompt);
       stamp += 60001;
     }
-    assert.equal(stopped, 5);
-    assert.equal(calls.length, 40, 'two calendar pages and six event pages per refresh');
+    assert.equal(stopped, 6);
+    assert.equal(calls.length, 48, 'two calendar pages and six event pages per refresh');
     assert.deepEqual([...new Set(calls.filter(call => call.params.args.action === 'list_events')
       .map(call => call.params.args.calendarId))].sort(), Array.from({ length: 5 }, (_, i) => `calendar-${i}`));
     for (const prompt of [
@@ -411,7 +443,7 @@ function fake(entities, states = {}) {
       assert.equal(classifyTurn(prompt).route, 'frost', prompt);
       assert.equal(await calendarFastPath(prompt), null, prompt);
     }
-    assert.equal(calls.length, 40);
+    assert.equal(calls.length, 48);
     const server = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
     const wiring = server.slice(server.indexOf('const calendarFastPath ='), server.indexOf('const weatherSourceCache ='));
     assert.match(wiring, /lookup: createNativeCalendarLookup/);
@@ -475,7 +507,7 @@ function fake(entities, states = {}) {
     assert.equal(answer.nativeSubmission.state, 'not_submitted');
     assert.equal(answer.answerSource, 'household-fast-path');
     assert.deepEqual(events.map(event => [event.runtimeRunId, event.holding === true, event.text]),
-      [['calendar-run', true, 'I am continuing this in the background. I will deliver the final result here.'],
+      [['calendar-run', true, "I'm working on it. "],
         ['calendar-run', false, 'Today: 1 event.']]);
     assert.equal((await adapter.startNativeTurn(task)).text, 'Today: 1 event.');
     assert.equal(lookupCalls, 1, 'cached reads do not replay the lookup');
@@ -491,6 +523,30 @@ function fake(entities, states = {}) {
     let notices = 0;
     const result = await run('What is on my calendar today?', {
       waitForRefresh: true, onWaiting: () => { notices++; },
+    });
+
+    await check('continued cold calendar reads retain the resolved language through the lookup', async () => {
+      for (const [objective, language, expected] of [
+        ['What is on my agenda today?', 'en', 'Today: no events.'],
+        ['Wat staat er vandaag op mijn agenda?', 'nl', 'Vandaag: geen afspraken.'],
+      ]) {
+        let finish;
+        let notices = 0;
+        let receivedLanguage;
+        const run = createCalendarFastPath({
+          sourceKey: () => 'fixture', waitMs: 0, logger: { warn() {} },
+          lookup: (_text, options) => {
+            receivedLanguage = options.language;
+            return new Promise(resolve => { finish = resolve; });
+          },
+        });
+        const answer = run(objective, { language, waitForRefresh: true, onWaiting: () => { notices++; } });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(notices, 1);
+        assert.equal(receivedLanguage, language);
+        finish({ text: expected });
+        assert.equal((await answer).text, expected);
+      }
     });
     assert.match(result.text, /cannot check/);
     assert.equal(notices, 1);

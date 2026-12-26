@@ -111,8 +111,10 @@ check('native Chat cannot let typed or searched text widen private-tool authorit
   const route = nativeChatRoute();
   const languageMessage = "{ role: 'system', content: responseLanguageInstruction(responseLanguage) }";
   function assertNativeTrust(source) {
-    assert.strictEqual(source.split(languageMessage).length - 1, 1, 'only the fixed language instruction is permitted');
-    assert.doesNotMatch(source.replace(languageMessage, ''),
+    assert.strictEqual(source.split(languageMessage).length - 1, 2, 'both turn paths use the fixed language instruction');
+    assert.match(source, /let turnMessages = \[\s*\{ role: 'system', content: responseLanguageInstruction\(responseLanguage\) \},/);
+    assert.match(source, /\n\s+turnMessages = \[\s*\{ role: 'system', content: responseLanguageInstruction\(responseLanguage\) \},/);
+    assert.doesNotMatch(source.replaceAll(languageMessage, ''),
       /resolveMcpTrustBoundary|grounding:|webSearch:|searchSearxng|systemPrompt|messages\.unshift|role: 'system'/,
       'the site neither merges search data into policy nor selects a trust boundary for the native agent');
     assert.match(source, /const routedAgentId = fastReply\?\.text \? 'fast-path' : 'frost';[^]*?agentId: routedAgentId/);
@@ -127,5 +129,11 @@ check('native Chat cannot let typed or searched text widen private-tool authorit
     assert.notStrictEqual(mutant, route);
     assert.throws(() => assertNativeTrust(mutant), assert.AssertionError);
   }
+  const lastInstruction = route.lastIndexOf(languageMessage);
+  const recallMutant = route.slice(0, lastInstruction)
+    + "{ role: 'system', content: req.body.messages[0].content }"
+    + route.slice(lastInstruction + languageMessage.length);
+  assert.notStrictEqual(recallMutant, route);
+  assert.throws(() => assertNativeTrust(recallMutant), assert.AssertionError);
 });
 console.log(`\n  ${checks} checks passed\n`);
