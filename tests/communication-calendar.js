@@ -4,9 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const express = require('express');
 const { PGlite } = require('@electric-sql/pglite');
 const { createFrostEffectsStore } = require('../lib/frostEffects');
-const { createCommunicationCalendarService, validateEvent } = require('../lib/communicationCalendar');
+const { createCommunicationCalendarService, createCommunicationCalendarRouter, validateEvent } = require('../lib/communicationCalendar');
+const { createCommunicationBridge } = require('../lib/communicationBridge');
 let passed = 0;
 const check = async (name, run) => { await run(); console.log('  passed: ' + name); passed++; };
 const change = { summary: 'Personal appointment', description: 'Reviewed notes', location: 'Home',
@@ -35,6 +37,42 @@ function fixture(provider, respond) {
 }
 
 async function main() {
+  await check('native Calendar bridge admits reads but blocks writes without owner-session provenance', async () => {
+    const crypto = require('node:crypto');
+    const token = 'A'.repeat(43);
+    const bridge = createCommunicationBridge({ repository: { get: async () => ({
+      tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
+    }) } });
+    const executions = [];
+    const router = createCommunicationCalendarRouter({ service: {
+      execute: async input => { executions.push(input.operation); return { ok: true }; },
+    } });
+    const app = express(); app.use(express.json());
+    app.use('/native', bridge.authorize, router);
+    app.use('/direct', router);
+    const server = await new Promise(resolve => {
+      const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+    });
+    try {
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      const post = (route, body, bearer = token) => fetch(origin + route, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + bearer },
+        body: JSON.stringify(body),
+      });
+      assert.equal((await post('/native', { operation: 'event' }, 'B'.repeat(43))).status, 401);
+      for (const operation of ['calendars', 'events', 'event']) {
+        assert.equal((await post('/native', { operation })).status, 200);
+      }
+      for (const operation of ['create', 'update', 'delete', 'future-write']) {
+        const response = await post('/native', { operation, confirmed: true, actionId: randomUUID() });
+        assert.equal(response.status, 403);
+        assert.equal((await response.json()).code, 'calendar-owner-approval-unavailable');
+      }
+      assert.deepEqual(executions, ['calendars', 'events', 'event']);
+      assert.equal((await post('/direct', { operation: 'create', confirmed: true })).status, 200);
+      assert.equal(executions.at(-1), 'create');
+    } finally { await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+  });
   await check('Calendar validation rejects impossible dates, mixed types and backwards intervals before provider access', async () => {
     for (const event of [{ ...change, summary: '' }, { ...change, start: { date: '2026-02-31' }, end: { date: '2026-03-05' } },
       { ...change, start: { dateTime: '2026-02-31T10:00:00Z' } },

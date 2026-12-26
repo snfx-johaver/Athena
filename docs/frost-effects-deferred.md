@@ -156,5 +156,7 @@ The native Calls dispatch and Communication bridges do not carry that session
 authority, and a generation check at review is not an atomic dispatch or
 report-delivery guarantee. Do not pass an HTTP session ID through a bridge or
 treat a bridge bearer, browser-supplied receipt fields or `confirmed` flag as
-approval. Calls and Calendar are not made ready by these endpoints; the NEXUS
-generation-bound report hold remains unchanged.
+approval. The native Communication Calendar bridge permits reads only until it
+can verify owner-session approval provenance; direct authenticated Calendar
+operations are unchanged. Calls and Calendar are not made ready by these
+endpoints; the NEXUS generation-bound report hold remains unchanged.
