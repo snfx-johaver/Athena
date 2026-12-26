@@ -167,7 +167,11 @@ this is not server-attested active context and does not detect every new turn.
 
 The Frost Calendar editor displays localized fields only when an authenticated
 owner history yields a known language and stable turn ID. Its save and delete
-submissions remain disabled and it does not offer a receipt review or approval.
+submissions remain disabled. For Microsoft create and qualified update only, it
+can display the action and provider request and record a one-use approval.
+This approval does not apply the change: the widget discards the receipt
+because production dispatch remains disabled. An uncertain decision is not
+automatically repeated.
 The ordinary event projection can omit attendees beyond its limit or without an
 identity. For Google event changes, the owner-only review source instead keeps
 the complete provider event response and, for an occurrence, its separately
@@ -182,9 +186,10 @@ recurring events and Microsoft delete remain blocked. Apple event changes
 remain blocked. Graph update can remove an online meeting blob or replace
 other locations; it can also notify attendees. See
 [Microsoft's update contract](https://learn.microsoft.com/en-us/graph/api/event-update?view=graph-rest-1.0).
-Provider reads are not an atomic snapshot, and these raw sources have not been
-translated into a complete, localized owner review UI. Stale active-context
-handling and those gaps must be resolved before owner testing.
+Provider reads are not an atomic snapshot. Microsoft review labels and effect
+descriptions are localized; original event and request data are shown as
+technical data without translation or truncation. Session revocation and new
+turns cannot be made atomic with later provider I/O.
 
 The app-only dispatch endpoint is disabled in production. Its synthetic
 test-only admission exercises rechecking the action, atomically consuming its
@@ -193,7 +198,7 @@ write and readback. A lost response or interruption after that transaction
 leaves an unresolved effect, not an automatic retry. Session authority is
 checked under database locks at claim; the external write cannot be atomic
 with subsequent session revocation. This endpoint does not authorize the
-native bridge. No widget consumes these endpoints.
+native bridge. The widget does not call dispatch.
 
 A future widget integration must display the complete action in the owner's
 turn language and retain the same current HTTP session through consumption.
@@ -203,5 +208,5 @@ report-delivery guarantee. Do not pass an HTTP session ID through a bridge or
 treat a bridge bearer, browser-supplied receipt fields or `confirmed` flag as
 approval. The native Communication Calendar bridge permits reads only until it
 can verify owner-session approval provenance; direct authenticated Calendar
-operations are unchanged. Neither widget is ready to use these endpoints;
+operations are unchanged. Neither widget is ready to dispatch an effect;
 the NEXUS generation-bound report hold remains unchanged.

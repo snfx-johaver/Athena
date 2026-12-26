@@ -1,6 +1,6 @@
 import { assistantText } from './identity.js?v=4';
 import { widgetIconButton } from './widgetIcons.js?v=7';
-import { enhanceFrostDialog } from './dialogWindow.js?v=4';
+import { enhanceFrostDialog } from './dialogWindow.js?v=5';
 import './calendarConfig.js?v=5';
 
 const editorCopy = {
@@ -15,8 +15,23 @@ const editorCopy = {
     close: 'Close event editor', calendar: 'Calendar', title: 'Title', allDay: 'All day',
     start: 'Start', end: 'End (exclusive for all-day events)', location: 'Location', notes: 'Notes',
     review: 'Review the account, calendar and exact event details before applying this change.',
-    held: 'Calendar approval and changes are unavailable.',
+    held: 'Calendar changes are unavailable. A review can record approval only.',
     delete: 'Confirm deletion', save: 'Save event',
+    inspect: 'Review Microsoft change', inspectTitle: 'Review this exact change',
+    unsupported: 'Only Microsoft event creation and eligible single-event updates can be reviewed here.',
+    reviewFailed: 'The change could not be reviewed. Check the fields or reload.',
+    decision: 'Record approval only', decisionPending: 'Recording approval…',
+    decided: 'Approval recorded. The calendar was not changed; this approval cannot be used to apply it.',
+    decisionUncertain: 'Approval could not be confirmed. Review again before another attempt; no change was sent.',
+    heldReview: 'This records approval only. It will not apply the change.',
+    updateEffects: 'An update may notify attendees and replaces the event body and locations.',
+    account: 'Account ID', calendarId: 'Calendar ID', eventId: 'Event ID', revision: 'Event revision',
+    actionId: 'Widget action ID', operation: 'Action', create: 'Create event', update: 'Update event',
+    proposed: 'Requested event', source: 'Provider event data (original, technical)',
+    write: 'Exact provider request (technical)', none: 'None',
+    window: { move: 'Move window. Use Alt and arrow keys.', moveHint: 'Drag to move. Use Alt and arrow keys.',
+      minimize: 'Minimize window', restore: 'Restore window', resize: 'Resize window. Use arrow keys.',
+      resizeHint: 'Drag or use arrow keys to resize.' },
   },
   nl: {
     choose: 'Selecteer eerst een afspraak uit een gekoppeld account.',
@@ -29,8 +44,25 @@ const editorCopy = {
     close: 'Agenda-editor sluiten', calendar: 'Agenda', title: 'Titel', allDay: 'Hele dag',
     start: 'Begin', end: 'Einde (exclusief bij afspraken voor de hele dag)', location: 'Locatie', notes: 'Notities',
     review: 'Controleer het account, de agenda en de volledige afspraak voordat je deze wijzigt.',
-    held: 'Goedkeuring en agendawijzigingen zijn niet beschikbaar.',
+    held: 'Agendawijzigingen zijn niet beschikbaar. Een beoordeling kan alleen goedkeuring vastleggen.',
     delete: 'Verwijdering bevestigen', save: 'Afspraak opslaan',
+    inspect: 'Microsoft-wijziging bekijken', inspectTitle: 'Deze exacte wijziging bekijken',
+    unsupported: 'Hier kunnen alleen nieuwe Microsoft-afspraken en geschikte losse afspraken worden beoordeeld.',
+    reviewFailed: 'De wijziging kon niet worden beoordeeld. Controleer de velden of laad opnieuw.',
+    decision: 'Alleen goedkeuring vastleggen', decisionPending: 'Goedkeuring vastleggen…',
+    decided: 'Goedkeuring vastgelegd. De agenda is niet gewijzigd; deze goedkeuring kan de wijziging niet uitvoeren.',
+    decisionUncertain: 'Goedkeuring kon niet worden bevestigd. Beoordeel opnieuw voordat je het weer probeert; er is niets gewijzigd.',
+    heldReview: 'Hiermee wordt alleen goedkeuring vastgelegd. De wijziging wordt niet uitgevoerd.',
+    updateEffects: 'Een wijziging kan deelnemers informeren en vervangt de inhoud en locaties van de afspraak.',
+    account: 'Account-ID', calendarId: 'Agenda-ID', eventId: 'Afspraak-ID', revision: 'Revisie van afspraak',
+    actionId: 'Widgetactie-ID', operation: 'Actie', create: 'Afspraak maken', update: 'Afspraak wijzigen',
+    proposed: 'Gevraagde afspraak', source: 'Gegevens van aanbieder (origineel, technisch)',
+    write: 'Exact verzoek aan aanbieder (technisch)', none: 'Geen',
+    window: { move: 'Venster verplaatsen. Gebruik Alt en de pijltjestoetsen.',
+      moveHint: 'Sleep om te verplaatsen. Gebruik Alt en de pijltjestoetsen.',
+      minimize: 'Venster minimaliseren', restore: 'Venster herstellen',
+      resize: 'Venster vergroten of verkleinen. Gebruik de pijltjestoetsen.',
+      resizeHint: 'Sleep of gebruik de pijltjestoetsen om de grootte te wijzigen.' },
   },
 };
 
@@ -414,7 +446,7 @@ export function createCalendarWidget(options = {}) {
       return latest?.id === conversationId && latest.generation === context.generation
         && (options.conversation?.() || '') === conversationId;
     };
-    let copy = editorCopy.en;
+    let copy = editorCopy.en, resolvedLanguage = null, turnRef = null;
     let existing;
     try {
       if (options.surface !== 'page') {
@@ -426,7 +458,7 @@ export function createCalendarWidget(options = {}) {
             || !/^[a-f0-9]{64}$/.test(contextResult.turnRef || '')) {
           notice('⚠', true); return;
         }
-        copy = editorCopy[contextResult.language];
+        resolvedLanguage = contextResult.language; turnRef = contextResult.turnRef; copy = editorCopy[resolvedLanguage];
       }
       const target = selected && calendars.find(calendar => calendar.entityId === selected.calendarId);
       if (action !== 'create' && !target?.accountId) { notice(copy.choose, true); return; }
@@ -447,7 +479,7 @@ export function createCalendarWidget(options = {}) {
       const form = node('form');
       const eventWindow = enhanceFrostDialog(dialog, {
         title: action === 'delete' ? copy.deleteTitle : action === 'create' ? copy.createTitle : copy.editTitle,
-        content: form, close: () => dialog.close(), closeLabel: copy.close, document: doc,
+        content: form, close: () => dialog.close(), closeLabel: copy.close, labels: copy.window, document: doc,
       });
       const choice = node('select');
       for (const entry of action === 'create' ? writable : [calendar]) {
@@ -478,6 +510,9 @@ export function createCalendarWidget(options = {}) {
       const submit = node('button', '', action === 'delete' ? copy.delete : copy.save); submit.type = 'submit';
       if (options.surface !== 'page') { message.textContent = copy.held; submit.disabled = true; }
       form.append(message);
+      const reviewArea = node('section', 'frost-calendar-review');
+      const reviewButton = node('button', '', copy.inspect); reviewButton.type = 'button';
+      if (options.surface !== 'page' && action !== 'delete') form.append(reviewButton, reviewArea);
       form.append(submit); panel.append(dialog);
       eventDialogs.add(dialog);
       dialog.addEventListener('close', () => { eventDialogs.delete(dialog); dialog.remove(); });
@@ -491,6 +526,94 @@ export function createCalendarWidget(options = {}) {
           ...(existing ? { eventId: existing.id, revision: existing.revision } : {}),
           ...(action === 'delete' ? {} : { event: { summary: summary.value, location: location.value,
             description: description.value, start: instant(start.value), end: instant(end.value) } }) };
+      }
+      if (options.surface !== 'page' && action !== 'delete') {
+        let revision = 0, pending = false;
+        const invalidate = () => { revision++; reviewArea.replaceChildren(); message.textContent = copy.held; };
+        form.addEventListener('input', invalidate);
+        form.addEventListener('change', invalidate);
+        reviewButton.addEventListener('click', async () => {
+          if (!current() || !dialog.open || pending) return;
+          reviewArea.replaceChildren();
+          const revisionAtStart = revision;
+          let input;
+          try {
+            input = actionInput();
+            const destination = calendars.find(entry => entry.entityId === choice.value);
+            if (destination?.provider !== 'microsoft') { message.textContent = copy.unsupported; return; }
+            pending = true; reviewButton.disabled = true;
+            const snapshot = JSON.stringify(input);
+            const result = await approvalRequest('review', { ...input, conversationId });
+            if (!current() || !dialog.open || revision !== revisionAtStart || JSON.stringify(actionInput()) !== snapshot) return;
+            const args = result?.action?.args, origin = result?.origin, source = result?.reviewSource;
+            const write = source?.write, update = input.operation === 'update';
+            const expectedPath = `/v1.0/me/calendars/${encodeURIComponent(input.calendarId)}/events`
+              + (update ? '/' + encodeURIComponent(input.eventId) : '');
+            if (result.language !== resolvedLanguage || origin?.conversationId !== conversationId
+                || origin?.widget !== 'calendar' || origin.language !== resolvedLanguage || origin.turnRef !== turnRef
+                || !/^[a-f0-9]{64}$/.test(origin.reviewHash || '')
+                || result.receiptExecutionAvailable !== false
+                || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(result.reviewId || '')
+                || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(result.action?.actionId || '')
+                || result.action?.tool !== `calendar.${input.operation}`
+                || args?.provider !== 'microsoft' || args.accountId !== input.accountId
+                || args.calendarId !== input.calendarId || args.operation !== input.operation
+                || args.eventId !== (input.eventId || null) || args.revision !== (input.revision || null)
+                || JSON.stringify(args.event) !== JSON.stringify(input.event)
+                || result.calendar?.id !== input.calendarId || typeof result.calendar.name !== 'string'
+                || source?.format !== (update ? 'microsoft-event-v1' : 'microsoft-create-v1')
+                || source.mutationScope !== 'event' || update && (source.event?.id !== input.eventId
+                  || result.existing?.id !== input.eventId || result.existing?.revision !== input.revision)
+                || write?.origin !== 'https://graph.microsoft.com' || write.path !== expectedPath
+                || write.method !== (update ? 'PATCH' : 'POST')
+                || JSON.stringify(write.headers) !== JSON.stringify(update ? { 'If-Match': input.revision } : {})
+                || write.effects?.mayNotifyAttendees !== update || write.effects?.replacesBody !== update
+                || write.effects?.replacesLocations !== update || !write.body) throw new Error('Review mismatch');
+            const technical = JSON.stringify(source.event ?? null, null, 2), planned = JSON.stringify(write, null, 2);
+            if (technical.length + planned.length > 1024 * 1024) throw new Error('Review too large');
+            const details = node('dl');
+            const add = (label, value) => details.append(node('dt', '', label), node('dd', '', value || copy.none));
+            add(copy.operation, update ? copy.update : copy.create);
+            add(copy.account, args.accountId); add(copy.calendar, result.calendar.name);
+            add(copy.calendarId, args.calendarId); add(copy.eventId, args.eventId);
+            add(copy.revision, args.revision); add(copy.actionId, result.action.actionId);
+            const approve = node('button', '', copy.decision); approve.type = 'button';
+            reviewArea.append(node('h3', '', copy.inspectTitle), details,
+              node('h4', '', copy.proposed), node('pre', '', JSON.stringify(args.event, null, 2)),
+              node('h4', '', copy.source), node('pre', '', source.event ? technical : copy.none),
+              node('h4', '', copy.write), node('pre', '', planned),
+              node('p', '', copy.heldReview));
+            if (update) reviewArea.append(node('p', '', copy.updateEffects));
+            reviewArea.append(approve);
+            approve.addEventListener('click', async () => {
+              if (!current() || !dialog.open || pending || revision !== revisionAtStart) return;
+              try { if (JSON.stringify(actionInput()) !== snapshot) { invalidate(); return; } }
+              catch { invalidate(); return; }
+              pending = true; approve.disabled = true; reviewButton.disabled = true;
+              for (const element of [choice, summary, allDay, start, end, location, description]) element.disabled = true;
+              message.textContent = copy.decisionPending;
+              try {
+                const decision = await approvalRequest('decision', { reviewId: result.reviewId });
+                if (!current() || !dialog.open || revision !== revisionAtStart) return;
+                if (decision?.receiptExecutionAvailable !== false || !decision.receipt) throw new Error('Decision unavailable');
+                reviewArea.replaceChildren(); message.textContent = copy.decided;
+              } catch {
+                if (current() && dialog.open) { reviewArea.replaceChildren(); message.textContent = copy.decisionUncertain; }
+              } finally {
+                pending = false;
+                if (current() && dialog.open) {
+                  for (const element of [choice, summary, allDay, start, end, location, description]) element.disabled = false;
+                  reviewButton.disabled = false;
+                }
+              }
+            });
+          } catch {
+            if (current() && dialog.open && revision === revisionAtStart) message.textContent = copy.reviewFailed;
+          } finally {
+            pending = false;
+            if (current() && dialog.open) reviewButton.disabled = false;
+          }
+        });
       }
       form.addEventListener('submit', async event => {
         event.preventDefault();

@@ -570,7 +570,7 @@ async function main() {
     assert.equal(dutchSave.disabled, true);
     const dutchEditor = [...widget.element.querySelectorAll('dialog')].find(dialog => dialog.open);
     assert.equal(dutchEditor.getAttribute('aria-label'), 'Afspraak bewerken');
-    assert.match(dutchEditor.textContent, /Goedkeuring en agendawijzigingen zijn niet beschikbaar/);
+    assert.match(dutchEditor.textContent, /Agendawijzigingen zijn niet beschikbaar/);
     listeners['snfx:native-conversation-changed']();
     language = null;
     dom.button(widget.element, 'Add event').fire('click'); await settle();
@@ -599,6 +599,142 @@ async function main() {
     assert.ok(pageSave);
     assert.equal(pageSave.disabled, false, 'the authenticated Communication page retains its existing editor');
     page.stop();
+  });
+  await check('Microsoft widget reviews exact actions and records one decision without dispatch', async () => {
+    const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+    const { createCommunicationCalendarService } = require('../lib/communicationCalendar');
+    const planner = createCommunicationCalendarService({ accounts: {} });
+    for (const language of ['en', 'nl']) {
+      const dom = fixtureDom(), win = dom.globals.window, doc = dom.document, listeners = {}, calls = [];
+      doc.documentElement = doc.createElement('html'); doc.documentElement.lang = language;
+      win.FrostCalendarConfig = require('../public/js/frost/calendarConfig');
+      win.location = { origin: 'http://fixture.invalid' }; win.navigator = { language };
+      win.crypto = require('node:crypto').webcrypto;
+      win.getComputedStyle = () => ({ getPropertyValue: () => '' });
+      win.matchMedia = () => ({ matches: false });
+      win.MutationObserver = class { observe() {} disconnect() {} };
+      win.addEventListener = (name, listener) => { listeners[name] = listener; };
+      const create = doc.createElement;
+      doc.createElement = tag => {
+        const element = create(tag);
+        if (tag === 'iframe') element.contentWindow = { postMessage() {} };
+        if (tag === 'dialog') {
+          element.open = false;
+          element.showModal = () => { element.open = true; };
+          element.close = () => { element.open = false; element.fire('close'); };
+        }
+        return element;
+      };
+      const conversation = '00000000-0000-4000-8000-000000000101', turnRef = 'a'.repeat(64);
+      const entity = calendarEntityId('calendar-one', 'microsoft', 'personal');
+      let generation = 1, mismatch = false, oversized = false, wrongRevision = false;
+      let failDecision = false, delayReview = false, releaseReview;
+      const currentEvent = { id: 'event-one', revision: 'W/"revision-one"', canEdit: true,
+        summary: 'Existing fixture', location: '', description: '',
+        start: { dateTime: '2027-01-01T10:00:00Z' }, end: { dateTime: '2027-01-01T11:00:00Z' } };
+      const fetch = async (url, init) => {
+        if (url === '/api/communication/accounts') return { ok: true, json: async () => ({ accounts: [] }) };
+        const input = JSON.parse(init.body);
+        if (url.startsWith('/api/frost/calendar/approval/')) calls.push({ url, input });
+        if (url.endsWith('/approval/context')) return { ok: true, json: async () => ({ conversationId: conversation, language, turnRef }) };
+        if (url.endsWith('/approval/review')) {
+          if (delayReview) await new Promise(resolve => { releaseReview = resolve; });
+          const args = { accountId: input.accountId, provider: 'microsoft', calendarId: input.calendarId,
+            operation: input.operation, eventId: input.eventId || null, event: input.event || null, revision: input.revision || null };
+          const write = planner.microsoftWritePlan(input);
+          if (wrongRevision) write.headers['If-Match'] = 'wrong-revision';
+          if (oversized) write.body.extra = 'x'.repeat(1024 * 1024);
+          return { ok: true, json: async () => ({ reviewId: '00000000-0000-4000-8000-000000000202',
+            language, receiptExecutionAvailable: false,
+            origin: { widget: 'calendar', conversationId: conversation, language, turnRef: mismatch ? 'b'.repeat(64) : turnRef, reviewHash: 'c'.repeat(64) },
+            action: { actionId: '00000000-0000-4000-8000-000000000203', tool: `calendar.${input.operation}`, args },
+            calendar: { id: input.calendarId, name: 'Fixture calendar' },
+            existing: input.operation === 'update' ? currentEvent : null,
+            reviewSource: { format: input.operation === 'update' ? 'microsoft-event-v1' : 'microsoft-create-v1',
+              mutationScope: 'event', ...(input.operation === 'update' ? { event: currentEvent } : {}),
+              write } }) };
+        }
+        if (url.endsWith('/approval/decision')) return { ok: !failDecision,
+          json: async () => ({ receipt: { id: 'synthetic' }, receiptExecutionAvailable: false }) };
+        if (input.operation === 'event') return { ok: true, json: async () => ({ source: 'athena-communication-calendar',
+          operation: 'event', provider: 'microsoft', accountId: input.accountId, complete: true,
+          checkedAt: new Date().toISOString(), event: currentEvent }) };
+        assert.equal(input.operation, 'calendars', 'no provider mutation may be requested');
+        return { ok: true, json: async () => ({ source: 'athena-communication-calendar',
+          operation: 'calendars', provider: 'microsoft', accountId: input.accountId, complete: true,
+          checkedAt: new Date().toISOString(), calendars: [{ id: 'calendar-one', entityId: entity,
+            name: 'Fixture calendar', canEdit: true }] }) };
+      };
+      const { createCalendarWidget } = dom.load('calendarWidget.js', ['createCalendarWidget']);
+      const widget = createCalendarWidget({ document: doc, window: win, fetch, conversation: () => conversation,
+        conversationContext: () => ({ id: conversation, generation }), randomUUID: () => conversation });
+      widget.configure({ accountIds: ['personal'], entities: [entity] });
+      doc.body.append(widget.element); widget.start(); await settle();
+      const open = async () => {
+        dom.button(widget.element, 'Add event').fire('click'); await settle();
+        const dialog = [...widget.element.querySelectorAll('dialog')].find(item => item.open);
+        const form = dialog.querySelector('form'), inputs = form.querySelectorAll('input');
+        inputs[0].value = '<script>fixture</script>'; inputs[2].value = '2027-01-01T10:00'; inputs[3].value = '2027-01-01T11:00';
+        return { dialog, form, inputs };
+      };
+      const find = (root, text) => [...root.querySelectorAll('button')].find(button => button.textContent === text);
+      const inspect = language === 'en' ? 'Review Microsoft change' : 'Microsoft-wijziging bekijken';
+      const decision = language === 'en' ? 'Record approval only' : 'Alleen goedkeuring vastleggen';
+      let { dialog, form, inputs } = await open();
+      assert.equal(dialog.querySelector('header').getAttribute('aria-label'), language === 'en'
+        ? 'Move window. Use Alt and arrow keys.' : 'Venster verplaatsen. Gebruik Alt en de pijltjestoetsen.');
+      find(dialog, inspect).fire('click'); await settle();
+      assert.ok(find(dialog, decision));
+      assert.equal(find(dialog, language === 'en' ? 'Alleen goedkeuring vastleggen' : 'Record approval only'), undefined);
+      assert.match(dialog.textContent, /<script>fixture<\/script>/);
+      assert.equal(dialog.querySelector('script'), null, 'provider text is never interpreted as HTML');
+      assert.match(dialog.textContent, language === 'en' ? /will not apply the change/ : /wijziging wordt niet uitgevoerd/);
+      const approve = find(dialog, decision);
+      approve.fire('click'); approve.fire('click'); await settle();
+      assert.equal(calls.filter(call => call.url.endsWith('/decision')).length, 1);
+      assert.match(dialog.textContent, language === 'en' ? /Approval recorded/ : /Goedkeuring vastgelegd/);
+      assert.equal(find(dialog, decision), undefined);
+      assert.equal(calls.some(call => call.url.endsWith('/dispatch')), false);
+      find(dialog, inspect).fire('click'); await settle();
+      assert.ok(find(dialog, decision));
+      inputs[0].value = 'Changed'; form.fire('input');
+      assert.equal(find(dialog, decision), undefined, 'editing retires the displayed review');
+      mismatch = true; find(dialog, inspect).fire('click'); await settle();
+      assert.equal(find(dialog, decision), undefined, 'a changed owner turn cannot be approved');
+      mismatch = false; oversized = true; find(dialog, inspect).fire('click'); await settle();
+      assert.equal(find(dialog, decision), undefined, 'oversized provider data cannot be silently truncated');
+      oversized = false;
+      failDecision = true; find(dialog, inspect).fire('click'); await settle();
+      const uncertain = find(dialog, decision); uncertain.fire('click'); uncertain.fire('click'); await settle();
+      assert.equal(calls.filter(call => call.url.endsWith('/decision')).length, 2);
+      assert.equal(find(dialog, decision), undefined, 'an uncertain decision is not retried');
+      dialog.close(); failDecision = false;
+      const frame = widget.element.querySelector('iframe'), port = { postMessage() {}, close() {} };
+      listeners.message({ source: frame.contentWindow, origin: 'null',
+        data: { channel: 'frost-calendar', nonce: frame.src.split('#')[1] }, ports: [port] });
+      port.onmessage({ data: { type: 'selected', calendarId: entity, eventId: 'event-one' } });
+      dom.button(widget.element, 'Edit selected event').fire('click'); await settle();
+      dialog = [...widget.element.querySelectorAll('dialog')].find(item => item.open);
+      wrongRevision = true; find(dialog, inspect).fire('click'); await settle();
+      assert.equal(find(dialog, decision), undefined, 'a changed conditional revision cannot be approved');
+      wrongRevision = false;
+      find(dialog, inspect).fire('click'); await settle();
+      assert.ok(find(dialog, decision), 'the qualified update is reviewable');
+      assert.match(dialog.textContent, /event-one/);
+      assert.match(dialog.textContent, language === 'en' ? /may notify attendees/ : /kan deelnemers informeren/);
+      assert.match(dialog.textContent, /If-Match/);
+      find(dialog, decision).fire('click'); await settle();
+      assert.equal(calls.filter(call => call.url.endsWith('/decision')).length, 3);
+      dialog.close(); delayReview = true;
+      ({ dialog } = await open()); find(dialog, inspect).fire('click'); await settle();
+      assert.equal(typeof releaseReview, 'function');
+      generation++; listeners['snfx:native-conversation-changed']();
+      releaseReview(); await settle();
+      assert.equal(dialog.open, false);
+      assert.equal(find(dialog, decision), undefined, 'a late review cannot survive a conversation switch');
+      assert.equal(calls.some(call => call.url.endsWith('/dispatch')), false);
+      widget.stop();
+    }
   });
   await check('Refresh rediscovers partial failures and missing selections without rewriting saved configuration', async () => {
     const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
