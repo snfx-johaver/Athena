@@ -756,6 +756,24 @@ async function httpTurnFixture(options = {}) {
     assert(!ordinary.clients[0].options.scopes.includes('operator.admin'));
   });
 
+  await check('persisted generic tasks from retired split IDs dispatch under Frost', async () => {
+    for (const agentId of ['frost-mind', 'frost-voice']) {
+      let dispatchedAgentId;
+      const adapter = createOpenClawRuntimeAdapter({
+        env: {},
+        runAgentTurn: async options => {
+          dispatchedAgentId = options.agentId;
+          return { ok: true, text: JSON.stringify({ status: 'fulfilled', summary: 'Task completed.' }) };
+        },
+      });
+      const result = await adapter.startTask({ id: 'legacy-task', correlation_id: 'legacy-run',
+        agent_id: agentId, runtime_id: 'openclaw', objective: 'Read a short note.',
+        repository_context: {} });
+      assert.equal(result.ok, true, agentId);
+      assert.equal(dispatchedAgentId, 'frost', agentId);
+    }
+  });
+
   await check('root JSON format is server-gated per request, keeps exact empty tool policy and rejects malformed output', async () => {
     const owner = { deviceId: 'b'.repeat(64), sessionId: 'prepared-session', lifecycleRevision: 'revision-1' };
     for (const operation of ['turn.resolve', 'task.route']) {
