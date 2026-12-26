@@ -19,7 +19,8 @@ const FROST_EVENTS = new Set([
   'native_provider_start', 'native_accepted', 'native_first_status',
   'native_first_tool', 'native_first_text_delta', 'native_terminal',
   'native_provider_metrics', 'native_returned', 'final_pass', 'turn_route_stage',
-  'delegation_start', 'delegation_result', 'child_completion_to_parent_final',
+  'delegation_start', 'delegation_result', 'delegation_child_completion_observed',
+  'child_completion_to_parent_final', 'talk_recovery_terminal', 'talk_turn_failed',
   'holding_to_native_final', 'chat_answer_delivered', 'talk_answer_delivered',
   'legacy_handoff_to_report', 'legacy_handoff_to_delivery',
 ]);
@@ -27,8 +28,28 @@ const BOUNDARY_KINDS = new Map([
   ['holding_to_native_final', new Set(['native_promise_resolution'])],
   ['chat_answer_delivered', new Set(['chat_final_content_write'])],
   ['talk_answer_delivered', new Set(['talk_text_response_done', 'talk_audio_response_done'])],
+  ['talk_recovery_terminal', new Set([
+    'talk_recovery_response_done_send', 'talk_recovery_error_send',
+    'talk_recovery_pending', 'talk_recovery_abandoned',
+  ])],
+  ['talk_turn_failed', new Set([
+    'talk_text_error_send', 'talk_audio_error_send',
+    'talk_text_abandoned', 'talk_audio_abandoned',
+  ])],
+  ['delegation_child_completion_observed',
+    new Set(['native_child_completion_observed_in_settled_continuation'])],
   ['legacy_handoff_to_report', new Set(['legacy_handoff_report_available'])],
   ['legacy_handoff_to_delivery', new Set(['legacy_handoff_acknowledgement'])],
+]);
+const BOUNDARY_STAGES = new Map([
+  ['talk_recovery_response_done_send', 'talk_recovery_to_response_done_send'],
+  ['talk_recovery_error_send', 'talk_recovery_to_error_send'],
+  ['talk_recovery_pending', 'talk_recovery_to_pending'],
+  ['talk_recovery_abandoned', 'talk_recovery_to_abandoned'],
+  ['talk_text_error_send', 'talk_text_turn_to_error_send'],
+  ['talk_audio_error_send', 'talk_audio_turn_to_error_send'],
+  ['talk_text_abandoned', 'talk_text_turn_to_abandoned'],
+  ['talk_audio_abandoned', 'talk_audio_turn_to_abandoned'],
 ]);
 const EVENT_LATENCIES = new Map([
   ['native_request_dispatched', 'time_to_native_dispatch'],
@@ -129,14 +150,35 @@ function parseFrost(line) {
     return { kind: 'invalid', source: 'frost' };
   }
   const boundaryKind = boundaryKinds ? value.boundaryKind : null;
+  const attemptId = value.attemptId === undefined ? null
+    : typeof value.attemptId === 'string' && SAFE_ID.test(value.attemptId) ? value.attemptId : null;
+  if (value.attemptId !== undefined && attemptId === null) {
+    return { kind: 'invalid', source: 'frost' };
+  }
   const hasRouteToModelStart = Object.hasOwn(value, 'routeToModelStartMs');
   const hasRequestToRoute = Object.hasOwn(value, 'requestToRouteMs');
   const callId = value.callId === undefined ? null
     : typeof value.callId === 'string' && SAFE_ID.test(value.callId) ? value.callId : null;
   const tool = value.tool === undefined ? null
     : typeof value.tool === 'string' && SAFE_TOOL.test(value.tool) ? value.tool : null;
-  if (['delegation_start', 'delegation_result'].includes(value.event)
+  if (['delegation_start', 'delegation_result', 'delegation_child_completion_observed'].includes(value.event)
       && (!callId || !tool)) return { kind: 'invalid', source: 'frost' };
+  if (['talk_recovery_terminal', 'talk_turn_failed', 'delegation_child_completion_observed'].includes(value.event)
+      && context.turn === null) return { kind: 'invalid', source: 'frost' };
+  if (value.event === 'talk_recovery_terminal'
+      && (!attemptId || !['delivered', 'failed', 'pending', 'unknown'].includes(value.status)
+        || value.censored !== (value.status === 'unknown'))) {
+    return { kind: 'invalid', source: 'frost' };
+  }
+  if (value.event === 'talk_turn_failed'
+      && (!['failed', 'unknown'].includes(value.status)
+        || value.censored !== (value.status === 'unknown'))) {
+    return { kind: 'invalid', source: 'frost' };
+  }
+  if (value.event === 'delegation_child_completion_observed'
+      && (value.tool !== 'sessions_spawn' || value.status !== 'observed' || value.censored !== false)) {
+    return { kind: 'invalid', source: 'frost' };
+  }
 
   const metrics = {};
   if (value.event === 'native_provider_metrics') {
@@ -156,13 +198,15 @@ function parseFrost(line) {
     hasRouteToModelStart,
     callId,
     tool,
+    attemptId,
     boundaryKind,
     outcome: ['ok', 'failed', 'timeout'].includes(value.outcome) ? value.outcome : 'unknown',
     timedOut: value.timedOut === true,
     capMs: validMilliseconds(value.capMs),
     status: ['ok', 'error', 'timeout', 'unknown', 'handover', 'accepted',
-      'failed', 'result_unconfirmed', 'started', 'completed', 'delivered'].includes(value.status)
+      'failed', 'result_unconfirmed', 'started', 'completed', 'delivered', 'pending', 'observed'].includes(value.status)
       ? value.status : 'unknown',
+    censored: value.censored === true,
     metrics,
   };
 }
@@ -329,9 +373,11 @@ function sameEvent(left, right) {
     && left.routeToModelStartMs === right.routeToModelStartMs
     && left.callId === right.callId
     && left.tool === right.tool
+    && left.attemptId === right.attemptId
     && left.boundaryKind === right.boundaryKind
     && left.outcome === right.outcome
     && left.status === right.status
+    && left.censored === right.censored
     && contextKey(left.context) === contextKey(right.context)
     && JSON.stringify(left.metrics) === JSON.stringify(right.metrics);
 }
@@ -373,8 +419,11 @@ function summarize(records, counters = {}) {
         events = new Map();
         turnEvents.set(record.context.turn, events);
       }
-      const eventKey = ['delegation_start', 'delegation_result'].includes(record.event)
-        ? `${record.event}:${record.callId}` : record.event;
+      const eventKey = ['delegation_start', 'delegation_result',
+        'delegation_child_completion_observed'].includes(record.event)
+        ? `${record.event}:${record.callId}`
+        : record.event === 'talk_recovery_terminal'
+          ? `${record.event}:${record.attemptId}:${record.boundaryKind}` : record.event;
       if (events.has(eventKey)) {
         const prior = events.get(eventKey);
         if (prior && sameEvent(prior, record)) duplicateRecords++;
@@ -556,6 +605,11 @@ function addFrostObservations(groups, record) {
         durationMs: elapsedMs,
       });
     }
+  } else if (event === 'delegation_child_completion_observed') {
+    addObservation(groups, context,
+      'delegation_acceptance_to_continuation_observed_upper_bound', 'duration', {
+        durationMs: elapsedMs,
+      });
   } else if (event === 'child_completion_to_parent_final') {
     addObservation(groups, context, 'child_completion_to_parent_final', 'duration', {
       durationMs: elapsedMs,
@@ -577,6 +631,18 @@ function addFrostObservations(groups, record) {
     addObservation(groups, context, stage, 'duration', {
       durationMs: elapsedMs,
       status: record.status === 'delivered' ? 'ok' : 'unknown',
+    });
+  } else if (event === 'talk_recovery_terminal') {
+    addObservation(groups, context, BOUNDARY_STAGES.get(record.boundaryKind), 'duration', {
+      durationMs: elapsedMs,
+      status: record.status === 'failed' ? 'failed' : record.status === 'unknown' ? 'unknown' : 'ok',
+      censored: record.censored,
+    });
+  } else if (event === 'talk_turn_failed') {
+    addObservation(groups, context, BOUNDARY_STAGES.get(record.boundaryKind), 'duration', {
+      durationMs: elapsedMs,
+      status: record.status === 'failed' ? 'failed' : 'unknown',
+      censored: record.censored,
     });
   } else if (event === 'legacy_handoff_to_report') {
     addObservation(groups, context, 'legacy_handoff_to_report_available', 'duration', {
@@ -642,7 +708,7 @@ function renderReport(summary) {
       + `ambiguous events: ${counters.ambiguousEvents}; metadata conflicts: ${counters.metadataConflicts}.`,
     'p50 is the median; p95 uses nearest rank. Quantiles use completed observations only. '
       + 'Timed-out/censored observations remain counted with their observed lower bounds; missing timings are N/A.',
-    '`censored:true` denotes withheld content, not a censored timing; only explicit timeout/censor status affects timing quantiles.',
+    'MCP `censored:true` denotes withheld content, not timing censoring. For Talk recovery/failure events, `censored:true` with `status:unknown` marks a right-censored lower bound.',
     '',
     '| Category | Language | Ingress | Version | Stage / tool | Measure | n | Complete | Failed | Timed out / censored | Timing unavailable | Outcome unknown | Budget values | p50 ms | p95 ms | Censor lower bounds |',
     '|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---|',
@@ -679,7 +745,7 @@ function renderReport(summary) {
     '', '## Frost event coverage', '',
     '| Event | Records |', '|---|---:|');
   for (const { event, count } of summary.eventCoverage) lines.push(`| ${event} | ${count} |`);
-  lines.push('', 'Uninstrumented boundaries: delegation acceptance to child completion; Talk text-task recovery-to-response completion and failed/cancelled Talk delivery (the current recovery/error paths do not emit `talk_answer_delivered`); end-to-end client rendering/playback after a Chat final-content write or Talk response completion. Absence of a Talk delivery record is not evidence of a timeout or failure. `chat_answer_delivered` measures the server-side final content write; `talk_answer_delivered` measures successful text/audio response-done boundaries. `holding_to_native_final` measures holding emission to original-run Promise resolution, not final-answer delivery. Legacy handoff report availability and delivery acknowledgements are reported separately. `sessions_spawn` measures start to tool result/acceptance, not child execution time. No percentiles are reported for these boundaries.',
+  lines.push('', 'Uninstrumented boundaries: true delegated-child execution/completion (the collector reports `delegation_acceptance_to_continuation_observed_upper_bound`, from accepted spawn to observed requester continuation, not child execution); end-to-end client receipt/render/playback after server-side Chat/Talk boundaries. Talk recovery and failure events measure server send/abandon boundaries only; each recovery interval uses an independent turn and is not joined to the original Talk input. Absence of a Talk delivery record is not evidence of a timeout or failure. `chat_answer_delivered` measures the server-side final content write; `talk_answer_delivered` measures successful text/audio response-done boundaries. `holding_to_native_final` measures holding emission to original-run Promise resolution, not final-answer delivery. Legacy handoff report availability and delivery acknowledgements are reported separately. `sessions_spawn` measures start to tool result/acceptance, not child execution time. No percentiles are reported for unmeasured boundaries.',
     '', 'Raw prompts, replies, tool call IDs, arguments, results, model names and other unapproved fields are omitted.');
   return lines.join('\n');
 }
