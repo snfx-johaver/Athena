@@ -33,6 +33,29 @@ function fake(entities, states = {}) {
     assert.strictEqual(parseIntent('pause the music').action, 'pause');
   });
 
+  await check('read-only home state fast paths cover lights, switches, covers, locks and sensors', async () => {
+    const f = fake([
+      { entity_id: 'light.office', friendly_name: 'Office Light' },
+      { entity_id: 'switch.office_fan', friendly_name: 'Office Fan' },
+      { entity_id: 'cover.office_blinds', friendly_name: 'Office Blinds' },
+      { entity_id: 'lock.office_door', friendly_name: 'Office Door' },
+      { entity_id: 'sensor.office_humidity', friendly_name: 'Office Humidity' },
+    ], {
+      'light.office': { entity_id: 'light.office', state: 'on' },
+      'switch.office_fan': { entity_id: 'switch.office_fan', state: 'off' },
+      'cover.office_blinds': { entity_id: 'cover.office_blinds', state: 'open' },
+      'lock.office_door': { entity_id: 'lock.office_door', state: 'locked' },
+      'sensor.office_humidity': { entity_id: 'sensor.office_humidity', state: '43', attributes: { unit_of_measurement: '%' } },
+    });
+    const run = createHouseholdFastPath(f.options);
+    assert.match((await run('Are the lights on in my office')).text, /Office Light is on/);
+    assert.match((await run('Is het licht aan in mijn kantoor')).text, /staat aan/);
+    assert.match((await run('Are the switches on in my office')).text, /Office Fan is off/);
+    assert.match((await run('Are the covers open in my office')).text, /Office Blinds is open/);
+    assert.match((await run('Is the office door locked')).text, /Office Door is locked/);
+    assert.match((await run('What is the office humidity sensor level')).text, /Office Humidity is 43/);
+  });
+
   await check('filler variants keep the original intent and entity identity', () => {
     for (const [clean, spoken] of [
       ['turn the light on', 'OK Frost, turn, uh, the light on'],
