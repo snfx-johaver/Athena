@@ -173,10 +173,18 @@ identity. For Google event changes, the owner-only review source instead keeps
 the complete provider event response and, for an occurrence, its separately
 read series master. Missing participant identities, provider-reported omitted
 attendees, incomplete recurrence data and series-wide changes are rejected.
-Apple and Microsoft event changes fail closed until their review sources are
-qualified. Provider reads are not an atomic snapshot, and this raw source has
-not yet been translated into a complete, localized owner review UI. Stale
-active-context handling and those gaps must be resolved before owner testing.
+Microsoft create and update reviews include the exact planned Graph method,
+path and body, as well as the effect that updating may notify attendees and
+replaces the body and locations. Existing-event review admits only a
+single-instance event with visible identified attendees, a verified organizer,
+no attachments and no online meeting. Hidden attendees, unknown fields,
+recurring events and Microsoft delete remain blocked. Apple event changes
+remain blocked. Graph update can remove an online meeting blob or replace
+other locations; it can also notify attendees. See
+[Microsoft's update contract](https://learn.microsoft.com/en-us/graph/api/event-update?view=graph-rest-1.0).
+Provider reads are not an atomic snapshot, and these raw sources have not been
+translated into a complete, localized owner review UI. Stale active-context
+handling and those gaps must be resolved before owner testing.
 
 The app-only dispatch endpoint is disabled in production. Its synthetic
 test-only admission exercises rechecking the action, atomically consuming its

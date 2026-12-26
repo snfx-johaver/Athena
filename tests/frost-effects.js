@@ -496,25 +496,27 @@ async function checkWidgetCalendarHttpReceipt() {
   const conversationId = require('node:crypto').randomUUID();
   let revision = '"revision-one"', editable = true, readCount = 0, existingSummary = 'Fixture', sourceAvailable = true;
   let reviewDetail = 'original participant state';
+  let reviewProvider = 'google';
   let historyAvailable = true, historyFails = false, ownerTurn = 'Are the lights on in my office?', previousTurn = null;
   let ownerTurnId = 'turn-one:user';
   const event = { summary: 'Fixture', description: '', location: '',
     start: { date: '2027-01-01' }, end: { date: '2027-01-02' } };
   const service = { async execute(input) {
     readCount++;
-    const base = { source: 'athena-communication-calendar', provider: 'google',
+    const base = { source: 'athena-communication-calendar', provider: reviewProvider,
       accountId: input.accountId, operation: input.operation, complete: true };
     if (input.operation === 'calendars') return { ...base,
       calendars: [{ id: 'calendar-one', name: 'Fixture calendar', canEdit: editable }] };
     throw new Error('review must never invoke a provider mutation: ' + input.operation);
   }, async reviewEvent(input) {
     readCount++;
-    return { source: 'athena-communication-calendar', provider: 'google',
+    return { source: 'athena-communication-calendar', provider: reviewProvider,
       accountId: input.accountId, operation: 'event', complete: true,
       event: { id: 'event-one', revision, canEdit: editable, ...event, summary: existingSummary },
-      reviewSource: sourceAvailable ? { format: 'google-event-v1', mutationScope: 'event',
+      reviewSource: sourceAvailable ? { format: reviewProvider === 'microsoft' ? 'microsoft-event-v1' : 'google-event-v1', mutationScope: 'event',
         event: { summary: existingSummary, reviewDetail }, series: null } : null };
-  } };
+  }, microsoftWritePlan(input) { return { method: input.operation === 'create' ? 'POST' : 'PATCH',
+    path: '/synthetic-calendar-path', body: { subject: input.event.summary } }; } };
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
     req.sessionID = req.get('x-session') || 'calendar-owner';
@@ -574,6 +576,23 @@ async function checkWidgetCalendarHttpReceipt() {
     sourceAvailable = false;
     assert.equal((await post('/review', input)).status, 409);
     sourceAvailable = true;
+    reviewProvider = 'microsoft';
+    for (const candidate of [
+      { conversationId, operation: 'create', accountId: input.accountId, calendarId: input.calendarId, event },
+      input,
+    ]) {
+      const microsoft = await post('/review', candidate);
+      assert.equal(microsoft.status, 200);
+      const reviewed = await microsoft.json();
+      assert.equal(reviewed.reviewSource.write.method, candidate.operation === 'create' ? 'POST' : 'PATCH');
+      assert.equal(reviewed.origin.reviewHash, argsHash({ calendar: reviewed.calendar,
+        existing: reviewed.existing, reviewSource: reviewed.reviewSource }));
+      assert.equal((await post('/decision', { reviewId: reviewed.reviewId }, { 'x-session': 'another-owner-session' })).status, 403);
+      assert.equal((await post('/decision', { reviewId: reviewed.reviewId })).status, 200);
+      assert.equal((await post('/decision', { reviewId: reviewed.reviewId })).status, 409);
+    }
+    assert.equal((await post('/review', { ...input, operation: 'delete', event: undefined })).status, 409);
+    reviewProvider = 'google';
     ownerTurn = '123'; previousTurn = 'Is het licht aan in mijn kantoor?';
     const fallback = await (await post('/review', input)).json();
     assert.equal(fallback.language, 'nl');
