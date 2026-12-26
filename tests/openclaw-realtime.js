@@ -13,6 +13,7 @@ const {
   parseTranscript,
   resamplePcm16,
 } = require('../lib/openclawRealtime');
+const { resolveResponseLanguage, responseLanguageInstruction } = require('../lib/responseLanguage');
 
 function wav24k(samples, sampleRate = 24000) {
   const data = Buffer.alloc(samples.length * 2);
@@ -173,6 +174,8 @@ async function main() {
       getGatewayEnv: () => ({}), DATA_DIR: 'test', pkg: { version: 'test' }, crypto, Buffer,
       WebSocket: Object.assign(function FakeWebSocket() {}, { OPEN: 1 }),
       greetingTemplate: () => null,
+      resolveResponseLanguage,
+      responseLanguageInstruction,
       classifyTurn: require('../lib/turnRouter').classifyTurn,
       handleFastPath: require('../lib/turnRouter').createFastPathHandler({
         calendarFastPath: async () => ({ text: 'Calendar fixture' }),
@@ -206,6 +209,8 @@ async function main() {
     await options.runAgentTurn({ agentId: 'forge', messages: [{ role: 'user', content: 'A request' }] });
     assert.equal(submitted.agentId, expectedAgent, 'native turn uses the same server-selected agent');
     assert.equal(submitted.model, undefined);
+    assert.equal(submitted.messages[0].content, responseLanguageInstruction(null),
+      'Talk uses a neutral system instruction when the turn has no language evidence');
     for (const [prompt, expected] of [
       ['What time is it?', 'It is 00:00 (Europe/Amsterdam).'],
       ['Welke datum is het vandaag?', 'Het is donderdag 1 oktober 2026 (Europe/Amsterdam).'],

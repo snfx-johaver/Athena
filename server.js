@@ -362,6 +362,7 @@ const { createFrostTurnLedger } = require('./lib/frostTurnLedger');
 const { createRuntimeAdapters, createNativeAgentAdmission } = require('./lib/agentRuntimeAdapters');
 const { greetingTemplate } = require('./lib/frostGreetingTemplate');
 const { classifyTurn, createFastPathHandler } = require('./lib/turnRouter');
+const { resolveResponseLanguage, responseLanguageInstruction } = require('./lib/responseLanguage');
 const { createCalendarFastPath, createNativeCalendarLookup, createHouseholdFastPath, validateHouseholdSetting } = require('./lib/householdFastPath');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
@@ -8872,18 +8873,26 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const locals = req.app?.locals || {};
   const measurementPosition = locals.serverChatMeasurementTurn
     = Math.min((Number.isSafeInteger(locals.serverChatMeasurementTurn) ? locals.serverChatMeasurementTurn : 0) + 1, 4);
-  const greeting = greetingTemplate(messages.at(-1).content);
+  const previousOwnerTurn = [...messages.slice(0, -1)].reverse().find(message => message.role === 'user')?.content;
+  const responseLanguage = resolveResponseLanguage(messages.at(-1).content, previousOwnerTurn);
+  const unknownAnswer = responseLanguage === 'nl' ? 'Ik weet het niet.'
+    : responseLanguage === 'en' ? "I don't know." : '—';
+  const chatUnavailable = responseLanguage === 'nl' ? 'De chatservice is niet beschikbaar.'
+    : responseLanguage === 'en' ? 'The chat service is unavailable.' : '⚠';
+  const greeting = greetingTemplate(messages.at(-1).content, responseLanguage);
   const turnRoute = greeting ? { agentId: 'fast-path', route: 'fast-path', reason: 'greeting' }
     : classifyTurn(messages.at(-1).content);
   let fastReply;
   try {
     fastReply = greeting ? { text: greeting }
-      : await handleFastPath(turnRoute, messages.at(-1).content, { signal });
+      : await handleFastPath(turnRoute, messages.at(-1).content, { signal, language: responseLanguage });
   } catch (error) {
     unbind();
     if (signal.aborted || res.destroyed) return;
     logger.warn('chat', 'Fast-path response unavailable', { code: error.code || 'fast_path_unavailable' });
-    return res.status(503).json({ error: 'Fast-path response unavailable' });
+    return res.status(503).json({ error: responseLanguage === 'nl'
+      ? 'Het snelle antwoord is niet beschikbaar.' : responseLanguage === 'en'
+        ? 'The fast response is unavailable.' : '⚠' });
   }
   const routedAgentId = fastReply?.text ? 'fast-path' : 'frost';
   const recallTurn = !fastReply?.text && shouldRecall(messages.at(-1).content);
@@ -8974,7 +8983,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     res.end();
   };
   try {
-    let turnMessages = messages.slice(-13);
+    let turnMessages = [
+      { role: 'system', content: responseLanguageInstruction(responseLanguage) },
+      ...messages.slice(-13),
+    ];
     let turnSignal = signal;
     let turnTimeoutMs = DIRECT_CHAT_TIMEOUT_MS;
     let keeperContext;
@@ -8984,7 +8996,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           ? recall.status : 'unknown';
         logServerChatTiming({ outcome: recall.status === 'empty' ? 'ok' : 'failed', earlySse: 'recall_unknown',
           failurePhase: recall.status === 'empty' ? null : 'keeper_recall' });
-        res.write(mcpContentChunk("I don't know"));
+        res.write(mcpContentChunk(unknownAnswer));
         endChatStream(recall.status === 'empty' ? 'success' : 'failed');
         return;
       }
@@ -8994,7 +9006,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         recallStatus = 'timeout';
         logServerChatTiming({ outcome: 'failed', earlySse: 'recall_timeout',
           failurePhase: 'keeper_recall_timeout' });
-        res.write(mcpContentChunk("I don't know"));
+        res.write(mcpContentChunk(unknownAnswer));
         endChatStream('failed');
         return;
       }
@@ -9013,7 +9025,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         abort.signal,
         AbortSignal.timeout(remainingMs),
       ]);
-      turnMessages = messages.slice(-13);
+      turnMessages = [
+        { role: 'system', content: responseLanguageInstruction(responseLanguage) },
+        ...messages.slice(-13),
+      ];
       turnSignal = recallSignal;
       turnTimeoutMs = remainingMs;
       keeperContext = buildKeeperRecallWorkContext(recall);
@@ -9035,11 +9050,11 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     if (res.destroyed || res.writableEnded || abort.signal.aborted) return;
     if (!hasAnswer) {
       if (recallTurn) {
-        res.write(mcpContentChunk("I don't know"));
+        res.write(mcpContentChunk(unknownAnswer));
         endChatStream('failed');
         return;
       }
-      res.write('data: ' + JSON.stringify({ error: result?.summary || 'OpenClaw is unavailable',
+      res.write('data: ' + JSON.stringify({ error: chatUnavailable,
         status: 424, provider: 'openclaw',
         reason: result?.reason || result?.code || (result?.ok ? 'empty_response' : 'upstream_error') }) + '\n\n');
     } else {
@@ -9056,11 +9071,11 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     console.error('[OpenClaw] Chat failed:', error.message);
     if (!res.destroyed && !res.writableEnded) {
       if (recallTurn) {
-        res.write(mcpContentChunk("I don't know"));
+        res.write(mcpContentChunk(unknownAnswer));
         endChatStream('failed');
         return;
       }
-      res.write('data: ' + JSON.stringify({ error: 'OpenClaw is unavailable',
+      res.write('data: ' + JSON.stringify({ error: chatUnavailable,
         status: 424, provider: 'openclaw', reason: signal.aborted ? 'timeout' : 'upstream_error' }) + '\n\n');
       endChatStream('failed');
     }
@@ -10680,10 +10695,16 @@ initData().then(async () => {
           }
           const runId = crypto.randomUUID();
           const text = turn.messages?.at(-1)?.content;
+          const currentOwnerTurn = [...(turn.messages || [])].reverse()
+            .find(message => message?.role === 'user')?.content || text;
+          const previousOwnerTurn = [...dialogue].reverse()
+            .find(message => message?.role === 'user')?.content;
+          const responseLanguage = resolveResponseLanguage(currentOwnerTurn, previousOwnerTurn);
           const turnRoute = classifyTurn(text);
           const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
-            ? greetingTemplate(turn.messages[0].content) : null;
-          const fastReply = greeting ? { text: greeting } : await handleFastPath(turnRoute, text, { signal: turn.signal });
+            ? greetingTemplate(turn.messages[0].content, responseLanguage) : null;
+          const fastReply = greeting ? { text: greeting }
+            : await handleFastPath(turnRoute, text, { signal: turn.signal, language: responseLanguage });
           const routedAgentId = fastReply?.text ? 'fast-path' : 'frost';
           console.log('[Frost] realtime turn route', JSON.stringify({
             route: fastReply?.text ? 'fast-path' : turnRoute.route,
@@ -10693,7 +10714,11 @@ initData().then(async () => {
           let result = fastReply?.text ? { ok: true, text: fastReply.text } : await runOpenclawConversation({
             ...turn, agentId: routedAgentId, env: getGatewayEnv(), reservedRunId: runId,
             sessionId: `${sessionId}:voice:${runId}`, liveRequestKey: sessionId,
-            messages: [...dialogue.slice(-12), ...turn.messages], clientVersion: pkg.version,
+            messages: [
+              { role: 'system', content: responseLanguageInstruction(responseLanguage) },
+              ...dialogue.slice(-12), ...turn.messages,
+            ],
+            clientVersion: pkg.version,
           });
           if (result.ok && !turn.signal?.aborted) {
             dialogue.push(...turn.messages, { role: 'assistant', content: result.text });

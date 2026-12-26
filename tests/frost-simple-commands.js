@@ -67,6 +67,8 @@ function chatHandler(run, id) {
     mcpContentChunk: text => `data: ${JSON.stringify({ text })}\n\n`,
     runOpenclawConversation: run,
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+    resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
+    responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
     classifyTurn: require('../lib/turnRouter').classifyTurn,
     handleFastPath: async () => null,
     logger: { warn() {}, info() {} },

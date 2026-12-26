@@ -11,6 +11,7 @@ const { METHODS, runConversation } = require('../lib/openclawConversation');
 const { nativeAgentContext, nativeSessionOptions, validNativeBinding } = require('../lib/nativeAgentMode');
 const { sessionKeyFor } = require('../lib/openclawAgent');
 const { classifyTurn } = require('../lib/turnRouter');
+const { resolveResponseLanguage, responseLanguageInstruction } = require('../lib/responseLanguage');
 
 const root = path.join(__dirname, '..');
 const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
@@ -126,6 +127,8 @@ async function main() {
     startStreamingAiResponse(res) { res.setHeader('Content-Type', 'text/event-stream'); },
     mcpContentChunk: text => 'data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n',
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+    resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
+    responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
     runOpenclawConversation: openclaw,
     fetch() { modelServerCalls++; throw new Error('ATHENA must not contact a model server'); },
   });
@@ -184,7 +187,13 @@ async function main() {
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
       assert.equal(lastOptions.agentId, expectedAgent);
       assert.equal(lastOptions.model, undefined);
-      assert.deepEqual(JSON.parse(JSON.stringify(lastOptions.messages)), messages);
+      const previousOwnerTurn = [...messages.slice(0, -1)].reverse()
+        .find(message => message.role === 'user')?.content;
+      const language = resolveResponseLanguage(messages.at(-1).content, previousOwnerTurn);
+      assert.deepEqual(JSON.parse(JSON.stringify(lastOptions.messages)), [
+        { role: 'system', content: responseLanguageInstruction(language) },
+        ...messages,
+      ]);
       assert.equal(modelServerCalls, 0);
     }
     const physicalKeys = rpc.filter(call => call.method === 'chat.send').map(call => call.params.sessionKey);
@@ -315,6 +324,8 @@ async function main() {
       readTalkAgent: async () => talkAgentId, getGatewayEnv: () => ({}),
       pkg: { version: 'test' }, runOpenclawConversation: openclaw,
       greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+      resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
+      responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
     });
     const realtimeKeys = [];
     for (let turn = 0; turn < 2; turn++) {
@@ -327,7 +338,7 @@ async function main() {
       assert.equal(gatewayCalls - before, 1);
       assert.equal(rpc.filter(call => call.method === 'chat.send').length - sends, 1);
       assert.equal(lastOptions.agentId, 'frost');
-      assert.equal(lastOptions.messages.length, 2 * turn + 1);
+      assert.equal(lastOptions.messages.length, 2 * turn + 2);
       assert.equal(lastOptions.liveRequestKey, 'realtime-logical');
       realtimeKeys.push(lastOptions.sessionId);
     }

@@ -1648,6 +1648,7 @@ snfx-online/
     keeperOntology.js         Keeper ontology
     keeperRouter.js           Keeper routes
     keeperScope.js            Keeper ownership scope
+    responseLanguage.js     Per-turn English/Dutch response language
     nativeAgentPresentation.js Native agent presentation
     openclawConversation.js   Native OpenClaw conversations
     openclawCopilotAuth.js     Paired Gateway provider authentication

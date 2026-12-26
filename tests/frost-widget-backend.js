@@ -622,6 +622,8 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     buildKeeperRecallWorkContext: keeper.buildKeeperRecallWorkContext,
     keeperChatContext: async () => recall,
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+    resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
+    responseLanguageInstruction: require('../lib/responseLanguage').responseLanguageInstruction,
     executionVisibility: require('../lib/runtimeRegistry').executionVisibility,
     setExecutionVisibilityHeaders,
     bindClientAbandonment: () => () => {},

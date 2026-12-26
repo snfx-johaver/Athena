@@ -17,6 +17,10 @@ const { executionPrompt, normaliseExecutionRequest, parseExecutionResult } =
   require('../lib/agentExecutionContracts');
 const { nativeContinuation } = require('../lib/nativeAgentProjection');
 const { classifyTurn } = require('../lib/turnRouter');
+const {
+  detectResponseLanguage, foregroundCapAnswer, resolveResponseLanguage, responseLanguageInstruction,
+} = require('../lib/responseLanguage');
+const { greetingTemplate } = require('../lib/frostGreetingTemplate');
 
 const {
   createDeviceStore,
@@ -385,7 +389,7 @@ async function httpTurnFixture(options = {}) {
   const end = source.indexOf("\n});\n\napp.post('/api/frost/voice/events'", start);
   assert(start !== -1 && end > start, 'must execute the actual native chat route');
   const body = source.slice(start + marker.length, end);
-  const modelMessages = [{ role: 'user', content: options.prompt || 'what ios the time' }];
+  const modelMessages = options.messages || [{ role: 'user', content: options.prompt || 'what ios the time' }];
   const timers = new Set();
   const calls = [];
   let cancelled = false;
@@ -425,6 +429,8 @@ async function httpTurnFixture(options = {}) {
     executionVisibility: () => ({}),
     setExecutionVisibilityHeaders: () => {},
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
+    resolveResponseLanguage,
+    responseLanguageInstruction,
     mcpContentChunk: require('../lib/mcpToolLoop').contentChunk,
     aiLimiter: (req, res, next) => next(),
     requireAuth: (req, res, next) => next(),
@@ -4388,6 +4394,8 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.calls.length, 1);
     assert.strictEqual(outcome.calls[0].agentId, 'frost');
     assert.strictEqual(outcome.calls[0].liveRequestKey, 'conversation-owner');
+    assert.strictEqual(outcome.calls[0].messages[0].role, 'system');
+    assert.strictEqual(outcome.calls[0].messages[0].content, responseLanguageInstruction('en'));
     assert.match(outcome.calls[0].sessionId, /^conversation-owner:voice:[0-9a-f-]{36}$/);
     assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / Frost');
     assert.match(outcome.output, /measured reply/);
@@ -4404,6 +4412,12 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(outcome.timingLogs[0].eval.status, 'unavailable');
     assert.match(outcome.timingLogs[0].eval.reason, /does_not_report_separate/);
     assert.strictEqual(outcome.timingLogs[0].providerProcessingMs, 456);
+    const fallback = await httpTurnFixture({ messages: [
+      { role: 'user', content: 'Is het licht aan in mijn kantoor?' },
+      { role: 'assistant', content: 'Ja.' },
+      { role: 'user', content: 'Okay.' },
+    ] });
+    assert.strictEqual(fallback.calls[0].messages[0].content, responseLanguageInstruction('nl'));
   });
 
   await check('chat uses cached calendar and weather fast paths without waiting for cold sources', async () => {
@@ -4461,7 +4475,10 @@ async function httpTurnFixture(options = {}) {
       assert.strictEqual(outcome.calls.length, 1);
       assert.strictEqual(outcome.calls[0].liveRequestKey, sessionId);
       assert.match(outcome.calls[0].sessionId, new RegExp('^' + sessionId + ':voice:'));
-      assert.deepStrictEqual(outcome.calls[0].messages, [{ role: 'user', content: 'what ios the time' }]);
+      assert.deepStrictEqual(outcome.calls[0].messages, [
+        { role: 'system', content: responseLanguageInstruction('en') },
+        { role: 'user', content: 'what ios the time' },
+      ]);
       let text = '';
       const metadata = [];
       const parser = createChatStreamParser({
@@ -4503,7 +4520,7 @@ async function httpTurnFixture(options = {}) {
     }
     const failure = await httpTurnFixture({ appLocals, throwError: true });
     assert.strictEqual(failure.timingLogs.length, 0);
-    assert.match(failure.output, /OpenClaw is unavailable/);
+    assert.match(failure.output, /The chat service is unavailable/);
     assert.strictEqual(appLocals.serverChatMeasurementTurn, 4);
   });
 
@@ -4633,6 +4650,71 @@ async function httpTurnFixture(options = {}) {
     assert.deepStrictEqual(injected.timingLogs[0].recall.decision,
       { queryShape: 'single', reason: 'low_confidence' });
     assert.doesNotMatch(JSON.stringify(injected.timingLogs), /secret/);
+  });
+
+  await check('per-turn English and Dutch resolution keeps templates, model instructions and cap replies single-language', async () => {
+    assert.equal(resolveResponseLanguage('Are the lights on in my office?', 'Is het licht aan in mijn kantoor?'), 'en');
+    assert.equal(resolveResponseLanguage('Is het licht aan in mijn kantoor?', 'Are the lights on in my office?'), 'nl');
+    assert.equal(resolveResponseLanguage('Okay.', 'Kun je het licht controleren?'), 'nl',
+      'ambiguous current turns use the previous owner turn');
+    assert.equal(resolveResponseLanguage('Okay.', 'Sure.'), null,
+      'no language evidence must not silently select a fixed default');
+    assert.equal(resolveResponseLanguage('Good morning', 'Goedemorgen'), 'en',
+      'clear current-turn language takes precedence over the previous turn');
+    assert.equal(detectResponseLanguage('Would you check the calendar tomorrow?'), 'en');
+    assert.equal(detectResponseLanguage('Good morning'), 'en');
+    assert.equal(detectResponseLanguage('Kun je mijn agenda morgen controleren?'), 'nl');
+    assert.equal(greetingTemplate('Good morning'), 'Hello!');
+    assert.equal(greetingTemplate('Goedemorgen'), 'Hallo!');
+    assert.equal(greetingTemplate('Hey frost', 'nl'), 'Hallo!',
+      'an ambiguous current greeting uses the resolved previous-turn language');
+
+    const languageSignals = {
+      en: /\b(?:this|taking|too|long|ended|the|turn|please|try|again)\b/i,
+      nl: /\b(?:deze|duurt|beurt|afgesloten|probeer|het|zo|nog|eens)\b/i,
+    };
+    const assertSingleLanguage = text => {
+      const signals = Object.entries(languageSignals).filter(([, pattern]) => pattern.test(text));
+      assert.ok(signals.length < 2, `bilingual output detected: ${text}`);
+    };
+    const englishCap = foregroundCapAnswer('en');
+    const dutchCap = foregroundCapAnswer('nl');
+    assertSingleLanguage(englishCap);
+    assertSingleLanguage(dutchCap);
+    assert.equal(foregroundCapAnswer(null), '…',
+      'missing language evidence must not silently produce a fixed-language cap message');
+    assert.throws(() => assertSingleLanguage(
+      'Dat duurt te lang. Ik heb de beurt afgesloten; probeer het zo nog eens. / That took too long, so I ended the turn; please try again.',
+    ), /bilingual output detected/);
+    assert.match(responseLanguageInstruction('en'), /English only.*Never mix in Dutch/s);
+    assert.match(responseLanguageInstruction('nl'), /uitsluitend in het Nederlands.*Meng er nooit Engels/s);
+
+    const calls = [];
+    const taskFor = (objective, dialogue = []) => ({
+      objective,
+      repository_context: { nativeAgent: {
+        origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost-mind',
+        sessionSeed: 'language-fixture', sessionKey: 'agent:frost-mind:language-fixture',
+        sessionId: 'language-session', runId: crypto.randomUUID(), envelope: { experience: 'chat' }, dialogue,
+      } },
+    });
+    const options = {
+      nativeAgentAdmission: async () => ({ ok: true }),
+      runConversation: input => {
+        calls.push(input);
+        return new Promise(() => {});
+      },
+    };
+    const keepAlive = setTimeout(() => {}, 1000);
+    const english = await createOpenClawRuntimeAdapter({ ...options, foregroundCapMs: 10 })
+      .startNativeTurn(taskFor('Are the lights on in my office?'));
+    assert.equal(english.text, englishCap);
+    assert.equal(calls[0].messages[0].content, responseLanguageInstruction('en'));
+    const dutch = await createOpenClawRuntimeAdapter({ ...options, foregroundCapMs: 10 })
+      .startNativeTurn(taskFor('Okay.', [{ role: 'user', content: 'Is het licht aan in mijn kantoor?' }]));
+    assert.equal(dutch.text, dutchCap);
+    assert.equal(calls[1].messages[0].content, responseLanguageInstruction('nl'));
+    clearTimeout(keepAlive);
   });
 
   await check('foreground cap telemetry reports bounded route and input class with actual deadlines', async () => {
