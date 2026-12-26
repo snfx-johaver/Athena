@@ -2091,6 +2091,7 @@ snfx-online/
 
   tests/
     full-checkpoint-deploy.js Signed checkpoint, archive and restore-dry-run guards
+    existing-v2-reversion-docker.js Hosted synthetic reviewed-operator reversion and checkpoint restore
     board-framework.js       Board persistence and HTTP controls
     camera-live-streams.js    Pinned camera transport, cancellation and stream cleanup
     agent-cancellation-contract.js Agent cancellation contract
