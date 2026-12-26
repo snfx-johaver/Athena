@@ -364,6 +364,15 @@ function fake(entities, states = {}) {
     });
     const english = 'What is on my agenda today?';
     const dutch = 'Wat staat er vandaag op mijn agenda?';
+    const cold = createCalendarFastPath({
+      sourceKey: () => 'fixture', logger: { warn() {} },
+      lookup: async (_objective, { language }) => ({
+        text: language === 'nl' ? 'Vandaag: geen afspraken.' : 'Today: no events.',
+      }),
+    });
+    assert.match((await cold(english, { language: 'en' })).text, /^I am still checking your calendar/);
+    assert.match((await cold(dutch, { language: 'nl' })).text, /^Ik ben je agenda nog aan het controleren/);
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal((await run(english, { language: 'en' })).text, 'Today: no events.');
     assert.equal((await run(dutch, { language: 'nl' })).text, 'Vandaag: geen afspraken.');
     assert.equal((await run(english, { language: 'nl' })).text, 'Vandaag: geen afspraken.',
