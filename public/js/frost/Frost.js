@@ -5929,6 +5929,10 @@ async function setupVoice() {
     onResponseStart: (response) => {
       if (window._frostHistoryClearGeneration
           && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
+      if (response?.talkRecovery?.turnId) {
+        const pending = panel.querySelector(`[data-talk-pending-turn="${response.talkRecovery.turnId}"]`);
+        if (pending) pending.remove();
+      }
       resetAssistantDelta();
       _currentExecutionMetadata = window._frostReadExecutionVisibility
         ? window._frostReadExecutionVisibility(response) : null;
@@ -5949,6 +5953,13 @@ async function setupVoice() {
     onResponseComplete: (text, options) => {
       if (window._frostHistoryClearGeneration
           && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
+      if (options?.durableTalk) {
+        const messages = panel.querySelector('.frost-messages');
+        const content = _currentAssistantMsg?.querySelector('.frost-msg-content');
+        if (!messages || !content || !messages.contains(_currentAssistantMsg) || content.textContent !== text) {
+          return false;
+        }
+      }
       if (window.SNFXUpdateRequestPath) window.SNFXUpdateRequestPath('completed');
       if (!options?.durableTalk && window._frostPersistChatMessage) {
         window._frostPersistChatMessage('assistant', text, {
@@ -5958,6 +5969,7 @@ async function setupVoice() {
           ...(_currentExecutionMetadata || {}),
         });
       }
+      return true;
     },
 
     onInterrupted: (event) => {
@@ -6633,6 +6645,13 @@ async function setupVoice() {
   window.Frost = { voiceController, config: VOICE_CONFIG, startVoice, armVoice, muteVoice,
     registerCodeWorkspace: surfaceEls?.registerCodeWorkspace,
     registerCameraWidget: surfaceEls?.registerCameraWidget };
+  if (VOICE_CONFIG.OPENCLAW_BROWSER_TALK) {
+    const history = window._frostTalkHistorySnapshot?.();
+    if (history) voiceController.reconcileTalkHistory(history.id, history.messages).catch(error => {
+      console.error('[Frost] Talk recovery failed:', error);
+      voiceController.onError('⚠');
+    });
+  }
   const clearSignedOutSurface = event => {
     if (event.detail?.authenticated) return;
     document.removeEventListener('snfx-auth', clearSignedOutSurface);

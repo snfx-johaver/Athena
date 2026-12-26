@@ -324,7 +324,8 @@ absence is not proof of non-admission, and recovery never resends the turn.
 Model deltas remain transient. A completed task or successful stream write is
 not proof that a client rendered the answer.
 
-The browser Talk text and audio inputs reserve a conversation/turn identity
+Identified browser Talk WebSocket text and audio inputs reserve a
+conversation/turn identity bound to the selected, owned native Frost Chat
 before submission. Long turns use an owner-bound background task; on reconnect
 the browser reads that exact identity even if its task admission frame was
 lost. The task is never resubmitted. An explicit interruption requests
@@ -333,14 +334,22 @@ Recovery renders text and does not replay audio or automatically restart the
 microphone. Missing task evidence, including a lost local fast-path answer,
 remains unknown; the stored reservation blocks another Talk turn until an
 exact terminal result is observed. A Gateway restart before stock receipt
-capture can also leave it unknown. When authoritative task evidence is
-available, the final answer is stored in the Talk task's owned native
-conversation, not whichever Chat conversation is selected in the browser.
-Identified Talk transcripts and replies are not appended to that selected
-Chat; local fast-path turns have no durable task history. The reservation is
-removed after the browser handles the terminal event, not after a durable
-rendering receipt. Reopening the original Talk panel after that point, crashes
-at that boundary and real device playback remain unverified.
+capture can also leave it unknown. The native Chat history projects the exact
+owned Talk task's transcript and terminal result from the task ledger, so
+reopening that Chat can restore a completed result even if the browser closed
+before rendering. Results are not rendered into a different selected Chat.
+Local fast-path answers have no durable task history and remain unknown if
+lost before rendering. Legacy reservations without a native Chat binding
+cannot be safely projected into a selected Chat. Browser crash/reload behavior
+is covered by offline controls only; real device playback and live reconnect
+remain unverified. The selected native HTTP voice route in Frost Chat separately
+reserves its conversation and turn before admission and reattaches to the exact
+task without resubmission. Navigation detaches it without cancelling the task,
+and recovery renders text without replaying speech. Lost local identity, missing
+task evidence and Gateway receipt loss remain unknown; HTTP voice recovery has
+only synthetic offline controls, not live device qualification. Agent and Code
+experience voice turns are not covered by this Chat recovery path. A terminal
+event is not a receipt for physical playback.
 
 ### Yielded roots and continuation evidence
 
@@ -1118,7 +1127,7 @@ shows those conversations in an expandable Chats drawer at the left edge of
 the Frost interface. A thread remains active across panel recreation and page
 reload, and subsequent Direct and Agent turns append to that thread until the
 user explicitly chooses **New chat** or selects another saved chat. Identified
-OpenClaw Talk turns use their own conversation rather than the selected Chat.
+OpenClaw Talk background turns are projected into their originating native Chat.
 The stored active ID is accepted only when it appears in the current
 authenticated owner's list. Opening a chat restores its durable user/assistant
 messages plus its Direct/Agent mode and provider/runtime selection.

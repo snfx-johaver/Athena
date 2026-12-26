@@ -1127,6 +1127,27 @@ function memoryRepository() {
       'alice')).ok, false);
     assert.equal((await service.createTask({ ...input, talkRecovery: { ...identity,
       conversationId: crypto.randomUUID() } }, 'alice')).status, 409);
+
+    const { nativeAgentContext, matchesNativeAgentRequest } = require('../lib/nativeAgentMode');
+    const nativeConversationId = crypto.randomUUID();
+    const boundIdentity = { ...identity, nativeConversationId };
+    const boundInput = { ...input, conversationId: nativeConversationId, talkRecovery: boundIdentity,
+      talkTranscript: 'Explain the task' };
+    const bound = async (owner, id) => owner === 'alice' && id === nativeConversationId ? {
+      mode: 'agent', native_agent_id: 'frost', native_session_key: 'agent:frost:fixture',
+      native_session_id: 'fixture-session',
+    } : null;
+    const context = await nativeAgentContext(boundInput, 'alice', bound);
+    assert.equal(context.context.nativeAgent.talkTranscript, 'Explain the task');
+    assert.equal(context.context.nativeAgent.talkRecovery.nativeConversationId, nativeConversationId);
+    assert.equal((await nativeAgentContext(boundInput, 'bob', bound)).status, 404);
+    assert.equal((await nativeAgentContext({ ...boundInput, conversationId: crypto.randomUUID() },
+      'alice', async () => ({ mode: 'agent', native_agent_id: 'frost',
+        native_session_key: 'agent:frost:other', native_session_id: 'other' }))).status, 400);
+    assert.equal((await nativeAgentContext({ ...boundInput, talkTranscript: '' }, 'alice', bound)).status, 400);
+    assert.equal(matchesNativeAgentRequest({ repository_context: context.context }, {
+      nativeAgent: { ...context.context.nativeAgent, talkTranscript: 'Different request' },
+    }), false, 'duplicate admission cannot change the projected Talk transcript');
   });
 
   await check('stock continuation capture is atomic and never falls back after a state race or error', async () => {

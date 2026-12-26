@@ -443,7 +443,9 @@ const agentFabricRepository = createAgentFabricRepository({
 const frostTurnLedger = createFrostTurnLedger({ query: (...args) => dal.getPool().query(...args) });
 async function readChatDialogue(owner, conversationId, { offset = 0, limit = 100 } = {}) {
   const result = await dal.getPool().query(
-    `SELECT t.id, t.objective, t.result_summary, t.status, t.created_at, t.correlation_id,
+    `SELECT t.id, COALESCE(t.repository_context->'nativeAgent'->>'talkTranscript', t.objective) AS objective,
+            t.result_summary, t.status, t.created_at, t.correlation_id,
+            (t.repository_context->'nativeAgent'->'talkRecovery'->>'nativeConversationId' = $2) AS talk_turn,
             t.repository_context->'nativeAgent'->>'runId' AS run_id,
             (SELECT e.metadata->>'text' FROM frost_agent_events e
               WHERE e.task_id = t.id AND e.event_type = 'task.answer_delta'
@@ -451,7 +453,16 @@ async function readChatDialogue(owner, conversationId, { offset = 0, limit = 100
               ORDER BY e.id DESC LIMIT 1) AS holding_text
        FROM frost_agent_tasks t
       WHERE t.owner = $1 AND t.repository_context->'nativeAgent'->>'conversationId' = $2
-        AND t.repository_context->'nativeAgent'->>'binding' = 'native-chat-turn-v1'
+        AND (t.repository_context->'nativeAgent'->>'binding' = 'native-chat-turn-v1'
+          OR (t.parent_task_id IS NULL AND t.runtime_id = 'openclaw' AND t.agent_id = 'frost'
+            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+            AND t.repository_context->'nativeAgent'->>'executionMode' = 'background'
+            AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'chat'
+            AND t.repository_context->'nativeAgent'->'talkRecovery'->>'nativeConversationId' = $2
+            AND t.repository_context->'nativeAgent'->'talkRecovery'->>'turnId' = t.correlation_id::text
+            AND jsonb_typeof(t.repository_context->'nativeAgent'->'talkTranscript') = 'string'
+            AND char_length(btrim(t.repository_context->'nativeAgent'->>'talkTranscript')) BETWEEN 1 AND 8000
+            AND NOT (t.repository_context->'nativeAgent' ? 'capabilityScope')))
       ORDER BY t.created_at DESC, t.id DESC LIMIT $3 OFFSET $4`,
     [owner, conversationId, limit + 1, offset]);
   const hasMore = result.rows.length > limit;
@@ -463,7 +474,8 @@ async function readChatDialogue(owner, conversationId, { offset = 0, limit = 100
           nativeConversationId: conversationId, runtimeId: 'openclaw', agentId: 'frost' } }]
       : !['completed', 'failed', 'cancelled'].includes(task.status)
         ? [{ role: 'assistant', content: task.holding_text || '…',
-          metadata: { nativePendingRoot: true, taskId: task.id, turnId: task.correlation_id,
+          metadata: { ...(task.talk_turn ? { talkPending: true } : { nativePendingRoot: true }),
+            taskId: task.id, turnId: task.correlation_id,
             nativeRunId: task.run_id, nativeConversationId: conversationId } }] : []),
   ]);
   return { messages, hasMore, nextOffset: hasMore ? offset + limit : null };
@@ -10961,10 +10973,20 @@ initData().then(async () => {
                     ? responseLanguageUnavailable(responseLanguage) : '⚠',
                   responseLanguage };
               }
-              const conversation = await nativeConversations.create(talkOwner, {
+              let conversation;
+              if (turn.talkRecovery?.nativeConversationId) {
+                const bound = await nativeConversations.get(talkOwner, turn.talkRecovery.nativeConversationId);
+                if (!bound || bound.id !== turn.talkRecovery.nativeConversationId
+                    || bound.agentId !== 'frost' || bound.experience !== 'chat') {
+                  return { ok: false, reason: 'talk_conversation_unavailable' };
+                }
+                conversation = { conversationId: bound.id };
+              } else {
+                conversation = await nativeConversations.create(talkOwner, {
                 experience: 'chat', agentId: 'frost',
                 creationId: turn.talkRecovery?.conversationId || crypto.randomUUID(),
-              });
+                });
+              }
               const taskResult = await agentFabricService.createTask({
                 mode: 'native-task',
                 runtimeId: 'openclaw',
@@ -10975,6 +10997,7 @@ initData().then(async () => {
                 conversationId: conversation.conversationId,
                 turnId: turn.talkRecovery?.turnId || crypto.randomUUID(),
                 ...(turn.talkRecovery ? { talkRecovery: turn.talkRecovery } : {}),
+                ...(turn.talkRecovery?.nativeConversationId ? { talkTranscript: text } : {}),
               }, talkOwner);
               if (!taskResult.ok || !taskResult.task?.id) {
                 return { ok: false, reason: 'talk_task_unavailable',

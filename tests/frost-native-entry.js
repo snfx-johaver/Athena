@@ -448,8 +448,12 @@ async function voiceTransportControl(source, native) {
     window: {
       location: { protocol: 'https:', host: 'fixture.invalid' },
       SNFXNativeAgentModeEnabled: native, SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' },
+      _frostTalkConversation: () => '00000000-0000-4000-8000-000000000001',
+      _frostEnsureTalkConversation: async () => '00000000-0000-4000-8000-000000000001',
     },
-    WebSocket: class { constructor() { connections++; } }, console: { log() {} },
+    readPendingTalkTurn: () => null,
+    TALK_UUID: /^[0-9a-f-]{36}$/i,
+    WebSocket: class { constructor() { connections++; } }, console: { log() {}, error() {} },
   });
   const Controller = vm.runInContext(`(class Controller { ${realtime[0]}\n${barge[0]} })`, context);
   const controller = new Controller();

@@ -406,7 +406,7 @@ async function testClearAndCancelControls() {
   await testLateDirectResponses(app);
   await testAgentWidgetCancellation();
   await testVoiceAgentLifetime(app);
-  const earlyVoiceCompletion = app.replace('return voiceTaskCompletion;', 'return null;');
+  const earlyVoiceCompletion = app.replace('? voiceTaskCompletion : taskPromise;', '? Promise.resolve(null) : taskPromise;');
   assert.notStrictEqual(earlyVoiceCompletion, app, 'Early-completion mutation must change the actual source');
   await assert.rejects(testVoiceAgentLifetime(earlyVoiceCompletion),
     /Voice abort owner must remain pending after task acceptance/);
@@ -584,8 +584,9 @@ function testLateVoiceResponses() {
   const effects = [];
   let generation = 0;
   const context = {
-    voiceHistoryClearGeneration: 0, panel: {}, VOICE_CONFIG: {},
+    voiceHistoryClearGeneration: 0, panel: { querySelector: () => ({ contains: () => true }) }, VOICE_CONFIG: {},
     _currentExecutionMetadata: null,
+    _currentAssistantMsg: { querySelector: () => ({ textContent: 'A recovered result' }) },
     parseWidgetCommand: () => true,
     appendMessageToChat: () => effects.push('message'),
     appendDeltaToChat: () => effects.push('delta'),
@@ -838,6 +839,41 @@ async function testNativeRootRecovery() {
       assert.equal(done.messages[1].content, 'Final answer');
       assert.equal(done.messages[1].metadata.turnId, turnId);
       assert.equal(done.messages[1].metadata.nativePendingRoot, undefined);
+      const nativeConversation = await repository.bindNative('alice', {
+        agentId: 'frost', key: 'agent:frost:fixture-talk', sessionId: crypto.randomUUID(), title: 'Talk',
+      });
+      assert(nativeConversation.native_session_key, 'the real native-conversation path has a bound session');
+      const talkId = crypto.randomUUID(), talkTurn = crypto.randomUUID();
+      const talkContext = { nativeAgent: { origin: 'openclaw-native-v1', executionMode: 'background',
+        conversationId: nativeConversation.id, runId: crypto.randomUUID(), envelope: { experience: 'chat' },
+        talkTranscript: 'My current request',
+        talkRecovery: { conversationId: crypto.randomUUID(), nativeConversationId: nativeConversation.id,
+          turnId: talkTurn } } };
+      await db.query(`INSERT INTO frost_agent_tasks
+        (id, owner, title, objective, runtime_id, agent_id, correlation_id, repository_context, status, result_summary)
+        VALUES ($1, 'alice', 'Talk', 'Previous owner turn: private history\\nCurrent owner turn: My current request',
+          'openclaw', 'frost', $2, $3::jsonb, 'completed', 'Final Talk answer')`,
+      [talkId, talkTurn, JSON.stringify(talkContext)]);
+      assert.deepEqual(await repository.recoverNativeAnswers('alice', nativeConversation.id), [],
+        'bound native conversations do not use the legacy message recovery path');
+      const afterCrash = await scope.read('alice', nativeConversation.id);
+      assert.equal(afterCrash.messages.length, 2, 'the task ledger restores the turn after a client crash');
+      assert.equal(afterCrash.messages[0].content, 'My current request');
+      assert.equal(afterCrash.messages[1].content, 'Final Talk answer');
+      assert.equal(afterCrash.messages[1].metadata.taskId, talkId);
+      assert.equal((await scope.read('bob', nativeConversation.id)).messages.length, 0);
+      assert.equal((await scope.read('alice', crypto.randomUUID())).messages.length, 0);
+      await db.query("UPDATE frost_agent_tasks SET status='running', result_summary=NULL WHERE id=$1", [talkId]);
+      const pendingTalk = await scope.read('alice', nativeConversation.id);
+      assert.equal(pendingTalk.messages[1].metadata.talkPending, true);
+      assert.equal(pendingTalk.messages[1].metadata.nativePendingRoot, undefined,
+        'Talk recovery must not use the foreground-only Chat lookup');
+      await db.query(`UPDATE frost_agent_tasks SET repository_context = $2::jsonb WHERE id = $1`,
+        [talkId, JSON.stringify({ nativeAgent: { ...talkContext.nativeAgent, talkRecovery: {
+          ...talkContext.nativeAgent.talkRecovery, nativeConversationId: crypto.randomUUID(),
+        } } })]);
+      assert.equal((await scope.read('alice', nativeConversation.id)).messages.length, 0,
+        'foreign-conversation task evidence is never projected');
     }
     const template = await fixture({ template: true, answer: 'Hallo!' });
     const recoveredTemplate = await repository.get('alice', template.conversation.id);
@@ -991,18 +1027,6 @@ async function testNativeRootRecovery() {
     assert.equal(await restartedFabric.getTaskByCorrelation('bob', talkIdentity.turnId), null);
     assert.equal(matchesTalkTurn(restoredTalk, 'alice',
       { ...talkIdentity, conversationId: crypto.randomUUID() }), false);
-    const restoredHistory = await createChatHistoryRepository(pool).get('alice', talkTask.conversation.id);
-    assert.equal(restoredHistory.messages.length, 1, 'the originating Talk conversation retains the authoritative result');
-    assert.equal(restoredHistory.messages[0].id, talkTask.id);
-    assert.equal(restoredHistory.messages[0].content, answer);
-    assert.equal(await createChatHistoryRepository(pool).get('bob', talkTask.conversation.id), null);
-    const mismatchedTalk = await fixture({ background: true });
-    await db.query(`UPDATE frost_agent_tasks SET agent_id = 'frost', repository_context = jsonb_set(repository_context,
-      '{nativeAgent}', repository_context->'nativeAgent' || $2::jsonb) WHERE id = $1`,
-    [mismatchedTalk.id, JSON.stringify({ talkRecovery: { ...talkIdentity, turnId: crypto.randomUUID() },
-      envelope: { experience: 'chat' } })]);
-    assert.deepEqual(await repository.recoverNativeAnswers('alice', mismatchedTalk.conversation.id), [],
-      'mismatched Talk turn evidence cannot create a transcript');
 
     for (const changes of [
       { status: 'failed' }, { answer: '' }, { eventRunId: crypto.randomUUID() }, { submission: 'submission_unknown' },

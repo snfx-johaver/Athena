@@ -178,6 +178,7 @@ async function testVoiceControllerReconnect() {
   const frames = [];
   const reads = [];
   const taskId = '00000000-0000-4000-8000-000000000888';
+  const nativeConversationId = crypto.randomUUID();
   let admissions = 0;
   let syntheses = 0;
   let microphoneStarts = 0;
@@ -254,6 +255,8 @@ async function testVoiceControllerReconnect() {
     window: { location: { protocol: 'https:', host: 'fixture.invalid' }, crypto, dispatchEvent() {} },
     console: { log() {}, error() {} }, performance, setTimeout, clearTimeout,
   };
+  context.window._frostTalkConversation = () => nativeConversationId;
+  context.window._frostEnsureTalkConversation = async () => nativeConversationId;
   vm.createContext(context);
   vm.runInContext(`${source}\nglobalThis.TestVoiceController = VoiceController;`, context);
   const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
@@ -307,6 +310,7 @@ async function testVoiceControllerReconnect() {
   assert.equal(pending.taskId, undefined, 'the admission acknowledgement has not arrived');
   first.close();
   releaseAdmission();
+  messages.length = 0;
   const reloaded = new Controller({ REALTIME_ENDPOINT: '/realtime', REALTIME_MODEL: 'fixture' },
     context.frostCallbacks);
   reloaded.config.OPENCLAW_BROWSER_TALK = true;
@@ -331,6 +335,41 @@ async function testVoiceControllerReconnect() {
   assert.equal(syntheses, 0);
   assert.equal(microphoneStarts, 0, 'text-only input never starts the microphone');
   assert(!frames.some(frame => frame.type.startsWith('response.audio')), 'text-only turn emits no audio');
+  const crashTurn = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(), nativeConversationId, taskId };
+  storage.set('snfx-talk-pending-v1', JSON.stringify(crashTurn));
+  const crashed = new Controller({ REALTIME_ENDPOINT: '/realtime', REALTIME_MODEL: 'fixture' },
+    { onResponseComplete() { throw new Error('simulated client crash before rendering'); } });
+  crashed._activeTalkTurn = crashTurn;
+  crashed._handleRealtimeEvent(JSON.stringify({ type: 'response.text.done', text: 'Final', taskId, status: 'completed' }));
+  assert.throws(() => crashed._handleRealtimeEvent(JSON.stringify({ type: 'response.done',
+    talkRecovery: crashTurn })), /simulated client crash/);
+  assert(storage.has('snfx-talk-pending-v1'), 'a crash before rendering retains the exact task reservation');
+  let visibleDeltas = 0;
+  const away = new Controller({ REALTIME_ENDPOINT: '/realtime', REALTIME_MODEL: 'fixture' },
+    { onResponse() { visibleDeltas++; }, onResponseComplete() { throw new Error('wrong conversation'); } });
+  away._activeTalkTurn = crashTurn;
+  context.window._frostTalkConversation = () => crypto.randomUUID();
+  away._handleRealtimeEvent(JSON.stringify({ type: 'response.text.delta', delta: 'Final' }));
+  away._handleRealtimeEvent(JSON.stringify({ type: 'response.text.done', text: 'Final', taskId, status: 'completed' }));
+  away._handleRealtimeEvent(JSON.stringify({ type: 'response.done', talkRecovery: crashTurn }));
+  assert.equal(visibleDeltas, 0, 'a late result cannot render in another conversation');
+  context.window._frostTalkConversation = () => nativeConversationId;
+  storage.set('snfx-talk-pending-v1', JSON.stringify(crashTurn));
+  let recoverCalls = 0;
+  away.recoverRealtimeText = async () => { recoverCalls++; };
+  await away.reconcileTalkHistory(crypto.randomUUID(), []);
+  assert.equal(recoverCalls, 0, 'opening a different conversation cannot start recovery');
+  await away.reconcileTalkHistory(nativeConversationId, [{ role: 'assistant', metadata: {
+    nativeRootResponse: true, nativeConversationId, turnId: crypto.randomUUID(), taskId,
+  } }]);
+  assert.equal(recoverCalls, 1, 'a foreign terminal row cannot settle the reserved turn');
+  assert(storage.has('snfx-talk-pending-v1'));
+  await away.reconcileTalkHistory(nativeConversationId, [{ role: 'assistant', metadata: {
+    nativeRootResponse: true, nativeConversationId, turnId: crashTurn.turnId, taskId,
+  } }]);
+  assert.equal(storage.has('snfx-talk-pending-v1'), false,
+    'the exact rendered terminal history row releases the reservation without replay');
+  storage.delete('snfx-talk-pending-v1');
   controller.conversationActive = true;
   controller.startRecording = () => { microphoneStarts++; };
   const displayedErrors = [];
@@ -349,7 +388,7 @@ async function testVoiceControllerReconnect() {
   await controller.startRealtimeSession({ textOnly: true });
   assert.equal(microphoneStarts, 0, 'a text connection failure never starts voice recording');
 
-  const failedPending = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+  const failedPending = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(), nativeConversationId };
   storage.set('snfx-talk-pending-v1', JSON.stringify(failedPending));
   controller._activeTalkTurn = failedPending;
   controller._handleRealtimeEvent(JSON.stringify({ type: 'response.task_terminal', status: 'failed',
@@ -371,6 +410,7 @@ async function testVoiceControllerReconnect() {
   const audioFrames = [];
   const audioController = new Controller({ REALTIME_ENDPOINT: '/realtime', REALTIME_MODEL: 'fixture' },
     context.frostCallbacks);
+  audioController._realtimeNativeConversationId = nativeConversationId;
   audioController._arrayBufferToBase64 = () => 'AAA=';
   audioController._handleRealtimeEvent = () => {};
   audioController._setState = () => {};
@@ -379,7 +419,7 @@ async function testVoiceControllerReconnect() {
     if (frame.type === 'input_audio_buffer.commit') {
       const saved = JSON.parse(storage.get('snfx-talk-pending-v1'));
       assert.equal(saved.turnId, frame.talkRecovery.turnId, 'audio identity is durable before commit');
-      assert.deepEqual(Object.keys(saved).sort(), ['conversationId', 'turnId']);
+      assert.deepEqual(Object.keys(saved).sort(), ['conversationId', 'nativeConversationId', 'turnId']);
     }
     audioFrames.push(frame);
   } };
@@ -1103,6 +1143,7 @@ async function main() {
       },
       ...require('../lib/talkTurnIdentity'),
       nativeConversations: {
+        get: async (owner, id) => ({ id, agentId: 'frost', experience: 'chat', owner }),
         create: async (owner, input) => { conversationCreations++; return ({
           conversationId: '00000000-0000-4000-8000-000000000321',
           owner,
@@ -1114,6 +1155,7 @@ async function main() {
           ? { id: '00000000-0000-4000-8000-000000000654', owner, correlation_id: turnId,
             runtime_id: 'openclaw', agent_id: 'frost', repository_context: { nativeAgent: {
               origin: 'openclaw-native-v1', executionMode: 'background', envelope: { experience: 'chat' },
+              conversationId: textTask.input.conversationId,
               talkRecovery: textTask.input.talkRecovery,
             } } } : null,
       },
@@ -1244,12 +1286,26 @@ async function main() {
       adapterMode = true;
       await testTalkTextUiLanguage(options.runAgentTurn, adapterInstructions);
       adapterMode = false;
-      const identity = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+      const identity = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(),
+        nativeConversationId: crypto.randomUUID() };
+      const creationsBeforeTalk = conversationCreations;
       const admitted = await options.runAgentTurn({ textOnly: true, talkRecovery: identity,
         messages: [{ role: 'user', content: 'Explain this task' }], signal: new AbortController().signal });
       await admitted.backgroundContinuation;
       assert.equal(textTask.input.turnId, identity.turnId);
       assert.deepEqual(textTask.input.talkRecovery, identity);
+      assert.equal(textTask.input.conversationId, identity.nativeConversationId);
+      assert.equal(textTask.input.talkTranscript, 'Explain this task');
+      assert.equal(conversationCreations, creationsBeforeTalk, 'Talk uses the selected conversation');
+      const originalGet = context.nativeConversations.get;
+      context.nativeConversations.get = async (_owner, id) => ({ id, agentId: 'frost', experience: 'agent' });
+      const beforeForeignCategory = taskCreations;
+      const wrongCategory = await options.runAgentTurn({ textOnly: true,
+        talkRecovery: { ...identity, turnId: crypto.randomUUID() },
+        messages: [{ role: 'user', content: 'Do not submit' }], signal: new AbortController().signal });
+      assert.equal(wrongCategory.ok, false);
+      assert.equal(taskCreations, beforeForeignCategory, 'non-Chat native sessions cannot admit Talk');
+      context.nativeConversations.get = originalGet;
       const beforeRecovery = { taskCreations, conversationCreations };
       const savedFastPath = context.handleFastPath;
       context.handleFastPath = () => { throw new Error('Recovery must not execute a fast path'); };
@@ -1261,6 +1317,7 @@ async function main() {
       for (const wrong of [
         { ...identity, conversationId: crypto.randomUUID() },
         { ...identity, turnId: crypto.randomUUID() },
+        { ...identity, nativeConversationId: crypto.randomUUID() },
       ]) {
         const unavailable = await options.runAgentTurn({ textOnly: true, recoveringTextTask: true,
           talkRecovery: wrong, messages: [], signal: new AbortController().signal });

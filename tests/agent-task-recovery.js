@@ -1152,6 +1152,7 @@ async function main() {
         agentLabel: 'GRID',
         nativeTurn,
         nativeSpeech: null,
+        recoveredTask: null,
         backgroundMode: false,
         unconfirmedOutcomeReported: false,
         taskExperience: 'agent',
@@ -1203,6 +1204,20 @@ async function main() {
         ? 'Actual GRID result' : '**GRID ' + status + '**\n\nActual GRID result');
       if (clockTemplate) assert.equal(persisted.length, 0, 'native clock history is server-owned');
       else assert.strictEqual(persisted[0][2].runtimeId, 'openclaw');
+      if (nativeTurn && status === 'completed') {
+        let spoken = 0;
+        context.recoveredTask = { id: 'existing-task' };
+        context.surface = 'text';
+        context.window.Frost = { voiceController: { outputMuted: false } };
+        context.document.dispatchEvent = () => { spoken++; };
+        onTerminal({ ...task, status, result_summary: 'Recovered answer',
+          repository_context: { answerSource: 'clock-fast-path' } });
+        assert.equal(spoken, 0, 'reattachment must not replay speech');
+        context.recoveredTask = null;
+        context.surface = 'voice';
+        unlocked--;
+        voiceSettled--;
+      }
       context.formatMarkdown = () => { throw new Error('planted renderer failure'); };
       assert.throws(() => onTerminal({ ...task, status }), /planted renderer failure/);
       assert.strictEqual(unlocked, 2, 'renderer failure must still unlock composer in finally');
@@ -1214,6 +1229,65 @@ async function main() {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const source = app.match(/function doOpenclawTurn\(objective, surface, runtimeId, signal, nativeInput, voiceTiming\) \{[\s\S]*?\n      \}/);
     assert.ok(source);
+    for (const admission of ['pending', 'unknown']) {
+      let rejectAdmission;
+      let turn;
+      let lookup;
+      let speechStops = 0;
+      let cancelRequests = 0;
+      const saved = [];
+      const requests = [];
+      const context = {
+        historyClearGeneration: 0, browserConversationGeneration: 0, clientTurnGeneration: 1,
+        currentConversationId: 'original-thread', currentProvider: 'openclaw', experience: 'chat',
+        backgroundTasksEnabled: false, selectedOpenclawModel: '', nativeConversationReadOnly: false,
+        nativeModelWriteError: null, openclawConfigured: true, openclawModelError: '',
+        openclawModelEntries: [], codeModelError: '', codeModelEntries: [],
+        chatInFlight: false, isStreaming: false, sendBtn: {}, chatHistory: [],
+        historyWriteChain: Promise.resolve(), showTyping() {}, hideTyping() {},
+        publishRequestPath: () => ({ id: 'request' }), updateRequestPath() {},
+        appendMessage: () => ({ appendChild() {}, before() {} }),
+        agentTaskVisibility: () => ({}), formatMarkdown: value => value,
+        beginClientTurn: () => (turn = { interrupted: false, generation: 1 }),
+        endChatTurn() {}, createNativeTurnId: () => 'original-turn',
+        chatTurnRegistry: { save: (...args) => saved.push(args), remove() {} },
+        setTimeout() { return 1; }, clearTimeout() {}, fetch() {}, EventSource: FakeEventSource,
+        console, window: {
+          SNFXNativeAgentModeEnabled: true,
+          Frost: { voiceController: { createNativeSpeech: () => ({ stop() { speechStops++; } }) } },
+          snfxCsrfFetch(url, options) {
+            if (url.endsWith('/cancel')) cancelRequests++;
+            requests.push({ url, body: JSON.parse(options.body) });
+            return new Promise((_resolve, reject) => { rejectAdmission = reject; });
+          },
+          SNFXAgentTaskRecovery: {
+            createChatTurnLookup(options) {
+              lookup = options;
+              return { start() {}, stop() {} };
+            },
+          },
+        },
+      };
+      const run = vm.runInNewContext(`${source[0]}\ndoOpenclawTurn`, context);
+      const pending = run('Are the lights on?', 'voice', 'openclaw');
+      await flush();
+      assert.deepStrictEqual(saved, [['original-thread', 'original-turn']]);
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].body.surface, 'voice');
+      if (admission === 'unknown') {
+        rejectAdmission(new Error('connection lost'));
+        await flush();
+        assert.equal(lookup.conversationId, 'original-thread');
+        assert.equal(lookup.turnId, 'original-turn');
+      }
+      turn.detachForNavigation();
+      const result = await pending;
+      assert.equal(result.status, 'detached');
+      assert.equal(result.speechHandled, true);
+      assert.equal(speechStops, 1);
+      assert.equal(cancelRequests, 0, 'navigation does not cancel the original task');
+      assert.equal(requests.length, 1, 'detachment and unknown admission must not resubmit');
+    }
     for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'cleared', 'never']) {
       let resolveCreation;
       let recovery;

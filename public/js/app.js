@@ -9123,6 +9123,21 @@
         return !historyClearing && generation === browserConversationGeneration && accountScope === mcpAccountScope
           && id === currentConversationId ? id : null;
       };
+      window._frostTalkConversation = function() {
+        return nativeConversationMode && experience === 'chat' && currentNativeAgentId === 'frost'
+          && !historyClearing && !experienceSwitching ? currentConversationId : '';
+      };
+      window._frostEnsureTalkConversation = async function() {
+        var generation = browserConversationGeneration;
+        var accountScope = mcpAccountScope;
+        await historyReady;
+        if (!nativeConversationMode || experience !== 'chat' || currentNativeAgentId !== 'frost'
+            || historyClearing || experienceSwitching || generation !== browserConversationGeneration
+            || accountScope !== mcpAccountScope) return null;
+        var id = await ensureConversation('Talk');
+        return window._frostTalkConversation() === id && generation === browserConversationGeneration
+          && accountScope === mcpAccountScope ? id : null;
+      };
       var nativeBrowserView = null;
       var nativeBrowserOpening = false;
       var browserConversationGeneration = 0;
@@ -9383,6 +9398,11 @@
       var nativeModelWriteError = false;
       var nativeNextOffset = null;
       var nativeLoadedMessages = [];
+      var talkHistorySnapshot = null;
+      window._frostTalkHistorySnapshot = function() {
+        return talkHistorySnapshot && talkHistorySnapshot.id === window._frostTalkConversation()
+          && talkHistorySnapshot.accountScope === mcpAccountScope ? talkHistorySnapshot : null;
+      };
       var nativeIncludeBackground = false;
       var nativeHistoryLoadError = false;
       var nativeAgentSelect;
@@ -10024,6 +10044,9 @@
           var pendingChatTurns = new Map();
           resumed.messages.forEach(function(message) {
             var element = appendMessage(message.role, message.content, message.metadata);
+            if (message.metadata?.talkPending === true && message.metadata.turnId) {
+              element.dataset.talkPendingTurn = message.metadata.turnId;
+            }
             if (message.metadata?.nativePendingRoot === true
                 && message.metadata.nativeConversationId === conversation.id) {
               pendingChatTurns.set(message.metadata.turnId, element);
@@ -10069,6 +10092,11 @@
               historyStatus.hidden = false;
               historyStatus.textContent = '⚠';
             }
+            talkHistorySnapshot = { id: conversation.id, messages: resumed.messages, accountScope: mcpAccountScope };
+            window.Frost?.voiceController?.reconcileTalkHistory?.(conversation.id, resumed.messages)?.catch(function(error) {
+              console.error('[Frost] Talk recovery failed:', error);
+              window.Frost?.voiceController?.onError('⚠');
+            });
           }
           scrollConversationToLatestAfterLayout();
           return true;
@@ -12948,7 +12976,8 @@
           var settle = settleVoiceTask;
           settleVoiceTask = null;
           playback.then(function() {
-            settle(result && nativeSpeech
+            settle(result?.status === 'detached' ? { ...result, speechHandled: true }
+              : result && nativeSpeech
               ? { ...result, speechHandled: result.status === 'completed' }
               : result && backgroundMode && !result.backgroundPending ? { ...result, backgroundTask: true } : result || null);
           });
@@ -12965,7 +12994,7 @@
           if (createdTask) requestInterruptedTaskCancellation(createdTask);
           finishVoiceTask();
         }, signal, surface === 'voice');
-        if (nativeTurn && taskExperience === 'chat' && surface === 'text' && !forgeTask) {
+        if (nativeTurn && taskExperience === 'chat' && (surface === 'text' || surface === 'voice') && !forgeTask) {
           turn.detachForNavigation = function() {
             turn.detached = true;
             if (turn.stopAdmissionLookup) turn.stopAdmissionLookup();
@@ -12974,6 +13003,7 @@
             clearNativeToolTimers();
             hideTyping();
             endChatTurn(turn, true);
+            if (surface === 'voice') finishVoiceTask({ status: 'detached' });
           };
         }
         function detachBackgroundTurn() {
@@ -13106,7 +13136,7 @@
           }
           var forgeEndpoint = forgeTask && (forgeTask.action === 'draft'
             ? '/api/frost/forge/draft' : forgeTask.action === 'confirm' ? '/api/frost/forge/confirm' : '');
-          if (nativeTurn && taskExperience === 'chat' && surface === 'text' && !forgeEndpoint) {
+          if (nativeTurn && taskExperience === 'chat' && (surface === 'text' || surface === 'voice') && !forgeEndpoint) {
             chatTurnRegistry.save(conversationId, nativeTurnId);
             admissionConversationId = conversationId;
             admissionSubmitted = true;
@@ -13146,7 +13176,8 @@
                 : ['conversation-basic', 'web-research'],
             }),
           }).catch(function(error) {
-            error.admissionUnknown = nativeTurn && taskExperience === 'chat' && surface === 'text' && !forgeEndpoint;
+            error.admissionUnknown = nativeTurn && taskExperience === 'chat'
+              && (surface === 'text' || surface === 'voice') && !forgeEndpoint;
             throw error;
           });
         }).then(function(response) {
@@ -13156,16 +13187,18 @@
             if (!response.ok) {
               var err = new Error(payload.error || 'Agent task could not start');
               err.task = payload.task;
-              err.admissionUnknown = nativeTurn && taskExperience === 'chat' && surface === 'text'
+              err.admissionUnknown = nativeTurn && taskExperience === 'chat' && (surface === 'text' || surface === 'voice')
                 && !payload.task && (response.status >= 500 || response.status === 408 || response.status === 429);
-              if (!err.admissionUnknown && nativeTurn && taskExperience === 'chat' && surface === 'text') {
+              if (!err.admissionUnknown && nativeTurn && taskExperience === 'chat'
+                  && (surface === 'text' || surface === 'voice')) {
                 if (admissionConversationId) chatTurnRegistry.remove(admissionConversationId, nativeTurnId);
               }
               throw err;
             }
             if (!payload.task || !payload.task.id) {
               var missing = new Error('Agent task creation returned no durable task');
-              missing.admissionUnknown = nativeTurn && taskExperience === 'chat' && surface === 'text';
+              missing.admissionUnknown = nativeTurn && taskExperience === 'chat'
+                && (surface === 'text' || surface === 'voice');
               throw missing;
             }
             return payload.task;
@@ -13974,7 +14007,7 @@
               taskMessage.appendChild(cancelControl);
             },
             onTerminal: function(latest) {
-              if (nativeTurn && taskExperience === 'chat' && surface === 'text') {
+              if (nativeTurn && taskExperience === 'chat' && (surface === 'text' || surface === 'voice')) {
                 try { chatTurnRegistry.remove(taskConversationId || admissionConversationId, latest.correlation_id); }
                 catch (error) { console.error('[Frost] Chat turn registry unavailable:', error); }
               }
@@ -14036,7 +14069,7 @@
                 }
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
-                if (backgroundMode || unconfirmedOutcomeReported) {
+                if (!recoveredTask && (backgroundMode || unconfirmedOutcomeReported)) {
                   taskVoiceResponse(latest.id || task.id, latest.correlation_id || task.correlation_id,
                     taskConversationId || currentConversationId).then(function(text) {
                     if (!ownsConversation()) return;
@@ -14062,7 +14095,7 @@
                     privacyLabel: taskExecution.privacyLabel,
                     routingReason: taskExecution.routingReason,
                   }, conversationGeneration);
-                  if (!backgroundMode && !unconfirmedOutcomeReported && surface !== 'voice' && !nativeSpeech
+                  if (!recoveredTask && !backgroundMode && !unconfirmedOutcomeReported && surface !== 'voice' && !nativeSpeech
                       && window.Frost?.voiceController?.outputMuted !== true
                       && latest.status === 'completed' && latest.result_summary) {
                     document.dispatchEvent(new CustomEvent('frost-response', {
@@ -14123,8 +14156,10 @@
         }).then(function() {
           return voiceTaskCompletion;
         });
-        taskPromise.acknowledgement = backgroundAcknowledgement;
-        return taskPromise;
+        var responsePromise = nativeTurn && taskExperience === 'chat' && surface === 'voice' && !forgeTask
+          ? voiceTaskCompletion : taskPromise;
+        responsePromise.acknowledgement = backgroundAcknowledgement;
+        return responsePromise;
       }
 
       function showTyping() {
