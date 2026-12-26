@@ -121,6 +121,36 @@ async function main() {
   assert.equal(textFrames.some(frame => typeof frame.type === 'string'
     && frame.type.startsWith('response.audio')), false);
 
+  const disconnectClient = new FakeSocket();
+  disconnectClient.readyState = 1;
+  let disconnectRequests = 0;
+  let admitDisconnect;
+  const disconnectAdmission = new Promise(resolve => { admitDisconnect = resolve; });
+  const disconnectSession = createOpenclawRealtimeSession({
+    clientWs: disconnectClient,
+    createWhisperSocket() { return new FakeSocket(); },
+    runAgentTurn(request) {
+      disconnectRequests++;
+      return disconnectAdmission.then(() => ({
+        ok: true, text: 'Uncertain final result.', taskId: '00000000-0000-4000-8000-000000000777',
+      }));
+    },
+    synthesize() { throw new Error('Text Talk must not synthesize audio'); },
+    logger: { warn() {}, error() {} },
+  });
+  disconnectSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  disconnectSession.handleMessage(JSON.stringify({
+    type: 'conversation.item.create',
+    item: { role: 'user', content: [{ type: 'input_text', text: 'Long background text turn' }] },
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  disconnectSession.close();
+  admitDisconnect();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(disconnectRequests, 1, 'disconnect before admission acknowledgement does not replay the turn');
+  assert(disconnectClient.sent.map(value => JSON.parse(value))
+    .every(frame => !frame.taskId), 'no taskId is claimed before admission is observable');
+
   const wav = wav24k([1, -2, 3]);
   const extracted = extractPcm16Wav(wav);
   assert.strictEqual(extracted.sampleRate, 24000);
@@ -438,6 +468,7 @@ async function main() {
   assert.match(voice, /case 'response\.text\.delta':/);
   assert.match(voice, /case 'response\.text\.done':/);
   assert.match(voice, /snfx-talk-text-task/);
+  assert.match(voice, /\/api\/frost\/tasks\/\$\{encodeURIComponent\(pendingTextTaskId\)\}/);
   assert.match(voice, /frost:delivery_timing/);
 
   console.log('OpenClaw browser realtime checks passed');
