@@ -88,6 +88,9 @@ then turn metadata; MCP tool category is a fallback when turn category is unknow
 Chat final-content writes and Talk text/audio response-done boundaries are reported
 separately. Holding-to-native-result timing is Promise resolution, not proof that
 the final answer reached the client; legacy handoff acknowledgements are separate.
+The browser-only `frost:delivery_timing` Talk event is not ingested by this log
+collector and is excluded from its aggregates; server-side boundaries do not prove
+client rendering or audio playback.
 Fast CI runs the workflow/enrollment, offline-denial and deadline controls.
 The complete test:ci-controls command (including duplicate lint/syntax/secrets
 fixtures and cross-spawn contracts) stays enrolled in full Regression.
