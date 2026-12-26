@@ -182,6 +182,9 @@ async function testVoiceControllerReconnect() {
   let syntheses = 0;
   let microphoneStarts = 0;
   let failNext = false;
+  let releaseAdmission;
+  const admissionGate = new Promise(resolve => { releaseAdmission = resolve; });
+  let reservedIdentity;
   let resolveTask;
   const terminal = new Promise(resolve => { resolveTask = resolve; });
   let status = 'running';
@@ -202,12 +205,15 @@ async function testVoiceControllerReconnect() {
         },
         createWhisperSocket: () => new FakeSocket(),
         runAgentTurn: async request => {
-          if (request.taskId) {
-            reads.push(request.taskId);
+          if (request.recoveringTextTask) {
+            reads.push(request.taskId || request.talkRecovery?.turnId);
+            assert.deepEqual(request.talkRecovery, reservedIdentity);
             assert.equal(status, 'running', 'reconnect occurs while the task is pending');
           } else {
             admissions++;
             if (failNext) return { ok: false, reason: 'fixture_failure' };
+            reservedIdentity = request.talkRecovery;
+            await admissionGate;
           }
           return {
             ok: true, text: 'Working on it.', taskId,
@@ -245,7 +251,7 @@ async function testVoiceControllerReconnect() {
       removeItem: key => storage.delete(key),
     },
     fetch: async () => { throw new Error('Unexpected fetch'); },
-    window: { location: { protocol: 'https:', host: 'fixture.invalid' }, dispatchEvent() {} },
+    window: { location: { protocol: 'https:', host: 'fixture.invalid' }, crypto, dispatchEvent() {} },
     console: { log() {}, error() {} }, performance, setTimeout, clearTimeout,
   };
   vm.createContext(context);
@@ -296,24 +302,31 @@ async function testVoiceControllerReconnect() {
   await sending;
   assert.equal(input.value, '', 'the frontend sends and clears the typed input');
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(storage.get('snfx-talk-text-task'), taskId, 'real controller saves admitted ID');
+  const pending = JSON.parse(storage.get('snfx-talk-pending-v1'));
+  assert.equal(pending.turnId, reservedIdentity.turnId, 'identity is saved before admission returns');
+  assert.equal(pending.taskId, undefined, 'the admission acknowledgement has not arrived');
   first.close();
-  const recovering = inputBox.children[0].click();
+  releaseAdmission();
+  const reloaded = new Controller({ REALTIME_ENDPOINT: '/realtime', REALTIME_MODEL: 'fixture' },
+    context.frostCallbacks);
+  reloaded.config.OPENCLAW_BROWSER_TALK = true;
+  reloaded._startRealtimeMic = () => { microphoneStarts++; };
+  const recovering = reloaded.recoverRealtimeText();
   await recovering;
   const second = ConnectedWebSocket.instances[1];
   second.open();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepStrictEqual(reads, [taskId], 'real controller reconnects to the same pending task');
+  assert.deepStrictEqual(reads, [reservedIdentity.turnId], 'recovery reads the pre-reserved turn without resubmitting');
   status = 'completed';
   resolveTask({ ok: true, text: 'The final answer.', taskId });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepStrictEqual(completed, ['The final answer.'], 'Frost persists the final answer once');
+  assert.deepStrictEqual(completed, [], 'Talk recovery never writes into the currently selected Chat conversation');
   assert.equal(messages.map(message => message.children.map(child => child.textContent).join('')).join('')
     .split('The final answer.').length - 1, 1, 'Frost renders the final answer once in the original panel');
   assert.equal(messages.filter(message => message.className === 'frost-msg frost-msg-assistant')
     .map(message => message.children.map(child => child.textContent).join('')).join(''),
   'The final answer.', 'the final answer replaces the provisional holding text');
-  assert.equal(storage.has('snfx-talk-text-task'), false, 'completed task is cleared after delivery');
+  assert.equal(storage.has('snfx-talk-pending-v1'), false, 'completed turn is cleared after delivery');
   assert.equal(admissions, 1, 'reconnect never starts another run');
   assert.equal(syntheses, 0);
   assert.equal(microphoneStarts, 0, 'text-only input never starts the microphone');
@@ -335,6 +348,46 @@ async function testVoiceControllerReconnect() {
   context.WebSocket = class { constructor() { throw new Error('fixture connection failure'); } };
   await controller.startRealtimeSession({ textOnly: true });
   assert.equal(microphoneStarts, 0, 'a text connection failure never starts voice recording');
+
+  const failedPending = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+  storage.set('snfx-talk-pending-v1', JSON.stringify(failedPending));
+  controller._activeTalkTurn = failedPending;
+  controller._handleRealtimeEvent(JSON.stringify({ type: 'response.task_terminal', status: 'failed',
+    taskId, talkRecovery: { ...failedPending, turnId: crypto.randomUUID() } }));
+  assert(storage.has('snfx-talk-pending-v1'), 'a foreign terminal event cannot clear the reservation');
+  controller._handleRealtimeEvent(JSON.stringify({ type: 'response.task_terminal', status: 'failed',
+    taskId, talkRecovery: failedPending }));
+  assert.equal(storage.has('snfx-talk-pending-v1'), false, 'an exact failed task releases the reservation');
+
+  storage.delete('snfx-talk-pending-v1');
+  context.WebSocket = ConnectedWebSocket;
+  context.VOICE_CONFIG.SILENCE_AFTER_SPEECH_MS = -1;
+  let processor;
+  context.window.FrostAudioHub = { sharedAudioHub: {
+    acquire: async () => ({ stream: {}, source: { connect() {} },
+      context: { destination: {}, createScriptProcessor: () => (processor = { connect() {} }) } }),
+    trackNode() {}, release() {},
+  } };
+  const audioFrames = [];
+  const audioController = new Controller({ REALTIME_ENDPOINT: '/realtime', REALTIME_MODEL: 'fixture' },
+    context.frostCallbacks);
+  audioController._arrayBufferToBase64 = () => 'AAA=';
+  audioController._handleRealtimeEvent = () => {};
+  audioController._setState = () => {};
+  audioController.realtimeWs = { readyState: 1, send(value) {
+    const frame = JSON.parse(value);
+    if (frame.type === 'input_audio_buffer.commit') {
+      const saved = JSON.parse(storage.get('snfx-talk-pending-v1'));
+      assert.equal(saved.turnId, frame.talkRecovery.turnId, 'audio identity is durable before commit');
+      assert.deepEqual(Object.keys(saved).sort(), ['conversationId', 'turnId']);
+    }
+    audioFrames.push(frame);
+  } };
+  await audioController._startRealtimeMic();
+  processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array([0.5]) } });
+  processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array([0]) } });
+  assert.equal(audioFrames.filter(frame => frame.type === 'input_audio_buffer.commit').length, 1);
+  storage.delete('snfx-talk-pending-v1');
 }
 
 async function testTalkTextUiLanguage(runAgentTurn, adapterInstructions) {
@@ -716,6 +769,111 @@ async function main() {
   assert(disconnectClient.sent.map(value => JSON.parse(value))
     .every(frame => !frame.taskId), 'no taskId is claimed before admission is observable');
 
+  const audioIdentity = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+  const audioClient = new FakeSocket();
+  audioClient.readyState = 1;
+  const audioWhisper = new FakeSocket();
+  let audioAdmissions = 0, audioReads = 0, audioSyntheses = 0, disconnectCancels = 0, releaseAudioAdmission;
+  const audioAdmission = new Promise(resolve => { releaseAudioAdmission = resolve; });
+  const audioTaskId = crypto.randomUUID();
+  const audioRunner = async request => {
+    assert.deepEqual(request.talkRecovery, audioIdentity);
+    if (request.recoveringTextTask) {
+      audioReads++;
+      return { ok: true, taskId: audioTaskId, text: 'Recovered spoken-turn answer.' };
+    }
+    audioAdmissions++;
+    assert.equal(request.textOnly, true, 'identified audio uses the durable task path');
+    assert.equal(request.messages[0].content, 'A spoken request');
+    await audioAdmission;
+    request.onTaskAdmitted(audioTaskId);
+    return { ok: true, taskId: audioTaskId, text: 'Pending' };
+  };
+  const audioTurn = createOpenclawRealtimeSession({ clientWs: audioClient,
+    createWhisperSocket: () => audioWhisper, runAgentTurn: audioRunner,
+    cancelAgentTurn: async () => { disconnectCancels++; return { ok: true }; },
+    synthesize: async () => { audioSyntheses++; return wav24k([1, 2]); },
+    logger: { warn() {}, error() {} },
+  });
+  audioTurn.handleMessage(JSON.stringify({ type: 'session.update' }));
+  audioWhisper.open();
+  audioWhisper.emit('message', Buffer.from('{"text":"A spoken request","language":"en"}'));
+  audioTurn.handleMessage(JSON.stringify({ type: 'input_audio_buffer.commit', talkRecovery: audioIdentity }));
+  await new Promise(resolve => setImmediate(resolve));
+  audioTurn.close();
+  releaseAudioAdmission();
+  await new Promise(resolve => setImmediate(resolve));
+  const audioReconnected = new FakeSocket();
+  audioReconnected.readyState = 1;
+  const audioRecovery = createOpenclawRealtimeSession({ clientWs: audioReconnected,
+    createWhisperSocket: () => new FakeSocket(), runAgentTurn: audioRunner,
+    synthesize: async () => { audioSyntheses++; throw new Error('Recovery must not replay speech'); },
+    logger: { warn() {}, error() {} },
+  });
+  audioRecovery.handleMessage(JSON.stringify({ type: 'session.update' }));
+  await audioRecovery.recoverTextTask(undefined, audioIdentity);
+  const audioRecoveryFrames = audioReconnected.sent.map(value => JSON.parse(value));
+  assert(audioRecoveryFrames.some(frame => frame.type === 'response.text.done'
+    && frame.text === 'Recovered spoken-turn answer.' && frame.taskId === audioTaskId));
+  assert(audioRecoveryFrames.some(frame => frame.type === 'response.done'
+    && frame.talkRecovery.turnId === audioIdentity.turnId));
+  assert.equal(audioAdmissions, 1, 'recovery does not resubmit a spoken turn');
+  assert.equal(audioReads, 1);
+  assert.equal(audioSyntheses, 0, 'a lost or reconnected response never replays audio');
+  assert.equal(disconnectCancels, 0, 'disconnect detaches the observer without cancelling the task');
+  audioRecovery.close();
+  const completedAudioClient = new FakeSocket();
+  completedAudioClient.readyState = 1;
+  const completedAudioWhisper = new FakeSocket();
+  const completedAudio = createOpenclawRealtimeSession({ clientWs: completedAudioClient,
+    createWhisperSocket: () => completedAudioWhisper,
+    runAgentTurn: async () => ({ ok: true, text: 'Working.', taskId: audioTaskId,
+      backgroundContinuation: Promise.resolve({ ok: true, text: 'Final answer.', taskId: audioTaskId }) }),
+    synthesize: async () => wav24k([1, 2]), logger: { warn() {}, error() {} },
+  });
+  completedAudio.handleMessage(JSON.stringify({ type: 'session.update' }));
+  completedAudioWhisper.open();
+  completedAudioWhisper.emit('message', Buffer.from('{"text":"A spoken request","language":"en"}'));
+  await completedAudio.commitTurn(audioIdentity);
+  const completedAudioFrames = completedAudioClient.sent.map(value => JSON.parse(value));
+  assert(completedAudioFrames.some(frame => frame.type === 'response.audio_transcript.delta'
+    && frame.replace === true && frame.delta === 'Final answer.'));
+  assert(completedAudioFrames.some(frame => frame.type === 'response.text.done'
+    && frame.status === 'completed' && frame.taskId === audioTaskId));
+  assert(completedAudioFrames.some(frame => frame.type === 'response.done'
+    && frame.talkRecovery.turnId === audioIdentity.turnId));
+  completedAudio.close();
+  const cancelledClient = new FakeSocket();
+  cancelledClient.readyState = 1;
+  const cancelWhisper = new FakeSocket();
+  let admitCancelled, cancellations = 0;
+  const cancelledSession = createOpenclawRealtimeSession({ clientWs: cancelledClient,
+    createWhisperSocket: () => cancelWhisper,
+    runAgentTurn: request => {
+      admitCancelled = request.onTaskAdmitted;
+      return new Promise(() => {});
+    },
+    cancelAgentTurn: async (id, identity) => {
+      assert.equal(id, audioTaskId);
+      assert.deepEqual(identity, audioIdentity);
+      cancellations++;
+      return { ok: true };
+    },
+    synthesize: () => { throw new Error('Cancelled response cannot play audio'); },
+    logger: { warn() {}, error() {} },
+  });
+  cancelledSession.handleMessage(JSON.stringify({ type: 'session.update' }));
+  cancelWhisper.open();
+  cancelWhisper.emit('message', Buffer.from('{"text":"A spoken request","language":"en"}'));
+  cancelledSession.handleMessage(JSON.stringify({ type: 'input_audio_buffer.commit', talkRecovery: audioIdentity }));
+  cancelledSession.handleMessage(JSON.stringify({ type: 'response.cancel' }));
+  assert.equal(cancellations, 0, 'an unadmitted task cannot yet be cancelled');
+  admitCancelled(audioTaskId);
+  admitCancelled(audioTaskId);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cancellations, 1, 'explicit cancellation is sent once after exact admission');
+  cancelledSession.close();
+
   const wav = wav24k([1, -2, 3]);
   const extracted = extractPcm16Wav(wav);
   assert.strictEqual(extracted.sampleRate, 24000);
@@ -877,6 +1035,9 @@ async function main() {
     let adapterMode = false;
     let adapterResult;
     const adapterInstructions = [];
+    let taskCreations = 0;
+    let conversationCreations = 0;
+    let taskCancels = 0;
     const householdCalls = [];
     const delivered = [];
     const routeTimings = [];
@@ -940,15 +1101,31 @@ async function main() {
         submitted = value;
         return { ok: true, text: responseText };
       },
+      ...require('../lib/talkTurnIdentity'),
       nativeConversations: {
-        create: async (owner, input) => ({
+        create: async (owner, input) => { conversationCreations++; return ({
           conversationId: '00000000-0000-4000-8000-000000000321',
           owner,
           agentId: input.agentId,
-        }),
+        }); },
+      },
+      agentFabricRepository: {
+        getTaskByCorrelation: async (owner, turnId) => textTask?.owner === owner && textTask.input.turnId === turnId
+          ? { id: '00000000-0000-4000-8000-000000000654', owner, correlation_id: turnId,
+            runtime_id: 'openclaw', agent_id: 'frost', repository_context: { nativeAgent: {
+              origin: 'openclaw-native-v1', executionMode: 'background', envelope: { experience: 'chat' },
+              talkRecovery: textTask.input.talkRecovery,
+            } } } : null,
       },
       agentFabricService: {
+        cancelTask: async (id, owner) => {
+          taskCancels++;
+          assert.equal(id, '00000000-0000-4000-8000-000000000654');
+          assert.equal(owner, 'fixture-owner');
+          return { ok: true };
+        },
         createTask: async (input, owner) => {
+          taskCreations++;
           textTask = { input, owner };
           if (adapterMode) {
             const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
@@ -1067,6 +1244,38 @@ async function main() {
       adapterMode = true;
       await testTalkTextUiLanguage(options.runAgentTurn, adapterInstructions);
       adapterMode = false;
+      const identity = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+      const admitted = await options.runAgentTurn({ textOnly: true, talkRecovery: identity,
+        messages: [{ role: 'user', content: 'Explain this task' }], signal: new AbortController().signal });
+      await admitted.backgroundContinuation;
+      assert.equal(textTask.input.turnId, identity.turnId);
+      assert.deepEqual(textTask.input.talkRecovery, identity);
+      const beforeRecovery = { taskCreations, conversationCreations };
+      const savedFastPath = context.handleFastPath;
+      context.handleFastPath = () => { throw new Error('Recovery must not execute a fast path'); };
+      const recoveredByTurn = await options.runAgentTurn({ textOnly: true, recoveringTextTask: true,
+        talkRecovery: identity, messages: [], signal: new AbortController().signal });
+      context.handleFastPath = savedFastPath;
+      assert.equal(recoveredByTurn.taskId, admitted.taskId);
+      assert.equal(recoveredByTurn.text, 'Durable text Talk answer.');
+      for (const wrong of [
+        { ...identity, conversationId: crypto.randomUUID() },
+        { ...identity, turnId: crypto.randomUUID() },
+      ]) {
+        const unavailable = await options.runAgentTurn({ textOnly: true, recoveringTextTask: true,
+          talkRecovery: wrong, messages: [], signal: new AbortController().signal });
+        assert.equal(unavailable.ok, false);
+      }
+      const wrongTask = await options.runAgentTurn({ textOnly: true, recoveringTextTask: true,
+        taskId: crypto.randomUUID(), talkRecovery: identity, messages: [], signal: new AbortController().signal });
+      assert.equal(wrongTask.ok, false);
+      assert.equal((await options.cancelAgentTurn(admitted.taskId, identity)).ok, true);
+      assert.equal((await options.cancelAgentTurn(crypto.randomUUID(), identity)).ok, false);
+      assert.equal((await options.cancelAgentTurn(admitted.taskId,
+        { ...identity, conversationId: crypto.randomUUID() })).ok, false);
+      assert.equal(taskCancels, 1, 'only the exact owned Talk task can be cancelled');
+      assert.deepEqual({ taskCreations, conversationCreations }, beforeRecovery,
+        'recovery never creates a conversation or resubmits a task');
     }
     for (const [prompt, expected] of [
       ['What time is it?', 'It is 00:00 (Europe/Amsterdam).'],

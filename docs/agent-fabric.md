@@ -322,8 +322,25 @@ browser stores only its conversation and turn IDs locally. If admission is
 unconfirmed, it reads the owner- and conversation-bound task by that turn ID;
 absence is not proof of non-admission, and recovery never resends the turn.
 Model deltas remain transient. A completed task or successful stream write is
-not proof that a client rendered the answer. This recovery does not cover Talk
-audio or a Talk text submission whose task ID was never received.
+not proof that a client rendered the answer.
+
+The browser Talk text and audio inputs reserve a conversation/turn identity
+before submission. Long turns use an owner-bound background task; on reconnect
+the browser reads that exact identity even if its task admission frame was
+lost. The task is never resubmitted. An explicit interruption requests
+cancellation after admission, while disconnect only detaches the observer.
+Recovery renders text and does not replay audio or automatically restart the
+microphone. Missing task evidence, including a lost local fast-path answer,
+remains unknown; the stored reservation blocks another Talk turn until an
+exact terminal result is observed. A Gateway restart before stock receipt
+capture can also leave it unknown. When authoritative task evidence is
+available, the final answer is stored in the Talk task's owned native
+conversation, not whichever Chat conversation is selected in the browser.
+Identified Talk transcripts and replies are not appended to that selected
+Chat; local fast-path turns have no durable task history. The reservation is
+removed after the browser handles the terminal event, not after a durable
+rendering receipt. Reopening the original Talk panel after that point, crashes
+at that boundary and real device playback remain unverified.
 
 ### Yielded roots and continuation evidence
 
@@ -1099,15 +1116,16 @@ Authenticated Frost conversations are stored per session username in
 and message write includes the owner in its database predicate. The browser
 shows those conversations in an expandable Chats drawer at the left edge of
 the Frost interface. A thread remains active across panel recreation and page
-reload, and every subsequent Direct, Agent or Talk turn appends to that thread
-until the user explicitly chooses **New chat** or selects another saved chat.
+reload, and subsequent Direct and Agent turns append to that thread until the
+user explicitly chooses **New chat** or selects another saved chat. Identified
+OpenClaw Talk turns use their own conversation rather than the selected Chat.
 The stored active ID is accepted only when it appears in the current
 authenticated owner's list. Opening a chat restores its durable user/assistant
 messages plus its Direct/Agent mode and provider/runtime selection.
 Reconnecting banners, typing indicators, partial transcripts and other
 provisional state are never stored.
 
-Direct completions, terminal Agent task summaries and OpenClaw Talk
+Direct completions, terminal Agent task summaries and legacy Talk
 transcript/assistant text use the same history contract. Existing Agent Fabric
 tasks are not backfilled into invented dialogue; they remain discoverable in
 the Command Centre Agent Tasks widget.

@@ -5902,7 +5902,7 @@ async function setupVoice() {
       if (window.SNFXPublishRequestPath) window.SNFXPublishRequestPath(route, text, 'voice');
     },
 
-    onTranscript: (text) => {
+    onTranscript: (text, options) => {
       if (!text || text === '[BLANK_AUDIO]') {
         return; // Realtime pipeline handles silence via VAD
       }
@@ -5918,7 +5918,7 @@ async function setupVoice() {
           detail: { text },
         }));
       }
-      if (window._frostPersistChatMessage) {
+      if (!options?.durableTalk && window._frostPersistChatMessage) {
         window._frostPersistChatMessage('user', text, {
           surface: 'talk',
           provider: VOICE_CONFIG.OPENCLAW_BROWSER_TALK ? 'openclaw' : 'voice',
@@ -5946,11 +5946,11 @@ async function setupVoice() {
       appendDeltaToChat(panel, textDelta);
     },
 
-    onResponseComplete: (text) => {
+    onResponseComplete: (text, options) => {
       if (window._frostHistoryClearGeneration
           && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
       if (window.SNFXUpdateRequestPath) window.SNFXUpdateRequestPath('completed');
-      if (window._frostPersistChatMessage) {
+      if (!options?.durableTalk && window._frostPersistChatMessage) {
         window._frostPersistChatMessage('assistant', text, {
           historyClearGeneration: voiceHistoryClearGeneration,
           surface: 'talk',

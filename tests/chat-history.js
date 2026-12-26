@@ -578,8 +578,8 @@ function testLateRouting(app) {
 }
 function testLateVoiceResponses() {
   const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
-  const source = frost.slice(frost.indexOf('    onTranscript: (text) => {'),
-    frost.indexOf('    onError: (msg) => {', frost.indexOf('    onTranscript: (text) => {')));
+  const source = frost.slice(frost.indexOf('    onTranscript: (text, options) => {'),
+    frost.indexOf('    onError: (msg) => {', frost.indexOf('    onTranscript: (text, options) => {')));
   assert.ok(source.includes('onResponseComplete:'));
   const effects = [];
   let generation = 0;
@@ -608,6 +608,12 @@ function testLateVoiceResponses() {
   callbacks.onResponseComplete('New completion');
   assert.deepStrictEqual(effects, ['message', 'persist', 'delta', 'persist'],
     'A new Talk turn after clearing must retain normal rendering and persistence');
+  effects.length = 0;
+  callbacks.onTranscript('A durable Talk request', { durableTalk: true });
+  callbacks.onResponse('A recovered result');
+  callbacks.onResponseComplete('A recovered result', { durableTalk: true });
+  assert.deepStrictEqual(effects, ['message', 'delta'],
+    'Durable Talk turns must not be written to whichever Chat conversation is selected');
   generation = null;
   callbacks.onTranscript('Voice arrived during deletion');
   effects.length = 0;
@@ -971,6 +977,32 @@ async function testNativeRootRecovery() {
     assert.equal(recoveredStock.messages[0].content, answer);
     assert.equal(recoveredStock.messages[0].metadata.nativeRunId, stockTask.runId);
     assert.equal(await fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, stockProof), null);
+
+    const talkTask = await fixture({ background: true });
+    const talkIdentity = { conversationId: crypto.randomUUID(), turnId: talkTask.turnId };
+    await db.query(`UPDATE frost_agent_tasks SET agent_id = 'frost', repository_context = jsonb_set(repository_context,
+      '{nativeAgent}', repository_context->'nativeAgent' || $2::jsonb) WHERE id = $1`,
+    [talkTask.id, JSON.stringify({ talkRecovery: talkIdentity, envelope: { experience: 'chat' } })]);
+    const restartedFabric = createAgentFabricRepository(pool);
+    const { matchesTalkTurn } = require('../lib/talkTurnIdentity');
+    const restoredTalk = await restartedFabric.getTaskByCorrelation('alice', talkIdentity.turnId);
+    assert.equal(restoredTalk.id, talkTask.id);
+    assert.equal(matchesTalkTurn(restoredTalk, 'alice', talkIdentity), true);
+    assert.equal(await restartedFabric.getTaskByCorrelation('bob', talkIdentity.turnId), null);
+    assert.equal(matchesTalkTurn(restoredTalk, 'alice',
+      { ...talkIdentity, conversationId: crypto.randomUUID() }), false);
+    const restoredHistory = await createChatHistoryRepository(pool).get('alice', talkTask.conversation.id);
+    assert.equal(restoredHistory.messages.length, 1, 'the originating Talk conversation retains the authoritative result');
+    assert.equal(restoredHistory.messages[0].id, talkTask.id);
+    assert.equal(restoredHistory.messages[0].content, answer);
+    assert.equal(await createChatHistoryRepository(pool).get('bob', talkTask.conversation.id), null);
+    const mismatchedTalk = await fixture({ background: true });
+    await db.query(`UPDATE frost_agent_tasks SET agent_id = 'frost', repository_context = jsonb_set(repository_context,
+      '{nativeAgent}', repository_context->'nativeAgent' || $2::jsonb) WHERE id = $1`,
+    [mismatchedTalk.id, JSON.stringify({ talkRecovery: { ...talkIdentity, turnId: crypto.randomUUID() },
+      envelope: { experience: 'chat' } })]);
+    assert.deepEqual(await repository.recoverNativeAnswers('alice', mismatchedTalk.conversation.id), [],
+      'mismatched Talk turn evidence cannot create a transcript');
 
     for (const changes of [
       { status: 'failed' }, { answer: '' }, { eventRunId: crypto.randomUUID() }, { submission: 'submission_unknown' },

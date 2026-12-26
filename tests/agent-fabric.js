@@ -1105,6 +1105,30 @@ function memoryRepository() {
     }
   });
 
+  await check('Talk recovery identities bind background tasks to owner and originating turn', async () => {
+    const crypto = require('crypto');
+    const { matchesTalkTurn } = require('../lib/talkTurnIdentity');
+    const repository = memoryRepository();
+    const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
+      readConversation: async () => ({ mode: 'agent' }),
+      adapters: new Map([['openclaw', { capabilities: {}, admitNativeTurn: async () => ({ ok: true }) }]]) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const identity = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+    const input = { mode: 'native-task', runtimeId: 'openclaw', experience: 'chat',
+      objective: 'Explain the task', conversationId: crypto.randomUUID(), turnId: identity.turnId,
+      talkRecovery: identity };
+    const created = await service.createTask(input, 'alice');
+    assert.equal(created.ok, true);
+    const saved = await repository.getTask(created.task.id, 'alice');
+    assert.equal(matchesTalkTurn(saved, 'alice', identity), true);
+    assert.equal(matchesTalkTurn(saved, 'bob', identity), false);
+    assert.equal(matchesTalkTurn(saved, 'alice', { ...identity, conversationId: crypto.randomUUID() }), false);
+    assert.equal((await service.createTask({ ...input, talkRecovery: { ...identity, turnId: crypto.randomUUID() } },
+      'alice')).ok, false);
+    assert.equal((await service.createTask({ ...input, talkRecovery: { ...identity,
+      conversationId: crypto.randomUUID() } }, 'alice')).status, 409);
+  });
+
   await check('stock continuation capture is atomic and never falls back after a state race or error', async () => {
     const crypto = require('crypto');
     for (const scenario of ['captured', 'cancelled', 'error']) {

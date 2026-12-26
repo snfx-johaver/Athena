@@ -11,6 +11,39 @@ const REALTIME_CONSUMER_ID = 'realtime';
 // Streaming transcription taps the SAME shared stream under its own name, so
 // that releasing the recorder cannot deafen the stream and vice versa.
 const STT_STREAM_CONSUMER_ID = 'stt-stream';
+const TALK_PENDING_KEY = 'snfx-talk-pending-v1';
+const TALK_CONVERSATION_KEY = 'snfx-talk-conversation-v1';
+const TALK_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function readPendingTalkTurn() {
+  const raw = localStorage.getItem(TALK_PENDING_KEY);
+  if (!raw) return null;
+  const pending = JSON.parse(raw);
+  if (!pending || !TALK_UUID.test(pending.conversationId || '') || !TALK_UUID.test(pending.turnId || '')
+      || pending.taskId !== undefined && !TALK_UUID.test(pending.taskId)) {
+    throw new Error('Saved Talk turn identity is invalid');
+  }
+  return pending;
+}
+
+function sameTalkTurn(left, right) {
+  return Boolean(left && right && left.conversationId === right.conversationId && left.turnId === right.turnId);
+}
+
+function reserveTalkTurn() {
+  if (readPendingTalkTurn() || localStorage.getItem('snfx-talk-text-task')) {
+    throw new Error('A Talk turn is awaiting recovery');
+  }
+  let conversationId = localStorage.getItem(TALK_CONVERSATION_KEY);
+  if (conversationId && !TALK_UUID.test(conversationId)) throw new Error('Saved Talk conversation identity is invalid');
+  if (!conversationId) {
+    conversationId = window.crypto.randomUUID();
+    localStorage.setItem(TALK_CONVERSATION_KEY, conversationId);
+  }
+  const identity = { conversationId, turnId: window.crypto.randomUUID() };
+  localStorage.setItem(TALK_PENDING_KEY, JSON.stringify(identity));
+  return identity;
+}
 
 // Startup latency budget for realtime audio playback scheduling. Chunks are
 // scheduled this far ahead of ctx.currentTime rather than at it, so a
@@ -1339,17 +1372,27 @@ export class VoiceController {
           },
         }));
 
+        let recovering = false;
         try {
+          const pending = readPendingTalkTurn();
           const pendingTextTaskId = localStorage.getItem('snfx-talk-text-task');
-          if (pendingTextTaskId) {
+          if (pending) {
+            recovering = true;
+            this._activeTalkTurn = pending;
+            this._realtimeTextBusy = true;
+            ws.send(JSON.stringify({ type: 'task.recover', taskId: pending.taskId,
+              talkRecovery: { conversationId: pending.conversationId, turnId: pending.turnId } }));
+          } else if (pendingTextTaskId) {
+            recovering = true;
             ws.send(JSON.stringify({ type: 'task.recover', taskId: pendingTextTaskId }));
           }
         } catch (error) {
+          recovering = true;
           console.error('[Frost] Could not recover the Talk text task:', error);
         }
 
         // Start streaming mic audio
-        if (!textOnly) this._startRealtimeMic({ followUp, followUpSeconds });
+        if (!textOnly && !recovering) this._startRealtimeMic({ followUp, followUpSeconds });
       };
 
       ws.onmessage = (event) => {
@@ -1387,7 +1430,7 @@ export class VoiceController {
 
   async sendRealtimeText(text) {
     const message = typeof text === 'string' ? text.trim() : '';
-    if (!message || this._realtimeTextBusy || localStorage.getItem('snfx-talk-text-task')) {
+    if (!message || this._realtimeTextBusy || readPendingTalkTurn() || localStorage.getItem('snfx-talk-text-task')) {
       throw new Error('Talk text task unavailable');
     }
     if (this.realtimeWs && !this._realtimeTextOnly) throw new Error('Talk voice session is active');
@@ -1418,9 +1461,11 @@ export class VoiceController {
       const previous = this._lastOwnerTurn
         || [...(this.chatHistory || [])].reverse().find(item => item.role === 'user')?.content;
       const language = resolver ? resolver.resolveResponseLanguage(message, previous) : null;
-      this.onTranscript(message);
+      const talkRecovery = reserveTalkTurn();
+      this._activeTalkTurn = talkRecovery;
+      this.onTranscript(message, { durableTalk: true });
       this.onResponseStart();
-      ws.send(JSON.stringify({ type: 'input_text', text: message, ...(language ? { language } : {}) }));
+      ws.send(JSON.stringify({ type: 'input_text', text: message, talkRecovery, ...(language ? { language } : {}) }));
       this._lastOwnerTurn = message;
     } catch (error) {
       this._realtimeTextBusy = false;
@@ -1429,7 +1474,7 @@ export class VoiceController {
   }
 
   async recoverRealtimeText() {
-    if (!localStorage.getItem('snfx-talk-text-task')) return false;
+    if (!readPendingTalkTurn() && !localStorage.getItem('snfx-talk-text-task')) return false;
     if (this.realtimeWs) throw new Error('Talk session is already connected');
     await this.startRealtimeSession({ textOnly: true });
     if (!this.realtimeWs) throw new Error('Talk text connection unavailable');
@@ -1496,7 +1541,14 @@ export class VoiceController {
           && Date.now() - this._realtimeLastSoundAt > VOICE_CONFIG.SILENCE_AFTER_SPEECH_MS
         ) {
           this._realtimeTurnCommitted = true;
-          this.realtimeWs.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+          try {
+            const talkRecovery = reserveTalkTurn();
+            this._activeTalkTurn = talkRecovery;
+            this.realtimeWs.send(JSON.stringify({ type: 'input_audio_buffer.commit', talkRecovery }));
+          } catch (error) {
+            console.error('[Frost] Could not reserve the Talk audio turn:', error);
+            this.onError('⚠');
+          }
         }
       };
 
@@ -1539,7 +1591,7 @@ export class VoiceController {
           const transcript = normalizeVoiceTranscript(event.transcript);
           this._lastOwnerTurn = transcript;
           console.log('[Frost] User said:', transcript);
-          this.onTranscript(transcript);
+          this.onTranscript(transcript, { durableTalk: Boolean(this._activeTalkTurn) });
         }
         break;
 
@@ -1562,8 +1614,9 @@ export class VoiceController {
 
       case 'response.audio_transcript.delta':
         if (event.delta) {
-          this._realtimeAssistantText += event.delta;
-          this.onResponse(event.delta);
+          if (event.replace === true) this._realtimeAssistantText = event.delta;
+          else this._realtimeAssistantText += event.delta;
+          this.onResponse(event.delta, { replace: event.replace === true });
         }
         break;
 
@@ -1583,16 +1636,37 @@ export class VoiceController {
           this._realtimeAssistantText = event.text;
         }
         if (event.taskId && event.status === 'running') {
-          try { localStorage.setItem('snfx-talk-text-task', event.taskId); }
+          try {
+            const pending = readPendingTalkTurn();
+            if (sameTalkTurn(pending, this._activeTalkTurn)) {
+              if (!TALK_UUID.test(event.taskId)) throw new Error('Talk task identity is invalid');
+              localStorage.setItem(TALK_PENDING_KEY, JSON.stringify({ ...pending, taskId: event.taskId }));
+            } else if (!pending) localStorage.setItem('snfx-talk-text-task', event.taskId);
+          }
           catch (error) { console.error('[Frost] Could not save the Talk text task:', error); }
         } else if (event.taskId && event.status === 'completed') {
           this._completedTextTaskId = event.taskId;
         }
         break;
 
+      case 'response.task_terminal':
+        try {
+          const pending = readPendingTalkTurn();
+          if (['failed', 'cancelled'].includes(event.status)
+              && TALK_UUID.test(event.taskId || '')
+              && (!pending?.taskId || pending.taskId === event.taskId)
+              && sameTalkTurn(pending, this._activeTalkTurn) && sameTalkTurn(pending, event.talkRecovery)) {
+            localStorage.removeItem(TALK_PENDING_KEY);
+            this._activeTalkTurn = null;
+          }
+        } catch (error) {
+          console.error('[Frost] Could not clear the terminal Talk turn:', error);
+        }
+        break;
+
       case 'response.done':
         if (this._realtimeAssistantText) {
-          this.onResponseComplete(this._realtimeAssistantText);
+          this.onResponseComplete(this._realtimeAssistantText, { durableTalk: Boolean(this._activeTalkTurn) });
           this._realtimeAssistantText = '';
         }
         if (this._completedTextTaskId) {
@@ -1604,6 +1678,15 @@ export class VoiceController {
             console.error('[Frost] Could not clear the Talk text task:', error);
           }
           this._completedTextTaskId = null;
+        }
+        try {
+          const pending = readPendingTalkTurn();
+          if (sameTalkTurn(pending, this._activeTalkTurn) && sameTalkTurn(pending, event.talkRecovery)) {
+            localStorage.removeItem(TALK_PENDING_KEY);
+            this._activeTalkTurn = null;
+          }
+        } catch (error) {
+          console.error('[Frost] Could not clear the Talk turn:', error);
         }
         if (Number.isFinite(this._textDeliveryStartedAtMs)) {
           const elapsedMs = Math.max(0, Math.round(performance.now() - this._textDeliveryStartedAtMs));
@@ -1626,7 +1709,7 @@ export class VoiceController {
 
       case 'response.cancelled':
         if (this._realtimeAssistantText) {
-          this.onResponseComplete(this._realtimeAssistantText);
+          this.onResponseComplete(this._realtimeAssistantText, { durableTalk: Boolean(this._activeTalkTurn) });
           this._realtimeAssistantText = '';
         }
         this._completedTextTaskId = null;
@@ -1679,7 +1762,10 @@ export class VoiceController {
     this._setStates({ isProcessing: false, isRecording: false, isSpeaking: false });
     this.onError(message);
 
-    const shouldContinue = this.conversationActive;
+    let pending = true;
+    try { pending = Boolean(readPendingTalkTurn() || localStorage.getItem('snfx-talk-text-task')); }
+    catch (error) { console.error('[Frost] Could not verify pending Talk turn:', error); }
+    const shouldContinue = this.conversationActive && !pending;
     this._realtimeFallbackPending = false;
     if (shouldContinue) this.startRecording();
   }

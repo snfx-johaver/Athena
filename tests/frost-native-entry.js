@@ -1073,7 +1073,7 @@ async function voiceTransportControl(source, native) {
   });
   await check('native voice transcripts and stale presentation-only events cannot invoke legacy widget matching', () => {
     const source = read('public/js/frost/Frost.js');
-    const transcript = source.match(/    onTranscript: \(text\) => \{([\s\S]*?)\n    \},\n\n    onResponseStart:/);
+    const transcript = source.match(/    onTranscript: \(text, options\) => \{([\s\S]*?)\n    \},\n\n    onResponseStart:/);
     assert(transcript, 'Execute the shipped transcript callback');
     function hear(implementation, native) {
       const events = [], messages = [];
@@ -1089,7 +1089,7 @@ async function voiceTransportControl(source, native) {
         appendMessageToChat: (...args) => messages.push(args),
         parseWidgetCommand: () => { classifications++; return null; },
       });
-      const callback = vm.runInContext(`(function(text) {${implementation}})`, context);
+      const callback = vm.runInContext(`(function(text, options) {${implementation}})`, context);
       callback('Show my camera');
       assert.equal(messages.length, 1);
       return { events, classifications };
