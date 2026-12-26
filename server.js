@@ -8895,6 +8895,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(DIRECT_CHAT_TIMEOUT_MS)]);
   const runId = crypto.randomUUID();
   const routeStartedAt = Date.now();
+  const routeTimingStartedAt = routeStartedAt;
   const preRequestStartedAt = routeStartedAt;
   const locals = req.app?.locals || {};
   const measurementPosition = locals.serverChatMeasurementTurn
@@ -8926,6 +8927,18 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       ? 'Het snelle antwoord is niet beschikbaar.'
       : responseLanguage === 'en' ? 'The fast response is unavailable.' : '⚠' });
   }
+  console.log('[Frost] latency', JSON.stringify({
+    clock: 'server', unit: 'ms', appVersion: pkg.version, turn: runId,
+    event: 'turn_route_stage', ingress: 'chat',
+    requestToRouteMs: Math.max(0, Date.now() - routeTimingStartedAt),
+    category: turnRoute.reason === 'calendar-read' ? 'calendar'
+      : turnRoute.reason === 'clock' ? 'clock'
+      : turnRoute.reason === 'weather' ? 'weather'
+      : turnRoute.reason === 'keeper-recall' ? 'keeper'
+      : turnRoute.reason === 'household-temperature' ? 'home-state'
+      : 'chat',
+    language: responseLanguage === 'en' || responseLanguage === 'nl' ? responseLanguage : 'unknown',
+  }));
   const routedAgentId = fastReply?.text ? 'fast-path' : 'frost';
   const recallTurn = !fastReply?.text && shouldRecall(messages.at(-1).content);
   const recallStartedAt = Date.now();
@@ -9060,17 +9073,74 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       keeperContext = buildKeeperRecallWorkContext(recall);
     }
     routePreDispatchMs = Math.max(0, Math.round(Date.now() - preRequestStartedAt));
-    let result = fastReply?.text ? { ok: true, text: fastReply.text } : await runOpenclawConversation({
-      env: getGatewayEnv(), agentId: routedAgentId, reservedRunId: runId,
-      sessionId: `${req.sessionID}:voice:${runId}`, liveRequestKey: req.sessionID,
-      messages: [
-        ...((typeof responseLanguageInstruction === 'function'
-          ? [{ role: 'system', content: responseLanguageInstruction(responseLanguage) }]
-          : [])),
-        ...turnMessages,
-      ], timeoutMs: turnTimeoutMs,
-      keeperContext, clientVersion: pkg.version, signal: turnSignal,
-    });
+    let result = fastReply?.text ? { ok: true, text: fastReply.text } : null;
+    if (!result) {
+      const foregroundController = typeof AbortController === 'function'
+        && typeof setTimeout === 'function' && typeof clearTimeout === 'function'
+        ? new AbortController() : null;
+      if (foregroundController && turnSignal?.addEventListener) {
+        turnSignal.addEventListener('abort', () => foregroundController.abort(), { once: true });
+      }
+      const modelSignal = foregroundController?.signal || turnSignal;
+      const modelInput = {
+        env: getGatewayEnv(),
+        agentId: routedAgentId,
+        reservedRunId: runId,
+        sessionId: `${req.sessionID}:voice:${runId}`,
+        liveRequestKey: req.sessionID,
+        messages: [
+          ...((typeof responseLanguageInstruction === 'function'
+            ? [{ role: 'system', content: responseLanguageInstruction(responseLanguage) }]
+            : [])),
+          ...turnMessages,
+        ],
+        timeoutMs: turnTimeoutMs,
+        routeCompletedAtMs: Date.now(),
+        keeperContext,
+        clientVersion: pkg.version,
+        signal: modelSignal,
+      };
+      if (typeof setTimeout !== 'function' || typeof clearTimeout !== 'function') {
+        result = await runOpenclawConversation(modelInput);
+      } else {
+      const modelTurn = runOpenclawConversation(modelInput);
+      let timer;
+      const expired = new Promise(resolve => {
+        timer = setTimeout(() => resolve({ capped: true }), 20000);
+        timer.unref?.();
+      });
+      const winner = await Promise.race([modelTurn, expired]);
+      clearTimeout(timer);
+      if (winner?.capped) {
+        foregroundController.abort();
+        modelTurn.catch(() => {});
+        const holding = responseLanguage === 'nl'
+          ? 'Ik zet dit op de achtergrond voort. Ik lever het eindantwoord hier af.'
+          : responseLanguage === 'en'
+            ? 'I am continuing this in the background. I will deliver the final result here.'
+            : '…';
+        res.write(mcpContentChunk(holding));
+        result = await runOpenclawConversation({
+          ...modelInput,
+          reservedRunId: crypto.randomUUID(),
+          sessionId: `${req.sessionID}:voice:${runId}`,
+          backgroundTask: true,
+          signal: new AbortController().signal,
+          routeCompletedAtMs: null,
+        }).catch(error => ({
+          ok: false,
+          reason: 'background_turn_failed',
+          code: 'background_turn_failed',
+          text: typeof responseLanguageUnavailable === 'function'
+            ? responseLanguageUnavailable(responseLanguage)
+            : '⚠',
+          summary: String(error?.message || 'Background Chat continuation failed'),
+        }));
+      } else {
+        result = winner;
+      }
+      }
+    }
     const languageValidation = !fastReply?.text && result?.ok === true
       ? (typeof validateResponseLanguage === 'function'
         ? validateResponseLanguage(result.text, responseLanguage)
@@ -10736,6 +10806,7 @@ initData().then(async () => {
         createWhisperSocket: () => new WebSocket(whisperUrl),
         runAgentTurn: async (turn) => {
           try {
+          const routeTimingStartedAt = Date.now();
           const runId = crypto.randomUUID();
           const text = turn.messages?.at(-1)?.content;
           const currentOwnerTurn = [...(turn.messages || [])].reverse()
@@ -10760,17 +10831,86 @@ initData().then(async () => {
             reason: greeting ? 'greeting' : turnRoute.reason,
             agentId: routedAgentId,
           }));
-          let result = fastReply?.text ? { ok: true, text: fastReply.text } : await runOpenclawConversation({
-            ...turn, agentId: routedAgentId, env: getGatewayEnv(), reservedRunId: runId,
-            sessionId: `${sessionId}:voice:${runId}`, liveRequestKey: sessionId,
-            messages: [
-              ...((typeof responseLanguageInstruction === 'function'
-                ? [{ role: 'system', content: responseLanguageInstruction(responseLanguage) }]
-                : [])),
-              ...dialogue.slice(-12),
-              ...turn.messages,
-            ], clientVersion: pkg.version,
-          });
+          console.log('[Frost] latency', JSON.stringify({
+            clock: 'server', unit: 'ms', appVersion: pkg.version, turn: runId,
+            event: 'turn_route_stage', ingress: 'talk',
+            requestToRouteMs: Math.max(0, Date.now() - routeTimingStartedAt),
+            category: turnRoute.reason === 'calendar-read' ? 'calendar'
+              : turnRoute.reason === 'clock' ? 'clock'
+              : turnRoute.reason === 'weather' ? 'weather'
+              : turnRoute.reason === 'keeper-recall' ? 'keeper'
+              : turnRoute.reason === 'household-temperature' ? 'home-state'
+              : 'chat',
+            language: responseLanguage === 'en' || responseLanguage === 'nl' ? responseLanguage : 'unknown',
+          }));
+          let result = fastReply?.text ? { ok: true, text: fastReply.text } : null;
+          if (!result) {
+            const foregroundController = typeof AbortController === 'function'
+              && typeof setTimeout === 'function' && typeof clearTimeout === 'function'
+              ? new AbortController() : null;
+            if (foregroundController && turn.signal?.addEventListener) {
+              turn.signal.addEventListener('abort', () => foregroundController.abort(), { once: true });
+            }
+            const modelSignal = foregroundController?.signal || turn.signal;
+            const modelInput = {
+              ...turn,
+              agentId: routedAgentId,
+              env: getGatewayEnv(),
+              reservedRunId: runId,
+              sessionId: `${sessionId}:voice:${runId}`,
+              liveRequestKey: sessionId,
+              messages: [
+                ...((typeof responseLanguageInstruction === 'function'
+                  ? [{ role: 'system', content: responseLanguageInstruction(responseLanguage) }]
+                  : [])),
+                ...dialogue.slice(-12),
+                ...turn.messages,
+              ],
+              clientVersion: pkg.version,
+              routeCompletedAtMs: Date.now(),
+              signal: modelSignal,
+            };
+            if (typeof setTimeout !== 'function' || typeof clearTimeout !== 'function') {
+              result = await runOpenclawConversation(modelInput);
+            } else {
+            const modelTurn = runOpenclawConversation(modelInput);
+            let timer;
+            const expired = new Promise(resolve => {
+              timer = setTimeout(() => resolve({ capped: true }), 20000);
+              timer.unref?.();
+            });
+            const winner = await Promise.race([modelTurn, expired]);
+            clearTimeout(timer);
+            if (winner?.capped) {
+              foregroundController.abort();
+              modelTurn.catch(() => {});
+              const holding = responseLanguage === 'nl'
+                ? 'Ik zet dit op de achtergrond voort. Ik lever het eindantwoord hier af.'
+                : responseLanguage === 'en'
+                  ? 'I am continuing this in the background. I will deliver the final result here.'
+                  : '…';
+              const backgroundContinuation = runOpenclawConversation({
+                ...modelInput,
+                reservedRunId: crypto.randomUUID(),
+                sessionId: `${sessionId}:voice:${runId}`,
+                backgroundTask: true,
+                signal: new AbortController().signal,
+                routeCompletedAtMs: null,
+              }).catch(error => ({
+                ok: false,
+                reason: 'background_turn_failed',
+                code: 'background_turn_failed',
+                text: typeof responseLanguageUnavailable === 'function'
+                  ? responseLanguageUnavailable(responseLanguage)
+                  : '⚠',
+                summary: String(error?.message || 'Background Talk continuation failed'),
+              }));
+              result = { ok: true, text: holding, backgroundContinuation, responseLanguage };
+            } else {
+              result = winner;
+            }
+          }
+          }
           if (!result?.ok || !result.text) {
             const failureText = typeof responseLanguageFailure === 'function'
               ? responseLanguageFailure(responseLanguage) : null;
