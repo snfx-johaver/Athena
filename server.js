@@ -4091,6 +4091,14 @@ const communicationCalendarService = require('./lib/communicationCalendar').crea
   apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),
   effects: frostEffectsStore,
 });
+app.use('/api/frost/calendar/approval', requireAuth, verifyCsrfUnsafe, createAdministratorGuard({
+  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+}), require('./lib/frostWidgetCalendarApproval').createFrostWidgetCalendarApprovalRouter({
+  service: communicationCalendarService,
+  receipts: createFrostWidgetReceipts({ getPool: dal.getPool }),
+  enabled: () => productModules.isEnabled('communication') && frostEnabledWidgetIds().includes('calendar'),
+  onError: details => logger.warn('app', 'Frost Calendar approval failed', details),
+}));
 const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({
   accounts: communicationAccounts, effects: frostEffectsStore,
 });
