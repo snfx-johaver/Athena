@@ -144,7 +144,7 @@ const {
 const { createModelWarmer, loadOpenclawWarmupTarget } = require('./lib/modelWarmer');
 const { createLlamaExplorer, nativeConnection: nativeLlamaConnection } = require('./lib/llamaExplorer');
 const { createLlamaModelManager } = require('./lib/llamaModelManager');
-const { localModel: admitLocalNativeModel, applicationEndpoint, applicationKey,
+const { loadLocalModel, applicationEndpoint, applicationKey,
   applicationSettingsPatch, connectionBase, fetchLocalInference, embeddingEndpoint, embeddingKey } = require('./lib/llamaConnection');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
@@ -485,7 +485,8 @@ const weatherSourceCache = createWeatherSourceCache({
   logger,
 });
 const weatherFastPath = createWeatherFastPath({ loadForecast: () => weatherSourceCache.read(), logger });
-const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath });
+const clockFastPath = createClockFastPath({ settings: () => readJSON('settings.json') });
+const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath, clockFastPath });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   backgroundTasksEnabled: () => isBackgroundTasksEnabled(readJSON('settings.json'), process.env),
@@ -515,7 +516,7 @@ const agentFabricService = createAgentFabric({
     householdFastPath,
     calendarFastPath,
     weatherFastPath,
-    clockFastPath: createClockFastPath({ settings: () => readJSON('settings.json') }),
+    clockFastPath,
     keeperChatContext: query => keeperChatContext
       ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
     dataDir: DATA_DIR,
@@ -8767,14 +8768,9 @@ async function loadLocalChatModels(signal, options = {}) {
 }
 
 async function resolveNativeLocalModel(model) {
-  const connection = await connectGateway({
-    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-    scopes: ['operator.read'], clientDisplayName: 'Athena local model endpoint admission',
-  });
-  try {
-    return await admitLocalNativeModel(model, await connection.request('config.get', {}),
-      { configuredEndpoint: getLocalAIBase() });
-  } finally { await connection.stop(); }
+  return loadLocalModel(model, options => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version, ...options,
+  }), { configuredEndpoint: () => getLocalAIBase() });
 }
 
 async function validateOpenclawModel(model, agentId = 'main', signal, requirements = {}) {
