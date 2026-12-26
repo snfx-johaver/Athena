@@ -840,6 +840,8 @@ async function main() {
     const adapterInstructions = [];
     const householdCalls = [];
     const delivered = [];
+    const routeTimings = [];
+    const talkTimings = [];
     let resolveSnapshot;
     const snapshotPromise = new Promise(resolve => { resolveSnapshot = resolve; });
     let activeSnapshot = snapshotPromise;
@@ -857,6 +859,10 @@ async function main() {
           stop: async () => { stopped++; } };
       },
       getGatewayEnv: () => ({}), DATA_DIR: 'test', pkg: { version: 'test' }, crypto, Buffer,
+      performance,
+      console: { log: (prefix, payload) => {
+        if (prefix === '[Frost] latency') routeTimings.push(JSON.parse(payload));
+      } },
       WebSocket: Object.assign(function FakeWebSocket() {}, { OPEN: 1 }),
       greetingTemplate: () => null,
       resolveResponseLanguage,
@@ -1105,7 +1111,27 @@ async function main() {
     const talkSession = createOpenclawRealtimeSession({
       clientWs: talkClient, sessionId: 'cold-read-fixture', createWhisperSocket: () => new FakeSocket(),
       runAgentTurn: options.runAgentTurn, logger: { warn() {}, error() {} },
+      logTiming: row => talkTimings.push(row),
     });
+    function assertCalendarTiming(frames, expectedStatus, boundaryKind) {
+      const done = frames.find(event => event.type === 'response.done');
+      assert.match(done.timingTurnId, /^[0-9a-f-]{36}$/i);
+      const events = routeTimings.filter(event => event.turn === done.timingTurnId);
+      const calendar = events.find(event => event.event === 'calendar_fast_path');
+      assert.equal(calendar.cacheStatus, expectedStatus);
+      assert.equal(calendar.category, 'calendar');
+      assert.equal(calendar.ingress, 'talk');
+      assert(Number.isSafeInteger(calendar.elapsedMs) && calendar.elapsedMs >= 0);
+      assert.deepEqual(Object.keys(calendar).sort(), [
+        'clock', 'unit', 'appVersion', 'turn', 'event', 'category', 'ingress', 'language',
+        'elapsedMs', 'cacheStatus',
+      ].sort());
+      assert(events.some(event => event.event === 'turn_route_stage'));
+      assert(talkTimings.some(event => event.turn === done.timingTurnId
+        && event.event === 'talk_answer_delivered' && event.boundaryKind === boundaryKind));
+      assert.doesNotMatch(JSON.stringify(calendar), /calendar tomorrow|agenda|Calendar fixture|PRIVATE/i);
+      return done.timingTurnId;
+    }
     submitted = undefined;
     const coldCalendar = talkSession.commitTextTurn("What's on my calendar tomorrow?", 'en');
     let frames = talkClient.sent.map(JSON.parse);
@@ -1116,6 +1142,33 @@ async function main() {
     await coldCalendar;
     frames = talkClient.sent.map(JSON.parse);
     assert(frames.some(event => event.type === 'response.text.done' && /Calendar fixture/.test(event.text)));
+    const coldId = assertCalendarTiming(frames, 'miss', 'talk_text_response_done');
+    talkClient.sent.length = 0;
+    await talkSession.commitTextTurn("What's on my calendar tomorrow?", 'en');
+    frames = talkClient.sent.map(JSON.parse);
+    assert.notEqual(assertCalendarTiming(frames, 'hit', 'talk_text_response_done'), coldId);
+    talkClient.sent.length = 0;
+    await talkSession.commitTextTurn('Wat staat er morgen in mijn agenda?', 'nl');
+    frames = talkClient.sent.map(JSON.parse);
+    const dutchColdId = assertCalendarTiming(frames, 'miss', 'talk_text_response_done');
+    assert.equal(routeTimings.find(event => event.event === 'calendar_fast_path'
+      && event.turn === dutchColdId).language, 'nl');
+    talkClient.sent.length = 0;
+    await talkSession.commitTextTurn('Wat staat er morgen in mijn agenda?', 'nl');
+    frames = talkClient.sent.map(JSON.parse);
+    assertCalendarTiming(frames, 'hit', 'talk_text_response_done');
+    const collector = require('../scripts/aggregate-turn-timing.cjs').createCollector();
+    for (const row of [...routeTimings, ...talkTimings]) {
+      collector.addLine(`[Frost] latency ${JSON.stringify(row)}`);
+    }
+    const timingSummary = collector.finish();
+    for (const stage of ['calendar_fast_path_cache_miss', 'calendar_fast_path_cache_hit']) {
+      for (const language of ['en', 'nl']) {
+        assert(timingSummary.groups.some(group => group.stage === stage
+          && group.context.ingress === 'talk' && group.context.language === language
+          && group.completedN === 1), `${stage} ${language} is aggregated separately`);
+      }
+    }
     assert.equal(submitted, undefined, 'a cold calendar read must not invoke a model');
     talkClient.sent.length = 0;
     const coldWeather = talkSession.commitTextTurn("What's the weather?", 'en');
@@ -1129,7 +1182,7 @@ async function main() {
     frames = talkClient.sent.map(JSON.parse);
     assert(frames.some(event => event.type === 'response.text.done' && /Weather fixture/.test(event.text)));
     assert.equal(submitted, undefined);
-    assert.equal(calendarCalls, 1);
+    assert.equal(calendarCalls, 2);
     assert.equal(weatherCalls, 1);
     talkSession.close();
     await new Promise(resolve => setImmediate(resolve));
@@ -1141,7 +1194,7 @@ async function main() {
       assert.equal(submitted, undefined, 'a warm cache must not invoke a model');
     }
     weatherCache.close();
-    for (const kind of ['calendar', 'weather']) {
+    for (const [kind, language] of [['calendar', 'en'], ['calendar', 'nl'], ['weather', 'en']]) {
       let finish;
       let reads = 0;
       const source = new Promise(resolve => { finish = resolve; });
@@ -1162,14 +1215,17 @@ async function main() {
         clientWs: audioClient, sessionId: 'cold-audio-fixture', createWhisperSocket: () => whisper,
         runAgentTurn: options.runAgentTurn, synthesize: async () => wav24k([1, 2, 3]),
         logger: { warn() {}, error() {} },
+        logTiming: row => talkTimings.push(row),
       });
       audioSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
-      whisper.emit('message', JSON.stringify({ text: kind === 'calendar'
-        ? "What's on my calendar tomorrow?" : "What's the weather?", language: 'en' }));
+      const audioPrompt = kind !== 'calendar' ? "What's the weather?"
+        : language === 'nl' ? 'Wat staat er morgen in mijn agenda?' : "What's on my calendar tomorrow?";
+      whisper.emit('message', JSON.stringify({ text: audioPrompt, language }));
       const turn = audioSession.commitTurn();
       let audioFrames = audioClient.sent.map(JSON.parse);
       assert(audioFrames.some(event => event.type === 'response.audio_transcript.delta'
-        && event.delta === "I'm working on it. "), `${kind} audio emits holding before its source resolves`);
+        && event.delta === require('../lib/responseLanguage').handoverHoldingAnswer(language)),
+      `${kind} audio emits holding before its source resolves`);
       assert(!audioFrames.some(event => event.type === 'response.audio.done'));
       finish(kind === 'calendar' ? { text: 'Calendar audio fixture' }
         : { enabled: true, location: 'Weather audio fixture', current: { temperatureC: 20,
@@ -1180,6 +1236,17 @@ async function main() {
         && event.delta.includes(kind === 'calendar' ? 'Calendar audio fixture' : 'Weather audio fixture')));
       assert(audioFrames.some(event => event.type === 'response.audio.done'));
       assert.equal(reads, 1, 'the original source read is not replayed');
+      if (kind === 'calendar') {
+        const audioColdId = assertCalendarTiming(audioFrames, 'miss', 'talk_audio_response_done');
+        assert.equal(routeTimings.find(event => event.event === 'calendar_fast_path'
+          && event.turn === audioColdId).language, language);
+        audioClient.sent.length = 0;
+        whisper.emit('message', JSON.stringify({ text: audioPrompt, language }));
+        await audioSession.commitTurn();
+        audioFrames = audioClient.sent.map(JSON.parse);
+        assert.notEqual(assertCalendarTiming(audioFrames, 'hit', 'talk_audio_response_done'), audioColdId);
+        assert.equal(reads, 1, 'warm audio does not repeat the source read');
+      }
       assert.equal(submitted, undefined);
       audioSession.close();
       audioWeatherCache.close();
