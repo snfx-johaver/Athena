@@ -415,7 +415,7 @@ function migrateSplit(agents, candidate) {
   }
   if (voiceCall?.config && Object.hasOwn(voiceCall.config, 'agentId')) {
     if (voiceCall.config.agentId === 'frost-mind') voiceCall.config.agentId = 'frost';
-    else if (voiceCall.config.agentId !== 'frost') {
+    else if (!['frost', 'nexus'].includes(voiceCall.config.agentId)) {
       throw new Error('Ambiguous Voice Call owner: review it before migration');
     }
   }
@@ -424,7 +424,7 @@ function migrateSplit(agents, candidate) {
     for (const route of Object.values(numbers)) {
       object(route, 'voice-call number route');
       if (route.agentId === 'frost-mind') route.agentId = 'frost';
-      else if (route.agentId !== undefined && route.agentId !== 'frost') {
+      else if (route.agentId !== undefined && !['frost', 'nexus'].includes(route.agentId)) {
         throw new Error('Ambiguous inbound Voice Call owner: review it before migration');
       }
     }
@@ -436,6 +436,121 @@ function migrateSplit(agents, candidate) {
     subagents: { ...delegation, requireAgentId: true } };
   delete entries['frost-mind'];
   delete entries['frost-voice'];
+}
+
+function configureNexusCallsAndMessaging(candidate) {
+  const plugins = candidate.plugins?.entries || {};
+  const voice = plugins['voice-call'];
+  const calls = plugins['snfx-calls']?.enabled === true;
+  const messaging = plugins['snfx-communications']?.enabled === true;
+  if (calls && voice?.enabled !== true) throw new Error('NEXUS calls require the Voice Call plugin');
+  if (calls) {
+    const config = object(voice.config, 'voice-call.config');
+    if (!['frost', 'nexus'].includes(config.agentId)) {
+      throw new Error('Ambiguous Voice Call owner: review it before migration');
+    }
+    if (!candidate.agents.entries.nexus) throw new Error('Voice Call requires an existing NEXUS agent');
+    config.agentId = 'nexus';
+    if (config.numbers !== undefined) {
+      for (const route of Object.values(object(config.numbers, 'voice-call.config.numbers'))) {
+        object(route, 'voice-call number route');
+        if (route.agentId !== undefined && !['frost', 'nexus'].includes(route.agentId)) {
+          throw new Error('Ambiguous inbound Voice Call owner: review it before migration');
+        }
+        if (route.agentId !== undefined) route.agentId = 'nexus';
+      }
+    }
+  }
+  if (!calls && !messaging) return;
+  const nexus = object(candidate.agents.entries.nexus, 'agents.entries.nexus');
+  const frost = object(candidate.agents.entries.frost, 'agents.entries.frost');
+  const names = [...(calls ? ['nexus_call'] : []), ...(messaging ? ['nexus_messaging_send'] : [])];
+  for (const key of ['allow', 'deny']) {
+    if (candidate.plugins[key] !== undefined && (!Array.isArray(candidate.plugins[key])
+        || candidate.plugins[key].some(id => typeof id !== 'string'))) {
+      throw new Error(`plugins.${key} must be a plugin-name array`);
+    }
+  }
+  for (const plugin of [...(calls ? ['snfx-calls', 'voice-call'] : []),
+    ...(messaging ? ['snfx-communications'] : [])]) {
+    if (candidate.plugins.enabled === false || candidate.plugins.deny?.includes(plugin)
+        || candidate.plugins.deny?.includes('*')
+        || Array.isArray(candidate.plugins.allow) && !candidate.plugins.allow.includes(plugin)) {
+      throw new Error(`NEXUS requires ${plugin} to be admitted by the plugin policy`);
+    }
+  }
+  function checkInherited(policy, label, required) {
+    if (!policy) return;
+    object(policy, label);
+    for (const field of ['allow', 'alsoAllow', 'deny']) {
+      if (policy[field] !== undefined && (!Array.isArray(policy[field])
+          || policy[field].some(value => typeof value !== 'string'))) {
+        throw new Error(`${label}.${field} must be a tool-name array`);
+      }
+    }
+    if (policy.deny?.some(value => value.includes('*') || value.startsWith('group:')
+        || required.includes(value))) throw new Error(`${label}.deny requires review`);
+    if (policy.allow?.length && required.some(name => !policy.allow.includes(name) && !policy.allow.includes('*'))) {
+      throw new Error(`${label}.allow does not admit the required tools`);
+    }
+    if (policy.profile && policy.profile !== 'full'
+        && required.some(name => !policy.allow?.includes(name) && !policy.alsoAllow?.includes(name))) {
+      throw new Error(`${label}.profile requires review`);
+    }
+    if (policy.toolsBySender !== undefined) throw new Error(`${label}.toolsBySender requires review`);
+    if (policy.byProvider !== undefined) {
+      for (const [provider, child] of Object.entries(object(policy.byProvider, `${label}.byProvider`))) {
+        checkInherited(child, `${label}.byProvider.${provider}`, required);
+      }
+    }
+  }
+  for (const [agent, label, required] of [
+    [nexus, 'agents.entries.nexus.tools', names],
+    [frost, 'agents.entries.frost.tools', ['sessions_spawn']],
+  ]) {
+    checkInherited(candidate.tools, 'tools', required);
+    checkInherited(candidate.agents.defaults.tools, 'agents.defaults.tools', required);
+    if (agent.tools?.byProvider !== undefined) {
+      for (const [provider, policy] of Object.entries(object(agent.tools.byProvider, `${label}.byProvider`))) {
+        checkInherited(policy, `${label}.byProvider.${provider}`, required);
+      }
+    }
+    if (agent.tools?.toolsBySender !== undefined) throw new Error(`${label}.toolsBySender requires review`);
+  }
+  function admit(agent, label, required) {
+    const policy = object(agent.tools ?? {}, `${label}.tools`);
+    for (const field of ['allow', 'alsoAllow', 'deny']) {
+      if (policy[field] !== undefined && (!Array.isArray(policy[field])
+          || policy[field].some(value => typeof value !== 'string'))) {
+        throw new Error(`${label}.tools.${field} must be a tool-name array`);
+      }
+    }
+    if (policy.allow !== undefined && policy.alsoAllow !== undefined) {
+      throw new Error(`${label} cannot set both allow and alsoAllow`);
+    }
+    if (policy.allow?.length === 0) {
+      throw new Error(`${label}.tools.allow is empty and needs review before adding optional tools`);
+    }
+    if (policy.deny?.some(value => value === '*' || required.includes(value)
+        || value.includes('*') || value.startsWith('group:'))) {
+      throw new Error(`${label} has a deny policy requiring review`);
+    }
+    const field = policy.allow !== undefined ? 'allow' : 'alsoAllow';
+    agent.tools = { ...policy, [field]: [...new Set([...(policy[field] || []), ...required])] };
+  }
+  admit(nexus, 'agents.entries.nexus', names);
+  admit(frost, 'agents.entries.frost', ['sessions_spawn']);
+  const subagents = object(frost.subagents ?? {}, 'agents.entries.frost.subagents');
+  if (!Array.isArray(subagents.allowAgents)
+      || subagents.allowAgents.some(id => typeof id !== 'string')) {
+    throw new Error('Frost subagent allowAgents must be an agent-name array');
+  }
+  for (const limits of [candidate.agents.defaults.subagents, subagents]) {
+    if (limits?.maxConcurrent === 0 || limits?.maxSpawnDepth === 0) {
+      throw new Error('Frost subagent limits require review');
+    }
+  }
+  frost.subagents = { ...subagents, allowAgents: [...new Set([...(subagents.allowAgents || []), 'nexus'])] };
 }
 
 function buildNativeCandidate(source, { workshopEnabled = workshopFeatureEnabled() } = {}) {
@@ -504,6 +619,7 @@ function buildNativeCandidate(source, { workshopEnabled = workshopFeatureEnabled
   // Discovery does not grant optional plugin tools or erase native restrictions.
   const plugins = candidate.plugins?.entries || {};
   object(plugins, 'plugins.entries');
+  configureNexusCallsAndMessaging(candidate);
   const unifi = plugins['snfx-unifi'];
   if (unifi) {
     unifi.config = { ...object(unifi.config || {}, 'snfx-unifi.config'), authorityMode: 'frost-primary' };

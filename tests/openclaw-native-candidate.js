@@ -380,6 +380,50 @@ assert.deepEqual(migrated.models.providers.llama.models, [
 assert.deepEqual(migrated.agents.entries.frost.tools, split.agents.entries['frost-mind'].tools,
   'migration never broadens the existing tool grant');
 assert.deepEqual(buildNativeCandidate(migrated), migrated, 'split candidate is idempotent');
+const nexusSelected = structuredClone(migrated);
+nexusSelected.tools = { profile: 'full' };
+nexusSelected.plugins.allow.push('voice-call', 'snfx-calls', 'snfx-communications');
+nexusSelected.plugins.entries['snfx-calls'] = { enabled: true };
+nexusSelected.plugins.entries['snfx-communications'] = { enabled: true };
+nexusSelected.agents.entries.nexus.tools = { allow: ['existing'] };
+const nexusBefore = structuredClone(nexusSelected);
+const nexusCandidate = buildNativeCandidate(nexusSelected);
+assert.deepEqual(nexusSelected, nexusBefore, 'candidate does not modify its source');
+assert.deepEqual(nexusCandidate.agents.entries.nexus.tools.allow,
+  ['existing', 'nexus_call', 'nexus_messaging_send']);
+assert(nexusCandidate.agents.entries.frost.subagents.allowAgents.includes('nexus'));
+assert(nexusCandidate.agents.entries.frost.tools.allow.includes('sessions_spawn'));
+assert.equal(nexusCandidate.plugins.entries['voice-call'].config.agentId, 'nexus');
+assert.equal(nexusCandidate.plugins.entries['voice-call'].config.numbers['+15550000002'].agentId, 'nexus');
+assert.deepEqual(nexusCandidate.plugins.entries['voice-call'].config.allowFrom,
+  nexusSelected.plugins.entries['voice-call'].config.allowFrom);
+assert.deepEqual(buildNativeCandidate(nexusCandidate), nexusCandidate, 'NEXUS candidate is idempotent');
+const noCalls = structuredClone(nexusSelected);
+noCalls.plugins.entries['snfx-calls'].enabled = false;
+const messagingOnly = buildNativeCandidate(noCalls);
+assert.equal(messagingOnly.plugins.entries['voice-call'].config.agentId, 'frost');
+assert.deepEqual(messagingOnly.agents.entries.nexus.tools.allow, ['existing', 'nexus_messaging_send']);
+for (const mutate of [
+  x => { x.tools.deny = ['nexus_call']; },
+  x => { x.tools.allow = ['sessions_spawn']; },
+  x => { x.tools.byProvider = { llama: { deny: ['nexus_messaging_send'] } }; },
+  x => { x.agents.entries.nexus.tools.deny = ['nexus_call']; },
+  x => { x.agents.entries.nexus.tools.allow = []; },
+  x => { x.agents.entries.nexus.tools.byProvider = { llama: { deny: ['nexus_call'] } }; },
+  x => { x.agents.entries.frost.tools.deny.push('sessions_spawn'); },
+  x => { x.plugins.deny = ['snfx-communications']; },
+  x => { x.plugins.allow = x.plugins.allow.filter(id => id !== 'snfx-calls'); },
+  x => { x.plugins.entries['voice-call'].enabled = false; },
+  x => { x.plugins.entries['voice-call'].config.agentId = 'grid'; },
+  x => { x.plugins.entries['voice-call'].config.numbers['+15550000002'].agentId = 'grid'; },
+  x => { delete x.agents.entries.frost.subagents.allowAgents; },
+]) {
+  const blocked = structuredClone(nexusSelected);
+  mutate(blocked);
+  const snapshot = structuredClone(blocked);
+  assert.throws(() => buildNativeCandidate(blocked), 'restricted NEXUS candidate fails closed');
+  assert.deepEqual(blocked, snapshot, 'rejection preserves the source configuration');
+}
 const splitGraph = structuredClone(split);
 splitGraph.agents.entries['frost-mind'].tools.allow.push('ask_user');
 splitGraph.plugins.allow.push('microsoft-graph', 'snfx-board-publisher');
@@ -514,10 +558,8 @@ for (const mutate of [
   x => { x.plugins.entries.other = { config: { agents: { 'frost-mind': { allow: ['write'] } } } }; },
   x => { x.plugins.entries.other = { config: { sessionKey: 'agent:frost-mind:fixture' } }; },
   x => { x.plugins.entries['voice-call'].config.agentId = 'grid'; },
-  x => { x.plugins.entries['voice-call'].config.agentId = 'nexus'; },
   x => { delete x.plugins.entries['voice-call'].config.agentId; },
   x => { x.plugins.entries['voice-call'].config.numbers['+15550000002'].agentId = 'grid'; },
-  x => { x.plugins.entries['voice-call'].config.numbers['+15550000002'].agentId = 'nexus'; },
 ]) {
   const ambiguous = structuredClone(split);
   mutate(ambiguous);

@@ -548,14 +548,15 @@ test('NEXUS Calls widget preserves conversation history but blocks starts withou
   assert.deepEqual(requests.slice(0, 2).map(({ params }) => params.operation), ['snapshot', 'prepare']);
   assert.deepEqual(approvals, [], 'Unqualified delivery must fail before owner approval or ledger consumption');
 });
-test('Frost widget starts with NEXUS as call owner while the NEXUS tool cannot start a call', async () => {
+test('Frost widget and NEXUS tools cannot start NEXUS calls without report binding', async () => {
   const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'frost-session' };
   const nexusIdentity = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'nexus-session' };
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
   const effectKeys = require('../integrations/openclaw/snfx-calls/effect-key.cjs');
-  const f = fixture({ identity, callOwner: 'nexus' }); let factory, nexusFactory, execute, getReadiness;
+  const fixtureOptions = { identity, callOwner: 'nexus' };
+  const f = fixture(fixtureOptions); let factory, nexusFactory, execute, getReadiness;
   const originalFetch = globalThis.fetch;
   const effectRows = new Map();
   globalThis.fetch = async (_target, options) => {
@@ -627,15 +628,15 @@ test('Frost widget starts with NEXUS as call owner while the NEXUS tool cannot s
   assert.equal(f.initiations(), 0);
   let readiness;
   await getReadiness({ respond(ok, result) { assert.equal(ok, true); readiness = result; } });
-  assert.equal(readiness.ready, true);
-  assert.equal(readiness.checks.find(check => check.id === 'report-generation').ok, true);
+  assert.equal(readiness.ready, false);
+  assert.equal(readiness.checks.find(check => check.id === 'report-generation').ok, false);
   let blocked;
   await execute({ params: { operation: 'start', identity, id: result.structuredContent.id,
     revision: result.structuredContent.revision },
   client: { connect: { role: 'operator', scopes: ['operator.write'] } }, hasCurrentClientAuthority: () => true,
   respond(ok, payload, error) { blocked = { ok, payload, error }; } });
   assert.equal(blocked.ok, false);
-  assert.equal(blocked.error.message, 'call-approval-receipt-required');
+  assert.equal(blocked.error.message, 'call-report-binding-unavailable');
   assert.equal(f.initiations(), 0);
   const unrelated = factory({ agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: 'other',
     assertInvocationCurrent() {} });
@@ -647,7 +648,14 @@ test('Frost widget starts with NEXUS as call owner while the NEXUS tool cannot s
   await assert.rejects(tool.execute('fixture-extra', { operation: 'snapshot', request }), /only prepare or inspect/);
   assert.equal(f.initiations(), 0);
   assert.ok(!calls.includes('voicecall.initiate'));
-  config.plugins.entries['voice-call'].config.agentId = 'nexus';
+  await execute({ params: { operation: 'start', identity, id: result.structuredContent.id,
+    revision: result.structuredContent.revision, approvalClaim: { origin: { kind: 'calls-widget' } } },
+  client: { connect: { role: 'operator', scopes: ['operator.write'] } }, hasCurrentClientAuthority: () => true,
+  respond(ok, payload, error) { blocked = { ok, payload, error }; } });
+  assert.equal(blocked.error.message, 'call-report-binding-unavailable');
+  assert.equal(f.initiations(), 0, 'a direct Gateway request cannot bypass the report-generation hold');
+  config.plugins.entries['voice-call'].config.agentId = 'frost';
+  fixtureOptions.callOwner = 'frost';
   await getReadiness({ respond(ok, result) { assert.equal(ok, true); readiness = result; } });
   assert.equal(readiness.ready, true);
   const conversationId = randomUUID();
@@ -1106,6 +1114,7 @@ test('both Frost entry points load versioned Calls styles and the native compani
     assert.match(source, /frost-calls.css\?v=\d+/); assert.match(source, /Frost.js\?v=\d+/);
   }
   const template = JSON.parse(fs.readFileSync(path.join(root, 'config/frost-calls.patch.json')));
+  assert.equal(template.plugins.entries['voice-call'].config.agentId, 'nexus');
   assert.equal(template.plugins.entries['voice-call'].config.streaming.enabled, false);
   assert.equal(template.plugins.entries['voice-call'].config.twilio.record, false);
   assert.deepEqual(template.plugins.entries['snfx-calls'].config.allowedNumbers, []);

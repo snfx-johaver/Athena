@@ -67,10 +67,8 @@ export default definePluginEntry({
         'Enable substantive consults with the owning agent tool policy.');
       check('reports', voice.reports?.enabled === true && voice.reports?.includeTranscript === true
         && voice.live?.transcript === true, 'Enable stock reports and live transcript delivery.');
-      check('report-generation', voice.agentId !== 'nexus' || voice.sessionScope === 'per-call'
-        && voice.reports?.enabled === true && voice.reports?.includeTranscript === true
-        && voice.live?.transcript === true,
-      'Use per-call sessions and enable the stock transcript report delivered to the exact requester session.');
+      check('report-generation', voice.agentId !== 'nexus',
+        'NEXUS calling is held until report delivery can be bound to the original requester session generation.');
       check('outbound', voice.outbound?.defaultMode === 'conversation', 'Use outbound conversation mode.');
       check('inbound', voice.inboundPolicy === 'allowlist', 'Use an inbound allowlist; leave it empty unless callbacks are authorized.');
       check('recording', voice.twilio?.record !== true, 'Raw audio recording must remain disabled for this integration.');
@@ -294,6 +292,9 @@ export default definePluginEntry({
           'carrierVerifiedEnded', 'records', 'confirmLocalRemoval', 'approvalClaim'].includes(key))
             || !['prepare', 'start', 'snapshot', 'detail', 'end', 'steer', 'reconcile', 'remove-local'].includes(params.operation)) {
           requests.fail('invalid-call-operation', 'Choose a supported call operation.');
+        }
+        if (params.operation === 'start' && voiceConfig().agentId === 'nexus') {
+          requests.fail('call-report-binding-unavailable', 'NEXUS calls are held until exact requester-generation delivery is supported.', 409);
         }
         if (params.operation === 'start' && (!params.approvalClaim || typeof params.approvalClaim !== 'object'
             || Array.isArray(params.approvalClaim) || params.approvalClaim.origin?.kind !== 'calls-widget')) {
