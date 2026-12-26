@@ -56,7 +56,132 @@ class FakeSocket extends EventEmitter {
   }
 }
 
+async function testVoiceControllerReconnect() {
+  const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '')
+    .replace(/^export /gm, '');
+  const storage = new Map();
+  const completed = [];
+  const messages = [];
+  const frames = [];
+  const reads = [];
+  const taskId = '00000000-0000-4000-8000-000000000888';
+  let admissions = 0;
+  let syntheses = 0;
+  let resolveTask;
+  const terminal = new Promise(resolve => { resolveTask = resolve; });
+  let status = 'running';
+  class ConnectedWebSocket {
+    static OPEN = 1;
+    constructor() {
+      this.readyState = 0;
+      this.server = createOpenclawRealtimeSession({
+        clientWs: {
+          get readyState() { return this.socket.readyState; },
+          socket: this,
+          send: value => {
+            frames.push(JSON.parse(value));
+            if (this.readyState === 1 && this.onmessage) this.onmessage({ data: value });
+          },
+        },
+        createWhisperSocket: () => new FakeSocket(),
+        runAgentTurn: async request => {
+          if (request.taskId) {
+            reads.push(request.taskId);
+            assert.equal(status, 'running', 'reconnect occurs while the task is pending');
+          } else {
+            admissions++;
+          }
+          return {
+            ok: true, text: 'Working on it.', taskId,
+            backgroundContinuation: terminal,
+          };
+        },
+        synthesize: () => { syntheses++; throw new Error('Unexpected audio'); },
+        logger: { warn() {}, error() {} },
+      });
+      ConnectedWebSocket.instances.push(this);
+    }
+    open() { this.readyState = 1; this.onopen(); }
+    send(value) { this.server.handleMessage(value); }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      this.server.close();
+      if (this.onclose) this.onclose();
+    }
+  }
+  ConnectedWebSocket.instances = [];
+  const context = {
+    VOICE_CONFIG: {}, WakeWordDetector: class {}, PreListener: class {},
+    PRE_LISTENER_STATES: {}, WebSocket: ConnectedWebSocket,
+    localStorage: {
+      getItem: key => storage.get(key) || null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key),
+    },
+    fetch: async () => { throw new Error('Unexpected fetch'); },
+    window: { location: { protocol: 'https:', host: 'fixture.invalid' }, dispatchEvent() {} },
+    console: { log() {}, error() {} }, performance, setTimeout, clearTimeout,
+  };
+  vm.createContext(context);
+  vm.runInContext(`${source}\nglobalThis.TestVoiceController = VoiceController;`, context);
+  const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+  const helpers = frost.slice(frost.indexOf('let _currentAssistantMsg = null;'),
+    frost.indexOf('\nasync function setupVoice()'));
+  const callbacks = frost.slice(frost.indexOf('    onResponse: (textDelta) => {'),
+    frost.indexOf('    onInterrupted: (event) => {'));
+  assert(helpers.startsWith('let _currentAssistantMsg') && callbacks.includes('onResponseComplete:'),
+    'actual Frost rendering helpers and callbacks are available');
+  const makeElement = () => ({
+    children: [], textContent: '',
+    appendChild(child) { this.children.push(child); },
+    querySelector(selector) {
+      return selector === '.frost-msg-content'
+        ? this.children.find(child => child.className === 'frost-msg-content') || null : null;
+    },
+    contains(child) { return this.children.includes(child); },
+  });
+  const messageList = makeElement();
+  messageList.children = messages;
+  context.document = { createElement: makeElement };
+  context.panel = { querySelector: selector => selector === '.frost-messages' ? messageList : null };
+  context.window._frostPersistChatMessage = (_role, text) => completed.push(text);
+  context.VOICE_CONFIG.OPENCLAW_BROWSER_TALK = true;
+  vm.runInContext(`${helpers}\nlet voiceHistoryClearGeneration = 0;\n`
+    + `globalThis.frostCallbacks = {${callbacks}};`, context);
+  const Controller = context.TestVoiceController;
+  Controller.prototype._loadAcknowledgementClips = async () => {};
+  const controller = new Controller({ REALTIME_ENDPOINT: '/realtime', REALTIME_MODEL: 'fixture' },
+    context.frostCallbacks);
+  controller._startRealtimeMic = () => {};
+  await controller.startRealtimeSession();
+  const first = ConnectedWebSocket.instances[0];
+  first.open();
+  first.send(JSON.stringify({ type: 'input_text', text: 'A long text turn', language: 'en' }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(storage.get('snfx-talk-text-task'), taskId, 'real controller saves admitted ID');
+  first.close();
+  await controller.startRealtimeSession();
+  const second = ConnectedWebSocket.instances[1];
+  second.open();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepStrictEqual(reads, [taskId], 'real controller reconnects to the same pending task');
+  status = 'completed';
+  resolveTask({ ok: true, text: 'The final answer.', taskId });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepStrictEqual(completed, ['The final answer.'], 'Frost persists the final answer once');
+  assert.equal(messages.map(message => message.children.map(child => child.textContent).join('')).join('')
+    .split('The final answer.').length - 1, 1, 'Frost renders the final answer once in the original panel');
+  assert.equal(storage.has('snfx-talk-text-task'), false, 'completed task is cleared after delivery');
+  assert.equal(admissions, 1, 'reconnect never starts another run');
+  assert.equal(syntheses, 0);
+  assert(!frames.some(frame => frame.type.startsWith('response.audio')), 'text-only turn emits no audio');
+  second.close();
+}
+
 async function main() {
+  await testVoiceControllerReconnect();
   assert.strictEqual(parseTranscript('{"text":" hello  world "}'), 'hello  world');
   assert.strictEqual(parseTranscript('plain text'), 'plain text');
   assert.strictEqual(parseTranscript('{broken'), '');
@@ -206,6 +331,22 @@ async function main() {
   assert(durableTaskReads >= 1, 'reconnect polls the same task ID');
   assert.equal(reconnectFrames.some(frame => typeof frame.type === 'string'
     && frame.type.startsWith('response.audio')), false);
+
+  const failedClient = new FakeSocket();
+  failedClient.readyState = 1;
+  const failedSession = createOpenclawRealtimeSession({
+    clientWs: failedClient,
+    createWhisperSocket: () => new FakeSocket(),
+    runAgentTurn: async request => ({ ok: false, taskId: request.taskId, reason: 'talk_task_failed' }),
+    synthesize: () => { throw new Error('Failure must not synthesize audio'); },
+    logger: { warn() {}, error() {} },
+  });
+  failedSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  await failedSession.recoverTextTask(durableTask.id);
+  const failedFrames = failedClient.sent.map(value => JSON.parse(value));
+  assert(failedFrames.some(frame => frame.type === 'error'
+    && frame.error.code === 'text_task_recovery_failed'));
+  assert(!failedFrames.some(frame => frame.status === 'running'), 'failed tasks are not reported as running');
 
   const recoveredClient = new FakeSocket();
   recoveredClient.readyState = 1;
@@ -584,7 +725,6 @@ async function main() {
   assert.match(voice, /case 'response\.text\.delta':/);
   assert.match(voice, /case 'response\.text\.done':/);
   assert.match(voice, /snfx-talk-text-task/);
-  assert.match(voice, /\/api\/frost\/tasks\/\$\{encodeURIComponent\(pendingTextTaskId\)\}/);
   assert.match(voice, /task\.recover/);
   assert.match(voice, /frost:delivery_timing/);
 
