@@ -325,7 +325,7 @@ async function main() {
   assert.ok(realtimeStart > 0 && realtimeEnd > realtimeStart);
   for (const talkAgentId of ['frost']) {
     const realtime = vm.runInNewContext('({' + serverSource.slice(realtimeStart, realtimeEnd) + '})', {
-      crypto, dialogue: [], sessionId: 'realtime-logical', talkAgentId, process: { env: {} },
+      crypto, performance, dialogue: [], sessionId: 'realtime-logical', talkAgentId, process: { env: {} },
       classifyTurn,
       handleFastPath: async () => null,
       parseIntent: require('../lib/householdFastPath').parseIntent,
