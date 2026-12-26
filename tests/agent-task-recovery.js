@@ -1010,7 +1010,8 @@ async function main() {
     assert(doChat.startsWith('  async _doChat'));
     const voiceFailure = voiceSource.match(/function voiceChatFailureMessage\(err\) \{[\s\S]*?\n\}/);
     assert(voiceFailure);
-    async function routingFailureControl(mutate = source => source) {
+    async function routingFailureControl(mutate = source => source, turn = 'Tell me in 3 sentences what a rainbow is',
+      previousTurn, expected = /request routing.*nothing was executed/i) {
       let answerRequests = 0;
       let followed = 0;
       let finished = 0;
@@ -1019,13 +1020,15 @@ async function main() {
         window: {
           FrostSourcePolicy: { sourceRequestPolicy: () => ({ publicOnly: false }) },
           SNFXChatFailure: require('../public/js/chat-failure'),
+          SNFXResponseLanguage: require('../public/js/response-language'),
         },
         AbortController, console: { error() {} }, recordVoiceActivity() {},
       };
       const method = vm.runInNewContext(voiceFailure[0] + '\n({' + mutate(doChat) + '})._doChat', context);
       const pending = { interrupted: false, finish() { finished++; } };
       const voice = {
-        config: {}, beginPendingModelTurn() { this._pendingModelTurn = pending; return pending; },
+        config: {}, chatHistory: previousTurn ? [{ role: 'user', content: previousTurn }] : [],
+        beginPendingModelTurn() { this._pendingModelTurn = pending; return pending; },
         tryWidgetTask: () => null, tryBrowserTask: () => null, tryAgentTask: () => null,
         resolveTurnRoute: async () => ({ route: 'routing-error', status: 503, reason: 'invalid_intent_classification' }),
         _fetchWithRetry() { answerRequests++; throw new Error('answer must not be requested'); },
@@ -1034,16 +1037,18 @@ async function main() {
         _continueConversation(delay, usable) { assert.equal(delay, 400); assert.equal(usable, false); followed++; return true; },
         onError(message) { errors.push(message); },
       };
-      await method.call(voice, 'Tell me in 3 sentences what a rainbow is');
+      await method.call(voice, turn);
       assert.equal(answerRequests, 0);
       assert.equal(errors.length, 1);
-      assert.match(errors[0], /request routing.*nothing was executed/i);
+      assert.match(errors[0], expected);
       assert.doesNotMatch(errors[0], /model service|OpenClaw/);
       assert.equal(voice.isProcessing, false);
       assert.equal(followed, 1);
       assert.equal(finished, 1);
     }
     await routingFailureControl();
+    await routingFailureControl(source => source, 'Okay.', 'Is het licht aan in mijn kantoor?',
+      /routering.*niets uitgevoerd/i);
     await assert.rejects(routingFailureControl(source => source.replace("error.stage = 'routing';", '')),
       /request routing/, 'planted missing stage must reproduce the model-service misattribution');
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');

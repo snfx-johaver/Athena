@@ -52,7 +52,49 @@
   // another provider below" names a control that is not on screen during a
   // spoken turn, and telling someone to click something they cannot see is its
   // own small dishonesty. If that ever stops being true, delete the flag.
-  function chatFailureMessage(status, reason, provider, spoken, detail, stage) {
+  function chatFailureMessage(status, reason, provider, spoken, detail, stage, language) {
+    if (arguments.length >= 7 && language !== 'en' && language !== 'nl') return '⚠';
+    if (language === 'nl') {
+      if (status === 401 || status === 403) return 'Je sessie is verlopen. Meld je opnieuw aan.';
+      if (stage === 'routing') {
+        var classificationNl = reason === 'invalid_intent_classification'
+          ? 'kon dit verzoek niet veilig classificeren'
+          : reason === 'routing_timeout' ? 'duurde te lang' : 'is niet beschikbaar';
+        return 'De routering ' + classificationNl + '. Er is geen antwoord aangevraagd en niets uitgevoerd.';
+      }
+      var serviceNl = provider ? providerProse(provider) : 'De geselecteerde modelservice';
+      if (reason === 'empty_response') return serviceNl + ' gaf een leeg antwoord.';
+      if (reason === 'incomplete_stream') return serviceNl + ' brak het antwoord voortijdig af.';
+      if ('context_overflow' === reason) {
+        return serviceNl + ' kon het verzoek en de vereiste instructies niet verwerken. Probeer een korter verzoek.';
+      }
+      if (reason === 'tool_timeout') return 'Het hulpmiddel heeft niet op tijd geantwoord.';
+      if (reason === 'synthesis_timeout') return 'De spraakgeneratie heeft niet op tijd geantwoord.';
+      if (['timeout', 'model_timeout', 'tool_timeout', 'synthesis_timeout'].indexOf(reason) !== -1) {
+        return serviceNl + ' heeft niet op tijd geantwoord.';
+      }
+      if (reason === 'upstream_error' || reason === 'malformed_stream') {
+        return serviceNl + ' gaf een antwoord dat niet kon worden voltooid.';
+      }
+      if (status === 424 && reason === 'not_configured' && provider) {
+        return serviceNl + ' is niet ingesteld. Controleer de instellingen.';
+      }
+      if (status === 424 && reason === 'model_not_configured') {
+        return 'Er is geen lokaal chatmodel ingesteld. Kies een beschikbaar model in de instellingen.';
+      }
+      if (status === 424 && reason === 'model_unavailable') {
+        return 'Het ingestelde lokale chatmodel is niet beschikbaar. Controleer de instellingen.';
+      }
+      if (status === 424 && provider) return serviceNl + ' is momenteel niet bereikbaar (fout 424).';
+      if (status === 502 || status === 503 || status === 504) {
+        return serviceNl + ' kon het verzoek niet voltooien (fout ' + status + ').';
+      }
+      if (status) return 'Het chatverzoek is mislukt (fout ' + status + ').';
+      if (typeof reason === 'string' && /^[a-z0-9_]{3,64}$/.test(reason)) {
+        return serviceNl + ' kon het verzoek niet voltooien.';
+      }
+      return 'De server is niet bereikbaar. Controleer je verbinding.';
+    }
     if (status === 401 || status === 403) {
       return spoken
         ? 'Your session expired. Sign in again to keep talking.'
@@ -78,7 +120,9 @@
         + 'within the selected model context window. Try a shorter request; if the problem '
         + 'persists, ask an administrator to review the runtime guidance.';
     }
-    var timedOut = ['timeout', 'model_timeout', 'tool_timeout', 'synthesis_timeout'].indexOf(reason) !== -1;
+    if (reason === 'tool_timeout') return 'The tool did not respond in time.';
+    if (reason === 'synthesis_timeout') return 'Speech synthesis did not respond in time.';
+    var timedOut = ['timeout', 'model_timeout'].indexOf(reason) !== -1;
     if (timedOut || reason === 'upstream_error' || reason === 'malformed_stream') {
       const service = provider ? providerProse(provider) : 'The selected model service';
       return 'Sorry, ' + service + (timedOut

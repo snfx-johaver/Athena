@@ -773,8 +773,9 @@
   <script src="/utils/writingAssistant.js?v=4"></script>
   <script src="/utils/modalFocus.js?v=1"></script>
   <script src="/utils/siteTime.js?v=1"></script>
-  <!-- Must precede app.js: app.js reads window.SNFXChatFailure at IIFE time -->
-  <script src="/js/chat-failure.js?v=11"></script>
+  <!-- Must precede app.js and the voice controller. -->
+  <script src="/js/response-language.js?v=1"></script>
+  <script src="/js/chat-failure.js?v=12"></script>
   <script src="/js/chat-history-state.js?v=7"></script>
   <script src="/js/agent-task-recovery.js?v=19"></script>
   <script src="/js/mcp-preference.js?v=1"></script>

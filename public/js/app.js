@@ -14092,7 +14092,13 @@
       // to live here, which is precisely why voice had one sentence for every
       // failure while text had six.
       function chatFailureMessage(status, reason, provider, detail) {
-        return window.SNFXChatFailure.chatFailureMessage(status, reason, provider, false, detail);
+        var ownerTurns = chatHistory.filter(function(message) {
+          return message && message.role === 'user' && !message.searchContext;
+        });
+        var resolver = window.SNFXResponseLanguage;
+        var language = resolver
+          ? resolver.resolveResponseLanguage(ownerTurns.at(-1)?.content, ownerTurns.at(-2)?.content) : null;
+        return window.SNFXChatFailure.chatFailureMessage(status, reason, provider, false, detail, undefined, language);
       }
       // The activity rail's data source.
       //

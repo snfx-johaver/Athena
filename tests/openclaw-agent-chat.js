@@ -6,6 +6,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
 const express = require('express');
 const compression = require('compression');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
@@ -4766,6 +4767,46 @@ async function httpTurnFixture(options = {}) {
       prompt: 'Is het licht aan in mijn kantoor?',
       result: { ok: true, text: 'The lights are on.' },
     });
+
+    await check('chat failure renderers use the current turn language and previous owner turn fallback', async () => {
+      const root = path.join(__dirname, '..');
+      const browser = { window: {} };
+      vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/response-language.js'), 'utf8'), browser);
+      vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/chat-failure.js'), 'utf8'), browser);
+      const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
+      const match = app.match(/function chatFailureMessage\(status, reason, provider, detail\) \{[\s\S]*?\n      \}/);
+      assert.ok(match, 'actual chat failure wrapper must be available');
+      browser.chatHistory = [
+        { role: 'user', content: 'Are the lights on in my office?' },
+        { role: 'assistant', content: 'Yes.' },
+        { role: 'user', content: 'Is het licht aan in mijn kantoor?' },
+      ];
+      const render = vm.runInNewContext(`(${match[0]})`, browser);
+      assert.match(render(504, 'model_timeout', 'openclaw'), /niet op tijd/);
+      browser.chatHistory.push({ role: 'user', content: 'Okay.' });
+      assert.match(render(undefined, 'tool_timeout', 'openclaw'), /hulpmiddel.*niet op tijd/);
+      browser.chatHistory.push({ role: 'user', content: 'Are the lights on in my office?' });
+      assert.match(render(undefined, 'tool_timeout', 'openclaw'), /tool did not respond/);
+      browser.chatHistory = [{ role: 'user', content: 'Okay.' }];
+      assert.equal(render(503, null, 'openclaw'), '⚠');
+
+      const failures = [
+        [401, undefined], [503, 'invalid_intent_classification', 'routing'], [undefined, 'empty_response'],
+        [undefined, 'incomplete_stream'], [undefined, 'context_overflow'], [undefined, 'model_timeout'],
+        [undefined, 'tool_timeout'], [undefined, 'synthesis_timeout'], [undefined, 'malformed_stream'],
+        [424, 'not_configured'], [424, 'model_not_configured'], [424, 'model_unavailable'],
+        [502, undefined], [418, undefined], [undefined, 'unknown_failure'], [undefined, undefined],
+      ];
+      for (const [status, reason, stage] of failures) {
+        for (const language of ['en', 'nl']) {
+          const text = browser.window.SNFXChatFailure.chatFailureMessage(
+            status, reason, 'openclaw', false, undefined, stage, language);
+          assert.notEqual(validateResponseLanguage(text, language).status, 'bilingual', text);
+          assert.notEqual(validateResponseLanguage(text, language).status, 'mismatch', text);
+        }
+      }
+      assert.equal(browser.window.SNFXResponseLanguage.resolveResponseLanguage('Okay.', 'Is het licht aan?'), 'nl');
+    });
     assert.match(suppressed.output, /Ik kon niet bevestigen/);
     assert.doesNotMatch(suppressed.output, /The lights are on/);
     assert.match(suppressed.output, /"terminalOutcome":"failed"/);
@@ -5128,7 +5169,9 @@ async function httpTurnFixture(options = {}) {
         assert.strictEqual(error.provider, 'openclaw');
         assert.strictEqual(error.status, 424);
         if (reason.endsWith('_timeout')) {
-          assert.match(chatFailureMessage(error.status, error.reason, error.provider), /OpenClaw timed out/);
+          const expected = reason === 'model_timeout' ? /OpenClaw timed out/
+            : reason === 'tool_timeout' ? /tool did not respond/ : /Speech synthesis did not respond/;
+          assert.match(chatFailureMessage(error.status, error.reason, error.provider), expected);
         }
         return true;
       });

@@ -375,9 +375,10 @@ const TTS_TIMEOUT_MS = 120000;
 // the error.
 function voiceChatFailureMessage(err) {
   const shared = (typeof window !== 'undefined' && window.SNFXChatFailure) || null;
-  if (!shared) return 'Sorry, the chat request failed.';
+  if (!shared) return '⚠';
   return shared.chatFailureMessage(
-    err && err.status, err && err.reason, err && err.provider, true, err && err.detail, err && err.stage);
+    err && err.status, err && err.reason, err && err.provider, true, err && err.detail, err && err.stage,
+    arguments.length > 1 ? arguments[1] : null);
 }
 
 /**
@@ -3305,7 +3306,10 @@ export class VoiceController {
         if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
         console.error('[Frost] Voice response failed:', error);
         recordVoiceActivity('model', 'Voice response', 'failed', null, false);
-        this.onError(voiceChatFailureMessage(error));
+        const resolver = typeof window !== 'undefined' && window.SNFXResponseLanguage;
+        const previous = [...(this.chatHistory || [])].reverse().find(message => message.role === 'user');
+        const language = resolver ? resolver.resolveResponseLanguage(transcript, previous?.content) : null;
+        this.onError(voiceChatFailureMessage(error, language));
         this._setState('isProcessing', false);
         this.resumeListening();
       }
@@ -3316,6 +3320,9 @@ export class VoiceController {
 
   async _doChat(userText) {
     const timing = this._voiceTiming;
+    const resolver = typeof window !== 'undefined' && window.SNFXResponseLanguage;
+    const previous = [...(this.chatHistory || [])].reverse().find(message => message.role === 'user');
+    const responseLanguage = resolver ? resolver.resolveResponseLanguage(userText, previous?.content) : null;
     if (this._pendingModelTurn) this._interruptHttpSpeech();
     const chatStarted = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let activityLabel = this.config.CHAT_MODEL;
@@ -3624,7 +3631,7 @@ export class VoiceController {
         false,
       );
       if (speech) speech.stop();
-      this.onError(voiceChatFailureMessage(err));
+      this.onError(voiceChatFailureMessage(err, responseLanguage));
       this._setStates({
         isProcessing: false,
         isStreaming: false,

@@ -1853,7 +1853,7 @@ snfx-online/
     postOrder.js              Blog post read order & move-one-step arithmetic
     proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
     publicPayloadGuard.js     Strips private-network addresses from public responses
-    responseLanguage.js       Per-turn EN/NL detection, response validation and localized failure templates
+    responseLanguage.js       Per-turn EN/NL response validation and localized failure templates
     searxngSearch.js          The one bounded path to SearXNG: an AbortController deadline
                               that stays armed across the BODY read, caps on result count
                               and per-result content, and a timeout that is reported as a
@@ -1962,6 +1962,7 @@ snfx-online/
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
       chat-history-state.js   Durable conversation resume and model-history reconstruction
+      response-language.js    Shared per-turn EN/NL language detection for server and browser
       native-execution-details.js Collapsed, silent, lazy OpenClaw activity disclosure
       embedding-status.js     Truthful indexed/total RAG status presentation
       admin.js                Admin panel logic
