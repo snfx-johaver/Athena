@@ -145,8 +145,8 @@ function group(summary, stage, category = 'home-state') {
   }
   const uninstrumented = report.split('\n')
     .find(line => line.startsWith('Uninstrumented boundaries:'));
-  assert.match(uninstrumented, /delegation acceptance to child completion/);
-  assert.match(uninstrumented, /client rendering\/playback/);
+  assert.match(uninstrumented, /true delegated-child execution\/completion/);
+  assert.match(uninstrumented, /client receipt\/render\/playback/);
   for (const measured of ['request to route', 'route to model start', 'delegation start to acceptance',
     'child completion to parent final']) {
     assert.equal(uninstrumented.includes(measured), false, `${measured} should not be listed as uninstrumented`);
@@ -182,7 +182,7 @@ function group(summary, stage, category = 'home-state') {
   assert.equal(summary.counters.ambiguousEvents, 0);
   const uninstrumented = renderReport(summary).split('\n')
     .find(line => line.startsWith('Uninstrumented boundaries:'));
-  assert.match(uninstrumented, /client rendering\/playback/);
+  assert.match(uninstrumented, /client receipt\/render\/playback/);
   assert.match(uninstrumented, /Promise resolution, not final-answer delivery/);
 }
 
@@ -312,9 +312,142 @@ function group(summary, stage, category = 'home-state') {
   assert.equal(group(summary, 'talk_delivery_to_audio_response_done').p50Ms, 360);
   const uninstrumented = renderReport(summary).split('\n')
     .find(line => line.startsWith('Uninstrumented boundaries:'));
-  assert.match(uninstrumented, /Talk text-task recovery-to-response completion/);
-  assert.match(uninstrumented, /not evidence of a timeout or failure/);
+  assert.match(uninstrumented, /true delegated-child execution\/completion/);
+  assert.match(uninstrumented, /not joined to the original Talk input/);
   assert.match(uninstrumented, /Promise resolution, not final-answer delivery/);
+}
+
+{
+  const recoveryTurn = '2fc40f56-592a-4f36-a1ed-5f519f76b030';
+  const summary = collect([
+    frost('talk_recovery_terminal', {
+      turn: recoveryTurn,
+      attemptId: 'recovery-one',
+      boundaryKind: 'talk_recovery_pending',
+      status: 'pending',
+      elapsedMs: 35,
+      ingress: 'talk',
+      language: 'nl',
+      censored: false,
+    }),
+    frost('talk_recovery_terminal', {
+      turn: recoveryTurn,
+      attemptId: 'recovery-one',
+      boundaryKind: 'talk_recovery_response_done_send',
+      status: 'delivered',
+      elapsedMs: 500,
+      ingress: 'talk',
+      language: 'nl',
+      censored: false,
+    }),
+    frost('talk_recovery_terminal', {
+      turn: 'ea44886a-c561-4a18-9b11-bbad821f04d3',
+      attemptId: 'recovery-two',
+      boundaryKind: 'talk_recovery_abandoned',
+      status: 'unknown',
+      elapsedMs: 700,
+      ingress: 'talk',
+      language: 'nl',
+      censored: true,
+    }),
+    frost('talk_recovery_terminal', {
+      turn: '9931da94-7036-492c-86d7-bc7236f19164',
+      attemptId: 'recovery-three',
+      boundaryKind: 'talk_recovery_error_send',
+      status: 'failed',
+      elapsedMs: 300,
+      ingress: 'talk',
+      language: 'nl',
+      censored: false,
+    }),
+    frost('talk_turn_failed', {
+      turn: '2a66f34e-3b03-43c7-8bc1-eab852e97d30',
+      boundaryKind: 'talk_text_error_send',
+      status: 'failed',
+      elapsedMs: 650,
+      ingress: 'talk',
+      language: 'en',
+      censored: false,
+    }),
+    frost('talk_turn_failed', {
+      turn: '771e5c32-17d7-417e-9c2c-2ded0cbb8956',
+      boundaryKind: 'talk_audio_abandoned',
+      status: 'unknown',
+      elapsedMs: 900,
+      ingress: 'talk',
+      language: 'en',
+      censored: true,
+    }),
+    frost('talk_turn_failed', {
+      turn: '4c16f417-7e6a-41f9-a67f-93c556249d46',
+      boundaryKind: 'talk_audio_error_send',
+      status: 'failed',
+      elapsedMs: 750,
+      ingress: 'talk',
+      language: 'en',
+      censored: false,
+    }),
+    frost('talk_turn_failed', {
+      turn: '556abf43-58c9-46df-aac4-0d538937a78e',
+      boundaryKind: 'talk_text_abandoned',
+      status: 'unknown',
+      elapsedMs: 800,
+      ingress: 'talk',
+      language: 'en',
+      censored: true,
+    }),
+    frost('delegation_result', {
+      category: 'delegation',
+      callId: 'spawn-call',
+      tool: 'sessions_spawn',
+      status: 'accepted',
+      elapsedMs: 120,
+    }),
+    frost('delegation_child_completion_observed', {
+      category: 'delegation',
+      callId: 'spawn-call',
+      tool: 'sessions_spawn',
+      status: 'observed',
+      boundaryKind: 'native_child_completion_observed_in_settled_continuation',
+      elapsedMs: 470,
+      censored: false,
+    }),
+  ]);
+  assert.equal(group(summary, 'talk_recovery_to_pending').p50Ms, 35);
+  assert.equal(group(summary, 'talk_recovery_to_response_done_send').p50Ms, 500);
+  const abandonedRecovery = group(summary, 'talk_recovery_to_abandoned');
+  assert.equal(abandonedRecovery.censoredN, 1);
+  assert.equal(abandonedRecovery.p50Ms, null);
+  assert.deepEqual(abandonedRecovery.censorBounds, [[700, 1]]);
+  assert.equal(group(summary, 'talk_text_turn_to_error_send').failedN, 1);
+  assert.equal(group(summary, 'talk_recovery_to_error_send').failedN, 1);
+  assert.equal(group(summary, 'talk_audio_turn_to_error_send').failedN, 1);
+  assert.deepEqual(
+    group(summary, 'talk_text_turn_to_abandoned').censorBounds,
+    [[800, 1]],
+  );
+  const abandonedTalk = group(summary, 'talk_audio_turn_to_abandoned');
+  assert.equal(abandonedTalk.censoredN, 1);
+  assert.deepEqual(abandonedTalk.censorBounds, [[900, 1]]);
+  assert.equal(group(summary, 'delegation_acceptance_to_continuation_observed_upper_bound', 'delegation').p50Ms, 470);
+  assert.equal(summary.counters.ambiguousEvents, 0);
+  const report = renderReport(summary);
+  for (const secret of ['recovery-one', 'recovery-two', 'spawn-call']) {
+    assert.equal(report.includes(secret), false, `report must omit ${secret}`);
+  }
+}
+
+{
+  const summary = collect([
+    frost('turn_metadata'),
+    frost('talk_recovery_terminal', {
+      status: 'delivered',
+      boundaryKind: 'talk_recovery_response_done_send',
+      elapsedMs: 20,
+      censored: false,
+    }),
+  ]);
+  assert.equal(summary.counters.invalidRecords, 1);
 }
 
 {

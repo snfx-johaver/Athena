@@ -78,6 +78,12 @@ For existing timing logs, pipe input to node scripts/aggregate-turn-timing.cjs.
 It emits aggregate Markdown only; raw log lines, turn IDs and tool call IDs are
 not written or printed. Missing timing fields and explicit timeout bounds remain
 separate from completed-observation percentiles.
+Talk recovery and failed-turn events report server-side send/abandon intervals;
+unknown abandoned intervals are right-censored lower bounds, not completed
+observations. Recovery uses an independent turn and cannot be joined to its
+original Talk input. Delegation continuation-observation timing is an upper
+bound from spawn acceptance to observed requester continuation, not child
+execution or completion.
 The report includes routing, model, tool, delegation and final-pass stages when
 their timing fields are available; boundaries without emitted measurements stay
 explicitly uninstrumented rather than receiving inferred durations.
@@ -92,8 +98,9 @@ The browser-only `frost:delivery_timing` Talk event is not ingested by this log
 collector and is excluded from its aggregates; server-side boundaries do not prove
 client rendering or audio playback.
 At the current Talk sender/recovery source revision, text-task recovery and failed
-or cancelled Talk paths do not emit `talk_answer_delivered`; missing records are
-therefore not evidence that a turn timed out or failed.
+or cancelled Talk paths emit separate `talk_recovery_terminal` or
+`talk_turn_failed` events rather than `talk_answer_delivered`; missing records
+are therefore not evidence that a turn timed out or failed.
 Fast CI runs the workflow/enrollment, offline-denial and deadline controls.
 The complete test:ci-controls command (including duplicate lint/syntax/secrets
 fixtures and cross-spawn contracts) stays enrolled in full Regression.
