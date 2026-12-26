@@ -10812,6 +10812,7 @@ initData().then(async () => {
         runAgentTurn: async (turn) => {
           const routeTimingStartedAt = Date.now();
           const runId = crypto.randomUUID();
+          const routeTimingTurnId = turn.timingTurnId || crypto.randomUUID();
           const text = turn.messages?.at(-1)?.content;
           const currentOwnerTurn = [...(turn.messages || [])].reverse()
             .find(message => message?.role === 'user')?.content || text;
@@ -10832,9 +10833,20 @@ initData().then(async () => {
           const turnRoute = classifyTurn(text);
           const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
             ? greetingTemplate(turn.messages[0].content, responseLanguage) : null;
+          const fastPathStartedAt = performance.now();
           let fastReply = greeting ? { text: greeting }
             : await handleFastPath(turnRoute, text,
               { signal: turn.signal, language: responseLanguage, waitForRefresh: true });
+          if (!greeting && turnRoute.reason === 'calendar-read' && fastReply?.text) {
+            console.log('[Frost] latency', JSON.stringify({
+              clock: 'server', unit: 'ms', appVersion: pkg.version, turn: routeTimingTurnId,
+              event: 'calendar_fast_path', category: 'calendar', ingress: 'talk',
+              language: responseLanguage === 'en' || responseLanguage === 'nl' ? responseLanguage : 'unknown',
+              elapsedMs: Math.max(0, Math.round(performance.now() - fastPathStartedAt)),
+              cacheStatus: ['hit', 'miss', 'unavailable'].includes(fastReply.cacheStatus)
+                ? fastReply.cacheStatus : 'unknown',
+            }));
+          }
           const homeIntent = !turn.taskId && !fastReply?.text ? parseIntent(text) : null;
           if (homeIntent?.kind !== 'calendar' && homeIntent?.action === 'state') {
             fastReply = await householdFastPath(text, { signal: turn.signal, language: responseLanguage });
@@ -10846,7 +10858,7 @@ initData().then(async () => {
             agentId: routedAgentId,
           }));
           console.log('[Frost] latency', JSON.stringify({
-            clock: 'server', unit: 'ms', appVersion: pkg.version, turn: runId,
+            clock: 'server', unit: 'ms', appVersion: pkg.version, turn: routeTimingTurnId,
             event: 'turn_route_stage', ingress: 'talk',
             requestToRouteMs: Math.max(0, Date.now() - routeTimingStartedAt),
             category: homeIntent?.action === 'state' && fastReply?.text ? 'home-state'

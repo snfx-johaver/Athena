@@ -391,6 +391,19 @@ function memoryRepository() {
     const service = createAgentFabric({ repository, adapters, readConversation: async () => ({ mode: 'agent' }) });
     service.setDispatcher({ enqueue: async () => {}, cancel: async () => true });
     const conversationId = crypto.randomUUID();
+    const timingLines = [];
+    async function executeWithTiming(taskId) {
+      const originalLog = console.log;
+      console.log = (...args) => {
+        if (args[0] === '[Frost] latency') timingLines.push(args[1]);
+        else originalLog(...args);
+      };
+      try {
+        return await service.executeTask(taskId);
+      } finally {
+        console.log = originalLog;
+      }
+    }
     const created = await service.createTask({
       mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
       objective: 'What is on my calendar today?', conversationId, turnId: crypto.randomUUID(),
@@ -403,7 +416,7 @@ function memoryRepository() {
         if (event.metadata.holding) notice();
       }
     });
-    const execution = service.executeTask(created.task.id);
+    const execution = executeWithTiming(created.task.id);
     await holding;
     assert.equal((await service.readTask(created.task.id, 'alice')).status, 'running');
     assert.equal(lookups, 1);
@@ -419,6 +432,28 @@ function memoryRepository() {
       [created.task.repository_context.nativeAgent.runId, false, 'Today: 1 event.']]);
     assert.equal(lookups, 1);
     assert.equal(modelCalls, 0);
+    const warm = await service.createTask({
+      mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+      objective: 'What is on my calendar today?', conversationId, turnId: crypto.randomUUID(),
+    }, 'alice');
+    assert.equal(warm.ok, true);
+    await executeWithTiming(warm.task.id);
+    assert.equal((await service.readTask(warm.task.id, 'alice')).status, 'completed');
+    assert.equal(lookups, 1);
+    const calendarTelemetry = timingLines.map(line => JSON.parse(line))
+      .filter(event => event.event === 'calendar_fast_path');
+    assert.deepEqual(calendarTelemetry.map(event => event.cacheStatus), ['miss', 'hit']);
+    for (const event of calendarTelemetry) {
+      assert.equal(event.category, 'calendar');
+      assert.equal(event.ingress, 'chat');
+      assert(Number.isSafeInteger(event.elapsedMs) && event.elapsedMs >= 0);
+      assert.deepEqual(Object.keys(event).sort(), [
+        'appVersion', 'cacheStatus', 'category', 'clock', 'elapsedMs', 'event', 'ingress',
+        'language', 'model', 'turn', 'unit',
+      ].sort());
+    }
+    assert.equal(JSON.stringify(calendarTelemetry).includes('What is on my calendar today?'), false);
+    assert.equal(JSON.stringify(calendarTelemetry).includes('Today: 1 event.'), false);
     try {
       const weather = await service.createTask({
         mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
