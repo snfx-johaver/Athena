@@ -238,6 +238,8 @@ sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
 
 Replace `provider/model` with an explicit model supported by your native
 installation. Missing/invalid `FROST_MODEL` fails before creating state.
+The retired `llama-voice` provider and `qwen3-4b-instruct-2507` model ID are
+rejected before any install state is created.
 `--start` builds the app, pulls the stock Gateway, checks
 native configuration, and waits for database, Redis, Gateway and app health.
 The host prerequisites remain Linux, Node >=26.15.1, Docker Compose v2 and the

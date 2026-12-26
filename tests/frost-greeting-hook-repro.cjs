@@ -1,12 +1,57 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const http = require('node:http');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createConfig } = require('../scripts/repro/greeting-hook/config.cjs');
 const { registerVoiceProfile, greetingPhrase } = require('../integrations/openclaw/snfx-board-publisher/voice-profile.cjs');
 const { greetingTemplate } = require('../lib/frostGreetingTemplate');
 const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
+
+async function assertRetiredRunnerDoesNotConnect() {
+  let requests = 0;
+  const server = http.createServer((request, response) => {
+    requests++;
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end('[]');
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = server.address();
+  const endpoint = `http://127.0.0.1:${port}/v1`;
+  const env = {
+    PATH: process.env.PATH,
+    OPENCLAW_ENTRY: process.execPath,
+    FROST_REPRO_MIND_URL: endpoint,
+    FROST_REPRO_VOICE_URL: endpoint,
+    FROST_REPRO_SLOTS_URL: `http://127.0.0.1:${port}/slots`,
+    ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+  };
+  let stderr = '';
+  const child = spawn(process.execPath,
+    [path.resolve(__dirname, '../scripts/repro/greeting-hook/run.cjs')], {
+      cwd: path.resolve(__dirname, '..'), env, stdio: ['ignore', 'ignore', 'pipe'],
+    });
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  let result;
+  try {
+    result = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+  assert.equal(result.code, 1);
+  assert.equal(result.signal, null);
+  assert.equal(requests, 0, 'retired runner must not contact even a local model-service fixture');
+  assert.match(stderr, /no longer starts a Gateway or contacts model services/);
+}
 
 const config = { plugins: { entries: { 'snfx-board-publisher': { config: { greetingModelRouting: true } } } } };
 const hooks = {};
@@ -85,6 +130,7 @@ assert.throws(() => createConfig({ ...options, scope: 'plugin', modelRequest: tr
 assert.throws(() => createConfig({ ...options, scope: 'plugin', modelRequest: true,
   promptModification: true, port: 18789 }));
 (async () => {
+  await assertRetiredRunnerDoesNotConnect();
   const { default: plugin } = await import(pathToFileURL(path.resolve(
     'scripts/repro/greeting-hook/plugin/index.mjs')));
   let handler;
