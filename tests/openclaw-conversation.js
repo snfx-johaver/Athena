@@ -1070,7 +1070,8 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(nativeReturned.outcome, 'ok');
       assert.equal(nativeReturned.submission, 'terminal');
       const nativeLogs = logs.filter(row => row.event !== 'turn_metadata'
-        && row.event !== 'handover_to_delivery');
+        && row.event !== 'handover_to_delivery'
+        && row.event !== 'holding_to_native_final');
       assert(nativeLogs.every(row => row.clock === 'server' && row.turn === 'reserved-run'
         && row.unit === 'ms' && row.appVersion === require('../package.json').version
         && Number.isFinite(row.elapsedMs) && row.elapsedMs >= 0));
