@@ -371,7 +371,7 @@ async function checkWidgetReceipts() {
       taskId: 'calendar-one', tool: 'calendar.update', args: { eventId: 'event-one', revision: 'r1', title: 'fixture' },
       guardArgs: { accountId: 'account-one', eventId: 'event-one' } };
     const calendarOrigin = { widget: 'calendar', conversationId: '00000000-0000-4000-8000-000000000205', language: null,
-      turnRef: 'a'.repeat(64), reviewHash: 'b'.repeat(64) };
+      turnRef: 'a'.repeat(64), reviewHash: 'b'.repeat(64), execution: true };
     const calendarReceipt = await receipts.issue(request, calendar, calendarOrigin);
     await assert.rejects(effects.beginWithWidgetReceipt({ ...calendar, guardArgs: { ...calendar.guardArgs, eventId: 'event-two' } },
       { request, receipt: calendarReceipt, origin: calendarOrigin }), { code: 'widget-receipt-unavailable' });
@@ -497,6 +497,7 @@ async function checkWidgetCalendarHttpReceipt() {
   let revision = '"revision-one"', editable = true, readCount = 0, existingSummary = 'Fixture', sourceAvailable = true;
   let reviewDetail = 'original participant state';
   let reviewProvider = 'google';
+  let dispatchEnabled = false;
   let historyAvailable = true, historyFails = false, ownerTurn = 'Are the lights on in my office?', previousTurn = null;
   let ownerTurnId = 'turn-one:user';
   const event = { summary: 'Fixture', description: '', location: '',
@@ -527,7 +528,7 @@ async function checkWidgetCalendarHttpReceipt() {
   });
   app.use('/approval', requireAuth, csrf, createAdministratorGuard({
     users: { getByUsername: async name => ({ role: name === 'nonadmin' ? 'viewer' : 'admin' }) },
-  }), createFrostWidgetCalendarApprovalRouter({ service, receipts, enabled: () => true,
+  }), createFrostWidgetCalendarApprovalRouter({ service, receipts, enabled: () => true, dispatchEnabled: () => dispatchEnabled,
     readConversation: async (owner, id, options) => {
       assert.equal(owner, 'owner'); assert.deepEqual(options, { offset: 0 });
       if (historyFails) throw new Error('synthetic history failure');
@@ -593,6 +594,14 @@ async function checkWidgetCalendarHttpReceipt() {
     }
     assert.equal((await post('/review', { ...input, operation: 'delete', event: undefined })).status, 409);
     reviewProvider = 'google';
+    dispatchEnabled = true;
+    const unsupportedExecution = await (await post('/review', input)).json();
+    assert.equal(unsupportedExecution.receiptExecutionAvailable, false, 'Google is review-only');
+    assert.equal((await (await post('/decision', { reviewId: unsupportedExecution.reviewId })).json()).receiptExecutionAvailable, false);
+    reviewProvider = 'microsoft'; ownerTurn = '123'; previousTurn = null;
+    const unknownExecution = await (await post('/review', input)).json();
+    assert.equal(unknownExecution.receiptExecutionAvailable, false, 'an unknown turn language is review-only');
+    reviewProvider = 'google'; dispatchEnabled = false;
     ownerTurn = '123'; previousTurn = 'Is het licht aan in mijn kantoor?';
     const fallback = await (await post('/review', input)).json();
     assert.equal(fallback.language, 'nl');
@@ -620,7 +629,8 @@ async function checkWidgetCalendarHttpReceipt() {
       assert.equal(result.language, 'en');
       assert.deepEqual(result.origin, { widget: 'calendar', conversationId, language: 'en',
         turnRef: argsHash({ id: ownerTurnId, content: ownerTurn }),
-        reviewHash: argsHash({ calendar: result.calendar, existing: result.existing, reviewSource: result.reviewSource }) });
+        reviewHash: argsHash({ calendar: result.calendar, existing: result.existing, reviewSource: result.reviewSource }),
+        execution: false });
       assert.equal(result.receiptExecutionAvailable, false);
       assert.equal(result.action.args.accountId, input.accountId);
       assert.equal(result.action.args.eventId, input.eventId);
@@ -716,23 +726,29 @@ async function checkWidgetCalendarDispatch() {
     if (crashAfterClaim) throw new Error('simulated interruption after commit');
     return row;
   } };
-  const accounts = { list: async () => [{ id: 'personal', provider: 'google', capabilities: ['calendar'] }],
-    withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'google', accessToken: 'fixture' }) };
+  const accounts = { list: async () => [{ id: 'personal', provider: 'microsoft', capabilities: ['calendar'] }],
+    withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'microsoft', accessToken: 'fixture' }) };
   const original = { summary: 'Fixture', description: '', location: '',
     start: { date: '2027-01-01' }, end: { date: '2027-01-02' } };
-  let stored = { id: 'event-one', status: 'confirmed', etag: '"revision-one"',
-    organizer: { email: 'owner@example.invalid' }, ...original };
+  const baseBody = createCommunicationCalendarService({ accounts }).microsoftWritePlan({
+    operation: 'update', calendarId: 'calendar-one', eventId: 'event-one', revision: 'W/"revision-one"', event: original,
+  }).body;
+  let stored = { id: 'event-one', '@odata.etag': 'W/"revision-one"', isCancelled: false, changeKey: 'fixture-change',
+    type: 'singleInstance', recurrence: null, seriesMasterId: null, isOrganizer: true, hideAttendees: false,
+    isOnlineMeeting: false, hasAttachments: false, locations: [], attendees: [],
+    originalStartTimeZone: 'UTC', originalEndTimeZone: 'UTC',
+    organizer: { emailAddress: { address: 'owner@example.invalid' } }, ...baseBody };
   const service = createCommunicationCalendarService({ accounts, effects, fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
-    if (path === '/calendar/v3/users/me/calendarList') return new Response(JSON.stringify({
-      items: [{ id: 'calendar-one', summary: 'Fixture calendar', accessRole: 'owner' }],
+    if (path === '/v1.0/me/calendars') return new Response(JSON.stringify({
+      value: [{ id: 'calendar-one', name: 'Fixture calendar', canEdit: true }],
     }));
     if (init.method === 'GET') return new Response(JSON.stringify(stored));
     writes++;
     if (failWrite) throw new Error('synthetic provider disconnect');
     assert.equal(init.method, 'PATCH');
-    assert.equal(init.headers['If-Match'], '"revision-one"');
-    stored = { ...stored, ...JSON.parse(init.body), etag: '"revision-two"' };
+    assert.equal(init.headers['If-Match'], 'W/"revision-one"');
+    stored = { ...stored, ...JSON.parse(init.body), '@odata.etag': 'W/"revision-two"' };
     return new Response(JSON.stringify(stored));
   } });
   const app = express(); app.use(express.json());
@@ -761,22 +777,35 @@ async function checkWidgetCalendarDispatch() {
       headers: { 'content-type': 'application/json', 'x-csrf-token': 'fixture-csrf', ...headers },
       body: JSON.stringify(body) });
     const input = { conversationId, operation: 'update', accountId: 'personal', calendarId: 'calendar-one',
-      eventId: 'event-one', revision: '"revision-one"', event: { ...original, summary: 'Updated fixture' } };
+      eventId: 'event-one', revision: 'W/"revision-one"', event: { ...original, summary: 'Updated fixture' } };
+    await service.execute({ operation: 'calendars', accountId: 'personal' });
+    await service.reviewEvent({ operation: 'event', accountId: 'personal', calendarId: 'calendar-one', eventId: 'event-one' });
     async function prepare(action) {
       const reviewResponse = await post('/review', action);
       assert.equal(reviewResponse.status, 200);
       const review = await reviewResponse.json();
+      assert.equal(review.receiptExecutionAvailable, dispatchEnabled);
+      assert.equal(review.origin.execution, dispatchEnabled);
       const decisionResponse = await post('/decision', { reviewId: review.reviewId });
       assert.equal(decisionResponse.status, 200);
       const decision = await decisionResponse.json();
+      assert.equal(decision.receiptExecutionAvailable, dispatchEnabled);
       return { ...action, actionId: review.action.actionId, receipt: decision.receipt, origin: review.origin };
     }
-    const approved = await prepare(input);
+    const approvalOnly = await prepare(input);
     assert.equal(writes, 0);
     const held = await fetch(`http://127.0.0.1:${server.address().port}/held/dispatch`, { method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-csrf-token': 'fixture-csrf' }, body: JSON.stringify(approved) });
-    assert.equal(held.status, 503, 'dispatch defaults to disabled');
-    assert.equal((await post('/dispatch', approved)).status, 503);
+      headers: { 'content-type': 'application/json', 'x-csrf-token': 'fixture-csrf' }, body: JSON.stringify(approvalOnly) });
+    assert.equal(held.status, 400, 'approval-only origins cannot request dispatch');
+    const beforeToggle = await (await post('/review', input)).json();
+    dispatchEnabled = true;
+    assert.equal((await post('/decision', { reviewId: beforeToggle.reviewId })).status, 409);
+    assert.equal((await post('/dispatch', approvalOnly)).status, 400);
+    assert.equal((await post('/dispatch', { ...approvalOnly, origin: { ...approvalOnly.origin, execution: true } })).status, 409,
+      'an approval-only receipt cannot be upgraded into an execution receipt');
+    const approved = await prepare(input);
+    dispatchEnabled = false;
+    assert.equal((await post('/dispatch', approved)).status, 503, 'dispatch defaults to disabled');
     dispatchEnabled = true;
     assert.equal((await post('/dispatch', approved, { 'x-unauthenticated': '1' })).status, 401);
     assert.equal((await post('/dispatch', approved, { 'x-csrf-token': 'invalid' })).status, 403);
@@ -799,9 +828,9 @@ async function checkWidgetCalendarDispatch() {
       { ...approved.origin, conversationId: otherConversation },
       { ...approved.origin, reviewHash: 'b'.repeat(64) },
     ]) assert.notEqual((await post('/dispatch', { ...approved, origin })).status, 200);
-    stored.attendees = [{ email: 'attendee@example.invalid' }];
+    stored.attendees = [{ emailAddress: { address: 'attendee@example.invalid' } }];
     assert.equal((await post('/dispatch', approved)).status, 409);
-    delete stored.attendees;
+    stored.attendees = [];
     const expired = await prepare(input);
     await db.query("UPDATE frost_widget_receipts SET expires_at=clock_timestamp() - interval '1 second' WHERE id=$1", [expired.receipt.id]);
     assert.equal((await post('/dispatch', expired)).status, 409);
@@ -827,7 +856,7 @@ async function checkWidgetCalendarDispatch() {
     assert.notEqual((await post('/dispatch', approved)).status, 200);
     assert.equal(writes, 1);
 
-    stored = { ...stored, etag: '"revision-one"', ...original };
+    stored = { ...stored, '@odata.etag': 'W/"revision-one"', ...baseBody };
     const interrupted = await prepare({ ...input, event: { ...input.event, summary: 'Interrupted fixture' } });
     crashAfterClaim = true;
     assert.equal((await post('/dispatch', interrupted)).status, 502);
@@ -854,6 +883,144 @@ async function checkWidgetCalendarDispatch() {
     assert.equal((await post('/dispatch', revoked)).status, 503);
     assert.equal(writes, 2);
     assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id=$1', [revoked.actionId])).rows[0].state, 'unknown');
+  } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
+}
+
+async function checkCalendarWidgetEndToEnd() {
+  const express = require('express');
+  const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+  const { createFrostWidgetReceipts } = require('../lib/frostWidgetReceipts');
+  const { createFrostWidgetCalendarApprovalRouter } = require('../lib/frostWidgetCalendarApproval');
+  const { createCommunicationCalendarService } = require('../lib/communicationCalendar');
+  const { calendarEntityId } = require('../lib/frostCalendar');
+  const { requireAuth } = require('../lib/sessionGuard');
+  const { createAdministratorGuard } = require('../lib/platformUpdates');
+  const source = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const start = source.indexOf('function verifyCsrfUnsafe(');
+  const end = source.indexOf('\n}', source.indexOf('function verifyCsrf(', start)) + 2;
+  assert.ok(start > 0 && end > start);
+  const csrf = new Function('crypto', 'CSRF_SAFE_METHODS', source.slice(start, end) + ';return verifyCsrfUnsafe;')(
+    require('node:crypto'), new Set(['GET', 'HEAD', 'OPTIONS']));
+  const db = new PGlite();
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8'));
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
+  const principal = 'admin:00000000-0000-4000-8000-000000000101';
+  const session = { authenticated: true, userId: principal, username: 'owner', credentialVersion: 3,
+    createdAt: Date.now(), csrfToken: 'fixture-csrf' };
+  await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", ['widget-session', session]);
+  const query = (...args) => db.query(...args);
+  const pool = { query, connect: async () => ({ query, release() {} }) };
+  const ownerPrincipal = () => principal;
+  const conversation = '00000000-0000-4000-8000-000000000102';
+  const entity = calendarEntityId('calendar-one', 'microsoft', 'personal');
+  const accounts = { list: async () => [{ id: 'personal', provider: 'microsoft', capabilities: ['calendar'] }],
+    withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'microsoft', accessToken: 'fixture' }) };
+  let written = null, writes = 0, loseResponse = false;
+  const service = createCommunicationCalendarService({ accounts,
+    effects: createFrostEffectsStore(() => pool, { widgetOwnerPrincipal: ownerPrincipal }),
+    fetchImpl: async (url, init) => {
+      assert.equal(new URL(url).origin, 'https://graph.microsoft.com');
+      if (new URL(url).pathname === '/v1.0/me/calendars') {
+        return new Response(JSON.stringify({ value: [{ id: 'calendar-one', name: 'Fixture', canEdit: true }] }));
+      }
+      if (init.method === 'POST') {
+        writes++;
+        if (loseResponse) throw new Error('simulated provider disconnect');
+        written = { ...JSON.parse(init.body), id: 'event-one', '@odata.etag': 'W/"one"', isCancelled: false };
+        return new Response(JSON.stringify(written));
+      }
+      assert.equal(init.method, 'GET');
+      assert.ok(written);
+      return new Response(JSON.stringify(written));
+    },
+  });
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { req.sessionID = 'widget-session'; req.session = session; next(); });
+  app.use('/approval', requireAuth, csrf, createAdministratorGuard({
+    users: { getByUsername: async () => ({ role: 'admin' }) },
+  }), createFrostWidgetCalendarApprovalRouter({
+    service, receipts: createFrostWidgetReceipts({ getPool: () => pool, ownerPrincipal }),
+    enabled: () => true, dispatchEnabled: () => true,
+    readConversation: async (owner, id) => ({ id, messages: [{ role: 'user', id: 'turn-one', content: 'Please create an event' }] }),
+  }));
+  const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+  try {
+    const dom = fixtureDom(), win = dom.globals.window, doc = dom.document;
+    doc.documentElement = doc.createElement('html'); doc.documentElement.lang = 'en';
+    win.FrostCalendarConfig = require('../public/js/frost/calendarConfig');
+    win.location = { origin: 'http://fixture.invalid' }; win.navigator = { language: 'en' };
+    win.crypto = require('node:crypto').webcrypto;
+    win.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    win.matchMedia = () => ({ matches: false });
+    win.MutationObserver = class { observe() {} disconnect() {} };
+    win.addEventListener = () => {};
+    const create = doc.createElement;
+    doc.createElement = tag => {
+      const element = create(tag);
+      if (tag === 'iframe') element.contentWindow = { postMessage() {} };
+      if (tag === 'dialog') {
+        element.open = false;
+        element.showModal = () => { element.open = true; };
+        element.close = () => { element.open = false; element.fire('close'); };
+      }
+      return element;
+    };
+    const uiFetch = async (url, init) => {
+      if (url === '/api/communication/accounts') return { ok: true, json: async () => ({ accounts: [] }) };
+      if (url === '/api/frost/communication/calendar') {
+        return { ok: true, json: async () => service.execute(JSON.parse(init.body)) };
+      }
+      assert.ok(url.startsWith('/api/frost/calendar/approval/'));
+      return fetch(`http://127.0.0.1:${server.address().port}/approval/` + url.split('/').at(-1),
+        { ...init, headers: { ...init.headers, 'x-csrf-token': 'fixture-csrf' } });
+    };
+    const { createCalendarWidget } = dom.load('calendarWidget.js', ['createCalendarWidget']);
+    const widget = createCalendarWidget({ document: doc, window: win, fetch: uiFetch, conversation: () => conversation,
+      conversationContext: () => ({ id: conversation, generation: 1 }), randomUUID: () => conversation });
+    widget.configure({ accountIds: ['personal'], entities: [entity] });
+    doc.body.append(widget.element); widget.start();
+    const waitFor = async predicate => {
+      for (let i = 0; i < 150; i++) { if (predicate()) return; await settle(); }
+      assert.fail('Widget fixture did not reach expected state');
+    };
+    await waitFor(() => widget.element.textContent.includes('Calendars loaded.'));
+    const find = (root, text) => [...root.querySelectorAll('button')].find(button => button.textContent === text);
+    async function openAndReview(summary) {
+      dom.button(widget.element, 'Add event').fire('click');
+      await waitFor(() => [...widget.element.querySelectorAll('dialog')].some(item => item.open));
+      const dialog = [...widget.element.querySelectorAll('dialog')].find(item => item.open);
+      const inputs = dialog.querySelectorAll('input');
+      inputs[0].value = summary; inputs[2].value = '2027-01-01T10:00'; inputs[3].value = '2027-01-01T11:00';
+      find(dialog, 'Review Microsoft change').fire('click');
+      await waitFor(() => Boolean(find(dialog, 'Confirm and apply change')));
+      return dialog;
+    }
+    let dialog = await openAndReview('First fixture');
+    find(dialog, 'Confirm and apply change').fire('click');
+    await waitFor(() => dialog.textContent.includes('The calendar change was confirmed.'));
+    assert.equal(writes, 1);
+    assert.deepEqual((await db.query(`SELECT f.state, (r.consumed_at IS NOT NULL) AS consumed
+      FROM frost_effects f JOIN frost_widget_receipts r ON r.effect_id=f.action_id`)).rows,
+    [{ state: 'succeeded', consumed: true }]);
+    dialog.close();
+    loseResponse = true;
+    dialog = await openAndReview('Second fixture');
+    find(dialog, 'Confirm and apply change').fire('click');
+    await waitFor(() => dialog.textContent.includes('Check the calendar before trying again'));
+    assert.equal(writes, 2);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM frost_effects WHERE state='unknown'")).rows[0].n, 1);
+    find(dialog, 'Review Microsoft change').fire('click'); await settle();
+    assert.equal(writes, 2, 'an uncertain widget dispatch must not be retried');
+    dialog.close();
+    dialog = await openAndReview('Second fixture');
+    find(dialog, 'Confirm and apply change').fire('click');
+    await waitFor(() => dialog.textContent.includes('Check the calendar before trying again'));
+    assert.equal(writes, 2, 'a fresh receipt cannot repeat an unresolved exact effect');
+    widget.stop();
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
 }
 
@@ -1048,6 +1215,7 @@ async function main() {
   await checkWidgetCallHttpReceipt();
   await checkWidgetCalendarHttpReceipt();
   await checkWidgetCalendarDispatch();
+  await checkCalendarWidgetEndToEnd();
   await checkLegacyUpgrade();
   await checkApprovalReceipts();
   await checkApprovalReceiptView();

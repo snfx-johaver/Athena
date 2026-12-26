@@ -169,9 +169,13 @@ The Frost Calendar editor displays localized fields only when an authenticated
 owner history yields a known language and stable turn ID. Its save and delete
 submissions remain disabled. For Microsoft create and qualified update only, it
 can display the action and provider request and record a one-use approval.
-This approval does not apply the change: the widget discards the receipt
-because production dispatch remains disabled. An uncertain decision is not
-automatically repeated.
+When the server advertises execution as available, the owner can explicitly
+confirm and apply that exact reviewed action; the widget sends its receipt and
+bound provenance once and reports an unconfirmed outcome without retrying.
+Production dispatch remains disabled, so the existing approval-only review
+discards its receipt. Execution availability is bound into the receipt: an
+approval-only decision cannot later be upgraded into permission to dispatch.
+An uncertain decision is not automatically repeated.
 The ordinary event projection can omit attendees beyond its limit or without an
 identity. For Google event changes, the owner-only review source instead keeps
 the complete provider event response and, for an occurrence, its separately
@@ -202,10 +206,12 @@ turn and language are immutable receipt-bound provenance, not a claim that the
 turn remains latest. The provider review source is rechecked, and the receipt
 transaction authenticates the supplied provenance and exact action. A newer
 turn does not itself revoke an already issued owner decision. This endpoint
-does not authorize the native bridge. The widget does not call dispatch.
+does not authorize the native bridge. Widget dispatch is exercised only with
+test-only admission and a disposable provider, not in production.
 
-A future widget integration must display the complete action in the owner's
-turn language and retain the same current HTTP session through consumption.
+Before enabling production widget dispatch, the complete user-facing flow must
+use the owner's turn language and retain the same current HTTP session through
+consumption.
 The native Calls dispatch and Communication bridges do not carry that session
 authority, and a generation check at review is not an atomic dispatch or
 report-delivery guarantee. Do not pass an HTTP session ID through a bridge or

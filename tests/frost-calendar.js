@@ -628,7 +628,8 @@ async function main() {
       const conversation = '00000000-0000-4000-8000-000000000101', turnRef = 'a'.repeat(64);
       const entity = calendarEntityId('calendar-one', 'microsoft', 'personal');
       let generation = 1, mismatch = false, oversized = false, wrongRevision = false;
-      let failDecision = false, delayReview = false, releaseReview;
+      let failDecision = false, delayReview = false, releaseReview, executionAvailable = false, failDispatch = false;
+      let mismatchDecisionMode = false;
       const currentEvent = { id: 'event-one', revision: 'W/"revision-one"', canEdit: true,
         summary: 'Existing fixture', location: '', description: '',
         start: { dateTime: '2027-01-01T10:00:00Z' }, end: { dateTime: '2027-01-01T11:00:00Z' } };
@@ -645,8 +646,8 @@ async function main() {
           if (wrongRevision) write.headers['If-Match'] = 'wrong-revision';
           if (oversized) write.body.extra = 'x'.repeat(1024 * 1024);
           return { ok: true, json: async () => ({ reviewId: '00000000-0000-4000-8000-000000000202',
-            language, receiptExecutionAvailable: false,
-            origin: { widget: 'calendar', conversationId: conversation, language, turnRef: mismatch ? 'b'.repeat(64) : turnRef, reviewHash: 'c'.repeat(64) },
+            language, receiptExecutionAvailable: executionAvailable,
+            origin: { widget: 'calendar', conversationId: conversation, language, turnRef: mismatch ? 'b'.repeat(64) : turnRef, reviewHash: 'c'.repeat(64), execution: executionAvailable },
             action: { actionId: '00000000-0000-4000-8000-000000000203', tool: `calendar.${input.operation}`, args },
             calendar: { id: input.calendarId, name: 'Fixture calendar' },
             existing: input.operation === 'update' ? currentEvent : null,
@@ -655,7 +656,10 @@ async function main() {
               write } }) };
         }
         if (url.endsWith('/approval/decision')) return { ok: !failDecision,
-          json: async () => ({ receipt: { id: 'synthetic' }, receiptExecutionAvailable: false }) };
+          json: async () => ({ receipt: { id: 'synthetic' },
+            receiptExecutionAvailable: mismatchDecisionMode ? !executionAvailable : executionAvailable }) };
+        if (url.endsWith('/approval/dispatch')) return { ok: !failDispatch,
+          json: async () => ({ source: 'frost-widget-calendar', result: { verified: true } }) };
         if (input.operation === 'event') return { ok: true, json: async () => ({ source: 'athena-communication-calendar',
           operation: 'event', provider: 'microsoft', accountId: input.accountId, complete: true,
           checkedAt: new Date().toISOString(), event: currentEvent }) };
@@ -733,6 +737,37 @@ async function main() {
       assert.equal(dialog.open, false);
       assert.equal(find(dialog, decision), undefined, 'a late review cannot survive a conversation switch');
       assert.equal(calls.some(call => call.url.endsWith('/dispatch')), false);
+      delayReview = false; executionAvailable = true;
+      ({ dialog } = await open()); find(dialog, inspect).fire('click'); await settle();
+      const apply = language === 'en' ? 'Confirm and apply change' : 'Wijziging bevestigen en uitvoeren';
+      assert.ok(find(dialog, apply));
+      assert.match(dialog.textContent, language === 'en' ? /will apply this exact change/ : /deze exacte wijziging/);
+      find(dialog, apply).fire('click'); find(dialog, apply).fire('click'); await settle();
+      const dispatches = calls.filter(call => call.url.endsWith('/dispatch'));
+      assert.equal(dispatches.length, 1, 'one owner decision dispatches only once');
+      assert.equal(dispatches[0].input.actionId, '00000000-0000-4000-8000-000000000203');
+      assert.equal(dispatches[0].input.origin.execution, true);
+      assert.equal(dispatches[0].input.origin.conversationId, conversation);
+      assert.equal(dispatches[0].input.receipt.id, 'synthetic');
+      const lastReviewed = calls.filter(call => call.url.endsWith('/review')).at(-1).input;
+      assert.deepEqual({ ...dispatches[0].input, actionId: undefined, origin: undefined, receipt: undefined },
+        { ...lastReviewed, actionId: undefined, origin: undefined, receipt: undefined });
+      assert.match(dialog.textContent, language === 'en' ? /calendar change was confirmed/ : /agendawijziging is bevestigd/);
+      assert.equal(find(dialog, inspect).disabled, true);
+      dialog.close();
+      mismatchDecisionMode = true;
+      ({ dialog } = await open()); find(dialog, inspect).fire('click'); await settle();
+      find(dialog, apply).fire('click'); await settle();
+      assert.equal(calls.filter(call => call.url.endsWith('/dispatch')).length, 1,
+        'a changed execution capability cannot dispatch');
+      dialog.close(); mismatchDecisionMode = false;
+      failDispatch = true;
+      ({ dialog } = await open()); find(dialog, inspect).fire('click'); await settle();
+      find(dialog, apply).fire('click'); await settle();
+      assert.match(dialog.textContent, language === 'en' ? /Check the calendar before trying again/ : /Controleer de agenda voordat je het opnieuw probeert/);
+      assert.equal(find(dialog, inspect).disabled, true);
+      find(dialog, inspect).fire('click'); await settle();
+      assert.equal(calls.filter(call => call.url.endsWith('/dispatch')).length, 2, 'uncertain dispatch is not retried');
       widget.stop();
     }
   });

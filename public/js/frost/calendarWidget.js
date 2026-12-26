@@ -24,11 +24,15 @@ const editorCopy = {
     decided: 'Approval recorded. The calendar was not changed; this approval cannot be used to apply it.',
     decisionUncertain: 'Approval could not be confirmed. Review again before another attempt; no change was sent.',
     heldReview: 'This records approval only. It will not apply the change.',
+    apply: 'Confirm and apply change', applying: 'Applying the approved change…',
+    applyReview: 'Confirming will apply this exact change to the calendar.',
+    applied: 'The calendar change was confirmed.',
+    applyUncertain: 'The calendar change could not be confirmed. Check the calendar before trying again; it was not retried.',
     updateEffects: 'An update may notify attendees and replaces the event body and locations.',
     account: 'Account ID', calendarId: 'Calendar ID', eventId: 'Event ID', revision: 'Event revision',
     actionId: 'Widget action ID', operation: 'Action', create: 'Create event', update: 'Update event',
     proposed: 'Requested event', source: 'Provider event data (original, technical)',
-    write: 'Exact provider request (technical)', none: 'None',
+    write: 'Exact provider request (technical)', none: 'None', yes: 'Yes', no: 'No',
     window: { move: 'Move window. Use Alt and arrow keys.', moveHint: 'Drag to move. Use Alt and arrow keys.',
       minimize: 'Minimize window', restore: 'Restore window', resize: 'Resize window. Use arrow keys.',
       resizeHint: 'Drag or use arrow keys to resize.' },
@@ -53,11 +57,15 @@ const editorCopy = {
     decided: 'Goedkeuring vastgelegd. De agenda is niet gewijzigd; deze goedkeuring kan de wijziging niet uitvoeren.',
     decisionUncertain: 'Goedkeuring kon niet worden bevestigd. Beoordeel opnieuw voordat je het weer probeert; er is niets gewijzigd.',
     heldReview: 'Hiermee wordt alleen goedkeuring vastgelegd. De wijziging wordt niet uitgevoerd.',
+    apply: 'Wijziging bevestigen en uitvoeren', applying: 'Goedgekeurde wijziging uitvoeren…',
+    applyReview: 'Na bevestiging wordt deze exacte wijziging in de agenda uitgevoerd.',
+    applied: 'De agendawijziging is bevestigd.',
+    applyUncertain: 'De agendawijziging kon niet worden bevestigd. Controleer de agenda voordat je het opnieuw probeert; de wijziging is niet opnieuw uitgevoerd.',
     updateEffects: 'Een wijziging kan deelnemers informeren en vervangt de inhoud en locaties van de afspraak.',
     account: 'Account-ID', calendarId: 'Agenda-ID', eventId: 'Afspraak-ID', revision: 'Revisie van afspraak',
     actionId: 'Widgetactie-ID', operation: 'Actie', create: 'Afspraak maken', update: 'Afspraak wijzigen',
     proposed: 'Gevraagde afspraak', source: 'Gegevens van aanbieder (origineel, technisch)',
-    write: 'Exact verzoek aan aanbieder (technisch)', none: 'Geen',
+    write: 'Exact verzoek aan aanbieder (technisch)', none: 'Geen', yes: 'Ja', no: 'Nee',
     window: { move: 'Venster verplaatsen. Gebruik Alt en de pijltjestoetsen.',
       moveHint: 'Sleep om te verplaatsen. Gebruik Alt en de pijltjestoetsen.',
       minimize: 'Venster minimaliseren', restore: 'Venster herstellen',
@@ -528,12 +536,15 @@ export function createCalendarWidget(options = {}) {
             description: description.value, start: instant(start.value), end: instant(end.value) } }) };
       }
       if (options.surface !== 'page' && action !== 'delete') {
-        let revision = 0, pending = false;
-        const invalidate = () => { revision++; reviewArea.replaceChildren(); message.textContent = copy.held; };
+        let revision = 0, pending = false, dispatchAttempted = false;
+        const invalidate = () => {
+          if (dispatchAttempted) return;
+          revision++; reviewArea.replaceChildren(); message.textContent = copy.held;
+        };
         form.addEventListener('input', invalidate);
         form.addEventListener('change', invalidate);
         reviewButton.addEventListener('click', async () => {
-          if (!current() || !dialog.open || pending) return;
+          if (!current() || !dialog.open || pending || dispatchAttempted) return;
           reviewArea.replaceChildren();
           const revisionAtStart = revision;
           let input;
@@ -552,7 +563,8 @@ export function createCalendarWidget(options = {}) {
             if (result.language !== resolvedLanguage || origin?.conversationId !== conversationId
                 || origin?.widget !== 'calendar' || origin.language !== resolvedLanguage || origin.turnRef !== turnRef
                 || !/^[a-f0-9]{64}$/.test(origin.reviewHash || '')
-                || result.receiptExecutionAvailable !== false
+                || typeof result.receiptExecutionAvailable !== 'boolean'
+                || origin.execution !== result.receiptExecutionAvailable
                 || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(result.reviewId || '')
                 || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(result.action?.actionId || '')
                 || result.action?.tool !== `calendar.${input.operation}`
@@ -577,12 +589,25 @@ export function createCalendarWidget(options = {}) {
             add(copy.account, args.accountId); add(copy.calendar, result.calendar.name);
             add(copy.calendarId, args.calendarId); add(copy.eventId, args.eventId);
             add(copy.revision, args.revision); add(copy.actionId, result.action.actionId);
-            const approve = node('button', '', copy.decision); approve.type = 'button';
+            const executable = result.receiptExecutionAvailable;
+            const approve = node('button', '', executable ? copy.apply : copy.decision); approve.type = 'button';
+            const proposed = node('dl');
+            const addProposed = (label, value) => {
+              const detail = node('dd', '', value || copy.none); detail.style.whiteSpace = 'pre-wrap';
+              proposed.append(node('dt', '', label), detail);
+            };
+            addProposed(copy.title, args.event.summary);
+            addProposed(copy.allDay, args.event.start.date ? copy.yes : copy.no);
+            addProposed(copy.start, args.event.start.date || args.event.start.dateTime);
+            addProposed(copy.end, args.event.end.date || args.event.end.dateTime);
+            addProposed(copy.location, args.event.location);
+            addProposed(copy.notes, args.event.description);
             reviewArea.append(node('h3', '', copy.inspectTitle), details,
-              node('h4', '', copy.proposed), node('pre', '', JSON.stringify(args.event, null, 2)),
+              node('h4', '', copy.proposed), proposed,
               node('h4', '', copy.source), node('pre', '', source.event ? technical : copy.none),
               node('h4', '', copy.write), node('pre', '', planned),
-              node('p', '', copy.heldReview));
+              node('p', '', executable ? copy.applyReview : copy.heldReview));
+            message.textContent = executable ? copy.review : copy.held;
             if (update) reviewArea.append(node('p', '', copy.updateEffects));
             reviewArea.append(approve);
             approve.addEventListener('click', async () => {
@@ -591,17 +616,31 @@ export function createCalendarWidget(options = {}) {
               catch { invalidate(); return; }
               pending = true; approve.disabled = true; reviewButton.disabled = true;
               for (const element of [choice, summary, allDay, start, end, location, description]) element.disabled = true;
-              message.textContent = copy.decisionPending;
+              message.textContent = executable ? copy.applying : copy.decisionPending;
               try {
                 const decision = await approvalRequest('decision', { reviewId: result.reviewId });
                 if (!current() || !dialog.open || revision !== revisionAtStart) return;
-                if (decision?.receiptExecutionAvailable !== false || !decision.receipt) throw new Error('Decision unavailable');
-                reviewArea.replaceChildren(); message.textContent = copy.decided;
+                if (decision?.receiptExecutionAvailable !== executable || !decision.receipt) throw new Error('Decision unavailable');
+                if (!executable) {
+                  reviewArea.replaceChildren(); message.textContent = copy.decided;
+                } else {
+                  dispatchAttempted = true;
+                  const dispatched = await approvalRequest('dispatch', {
+                    ...input, conversationId, actionId: result.action.actionId, origin, receipt: decision.receipt,
+                  });
+                  if (!current() || !dialog.open) return;
+                  if (dispatched?.source !== 'frost-widget-calendar' || dispatched.result?.verified !== true) {
+                    throw new Error('Dispatch unconfirmed');
+                  }
+                  reviewArea.replaceChildren(); message.textContent = copy.applied;
+                }
               } catch {
-                if (current() && dialog.open) { reviewArea.replaceChildren(); message.textContent = copy.decisionUncertain; }
+                if (current() && dialog.open) {
+                  reviewArea.replaceChildren(); message.textContent = dispatchAttempted ? copy.applyUncertain : copy.decisionUncertain;
+                }
               } finally {
                 pending = false;
-                if (current() && dialog.open) {
+                if (current() && dialog.open && !dispatchAttempted) {
                   for (const element of [choice, summary, allDay, start, end, location, description]) element.disabled = false;
                   reviewButton.disabled = false;
                 }
