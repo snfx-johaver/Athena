@@ -220,6 +220,10 @@ function contextKey(context) {
   return JSON.stringify([context.category, context.language, context.ingress, context.version]);
 }
 
+function knownCategory(category) {
+  return CATEGORIES.has(category) && category !== 'unknown';
+}
+
 function mergeContext(left, right) {
   const result = {};
   const conflicts = [];
@@ -239,6 +243,14 @@ function mergeContext(left, right) {
     }
   }
   return { context: result, conflicts };
+}
+
+function mergeMcpContext(left, right) {
+  const merged = mergeContext({ ...left, category: 'unknown' }, { ...right, category: 'unknown' });
+  const category = knownCategory(left.category) ? left.category
+    : knownCategory(right.category) ? right.category
+      : left.category === 'unknown' || right.category === 'unknown' ? 'unknown' : 'unclassified';
+  return { context: { ...merged.context, category }, conflicts: merged.conflicts };
 }
 
 function applyContextConflicts(context, conflicts) {
@@ -325,6 +337,9 @@ function summarize(records, counters = {}) {
   const turnEvents = new Map();
   const turnContexts = new Map();
   const turnContextConflicts = new Map();
+  const routeContexts = new Map();
+  const frostTurns = new Set();
+  const mcpCategoriesByTurn = new Map();
   let duplicateRecords = 0;
   let ambiguousEvents = 0;
   let metadataConflicts = 0;
@@ -336,6 +351,7 @@ function summarize(records, counters = {}) {
         addFrostObservations(groups, record);
         continue;
       }
+      frostTurns.add(record.context.turn);
       const context = turnContexts.get(record.context.turn);
       if (!context) turnContexts.set(record.context.turn, record.context);
       else {
@@ -363,11 +379,23 @@ function summarize(records, counters = {}) {
           ambiguousEvents++;
         }
       } else events.set(eventKey, record);
-    } else if (record.kind === 'mcp' && record.context.turn) {
+    }
+  }
+
+  for (const [turn, events] of turnEvents) {
+    const route = events.get('turn_route_stage');
+    if (route && knownCategory(route.context.category)) routeContexts.set(turn, route.context);
+  }
+
+  for (const record of records) {
+    if (record.kind === 'mcp' && record.context.turn) {
+      const categories = mcpCategoriesByTurn.get(record.context.turn) || new Set();
+      if (knownCategory(record.context.category)) categories.add(record.context.category);
+      mcpCategoriesByTurn.set(record.context.turn, categories);
       const context = turnContexts.get(record.context.turn);
       if (!context) turnContexts.set(record.context.turn, record.context);
       else {
-        const merged = mergeContext(context, record.context);
+        const merged = mergeMcpContext(context, record.context);
         turnContexts.set(record.context.turn, merged.context);
         if (merged.conflicts.length) {
           metadataConflicts++;
@@ -404,11 +432,14 @@ function summarize(records, counters = {}) {
   const uniqueCalls = [...uncorrelatedCalls, ...[...seenCalls.values()].filter(Boolean)];
   for (const record of uniqueCalls) {
     const parentContext = record.context.turn ? turnContexts.get(record.context.turn) : null;
-    const merged = parentContext ? mergeContext(parentContext, record.context)
+    const merged = parentContext ? mergeMcpContext(parentContext, record.context)
       : { context: record.context, conflicts: [] };
     if (merged.conflicts.length) metadataConflicts++;
     const context = applyContextConflicts(merged.context,
       turnContextConflicts.get(record.context.turn) || []);
+    const routeContext = record.context.turn ? routeContexts.get(record.context.turn) : null;
+    if (knownCategory(record.context.category)) context.category = record.context.category;
+    else if (routeContext) context.category = routeContext.category;
     const status = record.status === 'ok' ? 'ok' : record.status === 'error' ? 'error' : 'unknown';
     addObservation(groups, context, `tool:${record.tool}`, 'duration', {
       durationMs: record.elapsedMs,
@@ -419,7 +450,9 @@ function summarize(records, counters = {}) {
   }
 
   for (const [turn, events] of turnEvents) {
-    const context = turnContexts.get(turn) || safeContext({});
+    const baseContext = turnContexts.get(turn) || safeContext({});
+    const routeContext = routeContexts.get(turn);
+    const context = routeContext ? { ...baseContext, category: routeContext.category } : baseContext;
     for (const record of events.values()) {
       if (record) addFrostObservations(groups, { ...record, context });
     }
@@ -454,7 +487,15 @@ function summarize(records, counters = {}) {
   for (const record of records) {
     if (record.kind === 'frost') eventCounts.set(record.event, eventCounts.get(record.event) + 1);
   }
-  for (const context of turnContexts.values()) {
+  for (const [turn, baseContext] of turnContexts) {
+    const routeContext = routeContexts.get(turn);
+    let category = routeContext?.category || baseContext.category;
+    if (!frostTurns.has(turn)) {
+      const toolCategories = mcpCategoriesByTurn.get(turn) || new Set();
+      category = toolCategories.size === 1 ? [...toolCategories][0]
+        : toolCategories.size > 1 ? 'unknown' : category;
+    }
+    const context = { ...baseContext, category };
     const key = JSON.stringify([context.category, context.language, context.ingress, context.version]);
     categories.set(key, (categories.get(key) || 0) + 1);
   }

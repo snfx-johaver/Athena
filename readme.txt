@@ -81,6 +81,9 @@ separate from completed-observation percentiles.
 The report includes routing, model, tool, delegation and final-pass stages when
 their timing fields are available; boundaries without emitted measurements stay
 explicitly uninstrumented rather than receiving inferred durations.
+Turn-stage category attribution uses the server route-stage category when present;
+each tool timing retains its explicit MCP category instead of inheriting a
+conflicting turn-level category.
 `task_creation_to_adapter_metadata` is separate from the server
 `request_to_route` timer.
 Holding-to-native-result timing is distinct from legacy handoff delivery

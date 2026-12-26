@@ -264,8 +264,21 @@ function group(summary, stage, category = 'home-state') {
     frost('turn_metadata', { category: 'home-state' }),
     mcp({ tool: 'mail.read', category: 'mail', elapsedMs: '60' }),
   ]);
-  assert.equal(group(summary, 'tool:mail.read', 'unclassified').p50Ms, 60);
-  assert.equal(group(summary, 'tool:mail.read', 'mail'), undefined);
+  assert.equal(group(summary, 'tool:mail.read', 'mail').p50Ms, 60);
+  assert.equal(group(summary, 'tool:mail.read', 'unclassified'), undefined);
+  assert.equal(summary.counters.metadataConflicts, 0);
+}
+
+{
+  const summary = collect([
+    frost('turn_metadata', { category: 'chat' }),
+    frost('turn_route_stage', { category: 'home-state', requestToRouteMs: 25 }),
+    frost('final_pass', { category: 'chat', elapsedMs: 700, outcome: 'ok' }),
+    mcp({ tool: 'mail.read', category: 'mail', elapsedMs: '60' }),
+  ]);
+  assert.equal(group(summary, 'final_pass', 'home-state').p50Ms, 700);
+  assert.equal(group(summary, 'tool:mail.read', 'mail').p50Ms, 60);
+  assert.deepEqual(summary.categoryCoverage.map(item => item.dimensions[0]), ['home-state']);
   assert.equal(summary.counters.metadataConflicts > 0, true);
 }
 
