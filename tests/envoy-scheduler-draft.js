@@ -68,7 +68,7 @@ async function main() {
     ...safeDiagnostics, usage: { input: 'unknown' },
   }), null, 'unknown token values are not projected as measurements');
   const dalSource = fs.readFileSync(path.join(root, 'migrate', 'dal.js'), 'utf8');
-  const upsertSource = dalSource.match(/  async upsertBoard\(board\) \{[\s\S]*?\n  \},/);
+  const upsertSource = dalSource.match(/  async upsertBoard\([^\n]*\) \{[\s\S]*?\n  \},/);
   assert.ok(upsertSource, 'extract the actual board persistence method');
   const boardDb = new PGlite();
   try {
