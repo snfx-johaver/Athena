@@ -374,15 +374,39 @@ function group(summary, stage, category = 'home-state') {
       status: 'delivered',
       boundaryKind: 'talk_audio_response_done',
     }),
+    frost('talk_response_done_enqueued', {
+      turn: 'f53d635b-29f0-4461-a481-46df07184fa1',
+      ingress: 'talk',
+      language: 'nl',
+      elapsedMs: 260,
+      status: 'enqueued',
+      boundaryKind: 'talk_text_response_done_enqueue',
+    }),
   ]);
   assert.equal(group(summary, 'chat_holding_to_final_content_write').p50Ms, 105);
-  assert.equal(group(summary, 'talk_delivery_to_text_response_done').p50Ms, 220);
-  assert.equal(group(summary, 'talk_delivery_to_audio_response_done').p50Ms, 360);
+  assert.equal(group(summary, 'talk_turn_to_text_response_done_enqueue').p50Ms, 240);
+  assert.equal(group(summary, 'talk_turn_to_text_response_done_enqueue').completedN, 2);
+  assert.equal(group(summary, 'talk_turn_to_audio_response_done_enqueue').p50Ms, 360);
   const uninstrumented = renderReport(summary).split('\n')
     .find(line => line.startsWith('Uninstrumented boundaries:'));
   assert.match(uninstrumented, /true delegated-child execution\/completion/);
   assert.match(uninstrumented, /not joined to the original Talk input/);
   assert.match(uninstrumented, /Promise resolution, not final-answer delivery/);
+  assert.match(uninstrumented, /not client receipt, rendering or playback/);
+}
+
+{
+  const summary = collect([
+    frost('talk_response_done_enqueued', {
+      ingress: 'talk',
+      elapsedMs: 120,
+      status: 'delivered',
+      boundaryKind: 'talk_text_response_done_enqueue',
+    }),
+  ]);
+  const observation = group(summary, 'talk_turn_to_text_response_done_enqueue');
+  assert.equal(observation.completedN, 0);
+  assert.equal(observation.unknownOutcomeN, 1);
 }
 
 {

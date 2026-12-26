@@ -97,15 +97,17 @@ Calendar fast-path events report per-request elapsed time and an enum-only cache
 outcome (`hit`, `miss`, or `unavailable`); they do not include calendar queries,
 accounts, event details, or cached result text. Talk sends its opaque timing turn
 ID only to the same authenticated connection in `response.done`; use it privately
-to correlate the cache event, routing event and server delivery boundary. It is
-not proof that the answer was rendered or audio played. The collector does not
+to correlate the cache event, routing event and server enqueue boundary. It is
+not proof that the answer was received, rendered or played. The collector does not
 print IDs. A cache miss can include a coalesced or unsuccessful refresh.
 For MCP rows, `elapsedMs` and `budgetMs` describe only the first `callTool`
 wrapper await and its effective timeout. The wrapper may reject by policy before
 network transport. `status` reflects the final result after recovery/verification,
 so it may describe a later stage than the measured interval.
-Chat final-content writes and Talk text/audio response-done boundaries are reported
-separately. Holding-to-native-result timing is Promise resolution, not proof that
+Chat final-content writes and Talk text/audio response-done enqueue boundaries
+are reported separately. Talk enqueue only means the server called WebSocket send
+without a synchronous exception; legacy `talk_answer_delivered` events represent
+the same boundary. Holding-to-native-result timing is Promise resolution, not proof that
 the final answer reached the client. Older events may label that boundary
 `delivered`; the collector treats those as Promise resolution only. Legacy
 handoff acknowledgements are separate.
@@ -114,7 +116,7 @@ collector and is excluded from its aggregates; server-side boundaries do not pro
 client rendering or audio playback.
 At the current Talk sender/recovery source revision, text-task recovery and failed
 or cancelled Talk paths emit separate `talk_recovery_terminal` or
-`talk_turn_failed` events rather than `talk_answer_delivered`; missing records
+`talk_turn_failed` events rather than `talk_response_done_enqueued`; missing records
 are therefore not evidence that a turn timed out or failed.
 Fast CI runs the workflow/enrollment, offline-denial and deadline controls.
 The complete test:ci-controls command (including duplicate lint/syntax/secrets

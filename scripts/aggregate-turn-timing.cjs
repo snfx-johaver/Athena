@@ -22,13 +22,14 @@ const FROST_EVENTS = new Set([
   'native_provider_metrics', 'native_returned', 'final_pass', 'turn_route_stage',
   'delegation_start', 'delegation_result', 'delegation_child_completion_observed',
   'child_completion_to_parent_final', 'talk_recovery_terminal', 'talk_turn_failed',
-  'holding_to_native_final', 'chat_answer_delivered', 'talk_answer_delivered',
+  'holding_to_native_final', 'chat_answer_delivered', 'talk_answer_delivered', 'talk_response_done_enqueued',
   'legacy_handoff_to_report', 'legacy_handoff_to_delivery',
 ]);
 const BOUNDARY_KINDS = new Map([
   ['holding_to_native_final', new Set(['native_promise_resolution'])],
   ['chat_answer_delivered', new Set(['chat_final_content_write'])],
   ['talk_answer_delivered', new Set(['talk_text_response_done', 'talk_audio_response_done'])],
+  ['talk_response_done_enqueued', new Set(['talk_text_response_done_enqueue', 'talk_audio_response_done_enqueue'])],
   ['talk_recovery_terminal', new Set([
     'talk_recovery_response_done_send', 'talk_recovery_error_send',
     'talk_recovery_pending', 'talk_recovery_abandoned',
@@ -212,7 +213,8 @@ function parseFrost(line) {
     timedOut: value.timedOut === true,
     capMs: validMilliseconds(value.capMs),
     status: ['ok', 'error', 'timeout', 'unknown', 'handover', 'accepted',
-      'failed', 'result_unconfirmed', 'started', 'completed', 'delivered', 'resolved', 'pending', 'observed'].includes(value.status)
+      'failed', 'result_unconfirmed', 'started', 'completed', 'delivered', 'resolved', 'enqueued',
+      'pending', 'observed'].includes(value.status)
       ? value.status : 'unknown',
     censored: value.censored === true,
     metrics,
@@ -635,12 +637,13 @@ function addFrostObservations(groups, record) {
       durationMs: elapsedMs,
       status: record.status === 'delivered' ? 'ok' : 'unknown',
     });
-  } else if (event === 'talk_answer_delivered') {
-    const stage = record.boundaryKind === 'talk_audio_response_done'
-      ? 'talk_delivery_to_audio_response_done' : 'talk_delivery_to_text_response_done';
+  } else if (event === 'talk_answer_delivered' || event === 'talk_response_done_enqueued') {
+    const stage = ['talk_audio_response_done', 'talk_audio_response_done_enqueue'].includes(record.boundaryKind)
+      ? 'talk_turn_to_audio_response_done_enqueue' : 'talk_turn_to_text_response_done_enqueue';
     addObservation(groups, context, stage, 'duration', {
       durationMs: elapsedMs,
-      status: record.status === 'delivered' ? 'ok' : 'unknown',
+      status: (event === 'talk_answer_delivered' && record.status === 'delivered')
+        || (event === 'talk_response_done_enqueued' && record.status === 'enqueued') ? 'ok' : 'unknown',
     });
   } else if (event === 'talk_recovery_terminal') {
     addObservation(groups, context, BOUNDARY_STAGES.get(record.boundaryKind), 'duration', {
@@ -760,7 +763,7 @@ function renderReport(summary) {
     '', '## Frost event coverage', '',
     '| Event | Records |', '|---|---:|');
   for (const { event, count } of summary.eventCoverage) lines.push(`| ${event} | ${count} |`);
-  lines.push('', 'Uninstrumented boundaries: true delegated-child execution/completion (the collector reports `delegation_acceptance_to_continuation_observed_upper_bound`, from accepted spawn to observed requester continuation, not child execution); end-to-end client receipt/render/playback after server-side Chat/Talk boundaries. Talk recovery and failure events measure server send/abandon boundaries only; each recovery interval uses an independent turn and is not joined to the original Talk input. Absence of a Talk delivery record is not evidence of a timeout or failure. `chat_answer_delivered` measures the server-side final content write; `talk_answer_delivered` measures successful text/audio response-done boundaries. `holding_to_native_final` measures holding emission to original-run Promise resolution, not final-answer delivery. Legacy handoff report availability and delivery acknowledgements are reported separately. `sessions_spawn` measures start to tool result/acceptance, not child execution time. No percentiles are reported for unmeasured boundaries.',
+  lines.push('', 'Uninstrumented boundaries: true delegated-child execution/completion (the collector reports `delegation_acceptance_to_continuation_observed_upper_bound`, from accepted spawn to observed requester continuation, not child execution); end-to-end client receipt/render/playback after server-side Chat/Talk boundaries. Talk recovery and failure events measure server send/abandon boundaries only; each recovery interval uses an independent turn and is not joined to the original Talk input. Absence of a Talk enqueue record is not evidence of a timeout or failure. `chat_answer_delivered` measures the server-side final content write; `talk_response_done_enqueued` and legacy `talk_answer_delivered` measure only the non-throwing server WebSocket send invocation, not client receipt, rendering or playback. `holding_to_native_final` measures holding emission to original-run Promise resolution, not final-answer delivery. Legacy handoff report availability and delivery acknowledgements are reported separately. `sessions_spawn` measures start to tool result/acceptance, not child execution time. No percentiles are reported for unmeasured boundaries.',
     '', 'Raw prompts, replies, tool call IDs, arguments, results, model names and other unapproved fields are omitted.');
   return lines.join('\n');
 }

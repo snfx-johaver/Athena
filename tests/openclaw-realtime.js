@@ -128,6 +128,44 @@ async function testTalkTiming() {
   assert.equal(audioRows[0].status, 'failed');
   assert.doesNotMatch(JSON.stringify(audioRows), /PRIVATE_|Private/);
   audioSession.close();
+
+  const enqueueRows = [];
+  const droppedClient = new FakeSocket();
+  droppedClient.readyState = 1;
+  droppedClient.send = value => {
+    if (JSON.parse(value).type !== 'response.done') droppedClient.sent.push(value);
+  };
+  const droppedSession = createOpenclawRealtimeSession({
+    clientWs: droppedClient, createWhisperSocket: () => new FakeSocket(),
+    runAgentTurn: async () => ({ ok: true, text: 'Private answer' }),
+    logger: { warn() {}, error() {} }, logTiming: row => enqueueRows.push(row),
+  });
+  await droppedSession.commitTextTurn('Private prompt', 'en');
+  assert.equal(droppedClient.sent.some(value => JSON.parse(value).type === 'response.done'), false);
+  assert.equal(enqueueRows.length, 1);
+  assert.equal(enqueueRows[0].event, 'talk_response_done_enqueued');
+  assert.equal(enqueueRows[0].status, 'enqueued');
+  assert.equal(enqueueRows[0].boundaryKind, 'talk_text_response_done_enqueue');
+  droppedSession.close();
+
+  const closedRows = [];
+  const closedClient = new FakeSocket();
+  closedClient.readyState = 1;
+  closedClient.send = value => {
+    closedClient.sent.push(value);
+    if (JSON.parse(value).type === 'response.text.done') closedClient.readyState = 3;
+  };
+  const closedSession = createOpenclawRealtimeSession({
+    clientWs: closedClient, createWhisperSocket: () => new FakeSocket(),
+    runAgentTurn: async () => ({ ok: true, text: 'Private answer' }),
+    logger: { warn() {}, error() {} }, logTiming: row => closedRows.push(row),
+  });
+  await closedSession.commitTextTurn('Private prompt', 'en');
+  assert.equal(closedRows.some(row => row.event === 'talk_response_done_enqueued'), false);
+  assert.equal(closedRows[0].event, 'talk_turn_failed');
+  assert.equal(closedRows[0].status, 'unknown');
+  assert.equal(closedRows[0].censored, true);
+  closedSession.close();
 }
 
 async function testVoiceControllerReconnect() {
@@ -477,7 +515,8 @@ async function main() {
   assert.equal(textRequests[1].messages[0].content, 'What time is it?');
   assert.equal(textRequests[0].sessionId, textRequests[1].sessionId);
   assert.equal(textSyntheses, 0);
-  assert.equal(textTimings.filter(row => row.event === 'talk_answer_delivered').length, 3);
+  assert.equal(textTimings.filter(row => row.event === 'talk_response_done_enqueued'
+    && row.status === 'enqueued').length, 3);
   assert.equal(textTimings.filter(row => row.event === 'talk_turn_failed').length, 1);
   assert.equal(new Set(textTimings.map(row => row.turn)).size, 4,
     'each Talk input gets a separate opaque timing turn');
@@ -1128,7 +1167,8 @@ async function main() {
       ].sort());
       assert(events.some(event => event.event === 'turn_route_stage'));
       assert(talkTimings.some(event => event.turn === done.timingTurnId
-        && event.event === 'talk_answer_delivered' && event.boundaryKind === boundaryKind));
+        && event.event === 'talk_response_done_enqueued' && event.status === 'enqueued'
+        && event.boundaryKind === boundaryKind));
       assert.doesNotMatch(JSON.stringify(calendar), /calendar tomorrow|agenda|Calendar fixture|PRIVATE/i);
       return done.timingTurnId;
     }
@@ -1142,21 +1182,21 @@ async function main() {
     await coldCalendar;
     frames = talkClient.sent.map(JSON.parse);
     assert(frames.some(event => event.type === 'response.text.done' && /Calendar fixture/.test(event.text)));
-    const coldId = assertCalendarTiming(frames, 'miss', 'talk_text_response_done');
+    const coldId = assertCalendarTiming(frames, 'miss', 'talk_text_response_done_enqueue');
     talkClient.sent.length = 0;
     await talkSession.commitTextTurn("What's on my calendar tomorrow?", 'en');
     frames = talkClient.sent.map(JSON.parse);
-    assert.notEqual(assertCalendarTiming(frames, 'hit', 'talk_text_response_done'), coldId);
+    assert.notEqual(assertCalendarTiming(frames, 'hit', 'talk_text_response_done_enqueue'), coldId);
     talkClient.sent.length = 0;
     await talkSession.commitTextTurn('Wat staat er morgen in mijn agenda?', 'nl');
     frames = talkClient.sent.map(JSON.parse);
-    const dutchColdId = assertCalendarTiming(frames, 'miss', 'talk_text_response_done');
+    const dutchColdId = assertCalendarTiming(frames, 'miss', 'talk_text_response_done_enqueue');
     assert.equal(routeTimings.find(event => event.event === 'calendar_fast_path'
       && event.turn === dutchColdId).language, 'nl');
     talkClient.sent.length = 0;
     await talkSession.commitTextTurn('Wat staat er morgen in mijn agenda?', 'nl');
     frames = talkClient.sent.map(JSON.parse);
-    assertCalendarTiming(frames, 'hit', 'talk_text_response_done');
+    assertCalendarTiming(frames, 'hit', 'talk_text_response_done_enqueue');
     const collector = require('../scripts/aggregate-turn-timing.cjs').createCollector();
     for (const row of [...routeTimings, ...talkTimings]) {
       collector.addLine(`[Frost] latency ${JSON.stringify(row)}`);
@@ -1237,14 +1277,14 @@ async function main() {
       assert(audioFrames.some(event => event.type === 'response.audio.done'));
       assert.equal(reads, 1, 'the original source read is not replayed');
       if (kind === 'calendar') {
-        const audioColdId = assertCalendarTiming(audioFrames, 'miss', 'talk_audio_response_done');
+        const audioColdId = assertCalendarTiming(audioFrames, 'miss', 'talk_audio_response_done_enqueue');
         assert.equal(routeTimings.find(event => event.event === 'calendar_fast_path'
           && event.turn === audioColdId).language, language);
         audioClient.sent.length = 0;
         whisper.emit('message', JSON.stringify({ text: audioPrompt, language }));
         await audioSession.commitTurn();
         audioFrames = audioClient.sent.map(JSON.parse);
-        assert.notEqual(assertCalendarTiming(audioFrames, 'hit', 'talk_audio_response_done'), audioColdId);
+        assert.notEqual(assertCalendarTiming(audioFrames, 'hit', 'talk_audio_response_done_enqueue'), audioColdId);
         assert.equal(reads, 1, 'warm audio does not repeat the source read');
       }
       assert.equal(submitted, undefined);
