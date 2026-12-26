@@ -170,13 +170,16 @@ async function checkApprovalReceipts() {
   const session = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
   const generation = (agentId, runId) => ({ agentId, sessionKey: `agent:${agentId}:fixture`,
     sessionId: `${agentId}-session`, lifecycleRevision: `${agentId}-generation`, runId });
+  const widgetRoot = { agentId: 'frost', sessionKey: 'agent:frost:widget-fixture',
+    sessionId: 'frost-widget-session', lifecycleRevision: 'frost-widget-generation' };
   const origin = { conversationId: 'conversation', root: generation('frost', 'root-run'),
     child: generation('nexus', 'child-run'), toolCallId: 'tool-call' };
   let validOrigin = true;
   const current = structuredClone(origin);
   const options = { getPool: () => pool, ownerPrincipal: () => session.userId, verifyOrigin: async () => validOrigin,
-    verifySessionGeneration: async ({ role, generation: candidate }) =>
-      require('node:util').isDeepStrictEqual(candidate, current[role]) };
+    verifySessionGeneration: async ({ role, generation: candidate, origin: candidateOrigin }) =>
+      require('node:util').isDeepStrictEqual(candidate,
+        candidateOrigin?.kind === 'calls-widget' ? widgetRoot : current[role]) };
   const store = createFrostApprovalReceipts(options);
   const disabled = createFrostApprovalReceipts({ ...options, verifyOrigin: undefined });
   const noGeneration = createFrostApprovalReceipts({ ...options, verifySessionGeneration: undefined });
@@ -283,6 +286,35 @@ async function checkApprovalReceipts() {
       [approvedExpired.id])).rows[0].consumed_at, null, 'An expired receipt stays unconsumed');
     assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects WHERE action_id=$1',
       [approvedExpired.id])).rows[0].n, 0, 'An expired receipt cannot create an effect');
+
+    const callId = '00000000-0000-4000-8000-000000000121';
+    const callRevision = 'd'.repeat(64);
+    const requestId = '00000000-0000-4000-8000-000000000122';
+    const effectArgs = { to: '+15555550123', mode: 'conversation', message: 'Hello, I am Frost.',
+      brief: { task: 'Fixture availability' } };
+    const callAction = { callId, revision: callRevision, effectArgs };
+    const callOrigin = { kind: 'calls-widget', conversationId: 'owner-conversation', callId,
+      callRevision, requestId, root: widgetRoot };
+    const callIntent = await store.stage({ session, tool: 'twilio.call', action: callAction, origin: callOrigin });
+    assert.equal((await decision(callIntent.id, { briefHash: callIntent.brief_hash, decision: 'approve' })).status, 200);
+    await assert.rejects(store.claim({ session, id: callIntent.id, tool: 'twilio.call',
+      action: { ...callAction, revision: 'e'.repeat(64) }, origin: callOrigin }),
+    { code: 'approval-receipt-unavailable' }, 'A call receipt cannot be rebound to a changed brief revision');
+    const callClaim = await store.claim({ session, id: callIntent.id, tool: 'twilio.call',
+      action: callAction, origin: callOrigin });
+    const callKey = effectKey({ taskId: callId, step: 'voicecall.initiate', args: effectArgs });
+    assert.deepEqual(callClaim, { intentId: callIntent.id, actionId: callId, idempotencyKey: callKey, state: 'attempting',
+      tool: 'twilio.call', argsHash: argsHash(effectArgs), taskId: callId, toolCallId: requestId, origin: callOrigin });
+    assert.deepEqual((await db.query(`SELECT action_id,idempotency_key,task_id,tool_call_id,tool,args_hash,state
+      FROM frost_effects WHERE action_id=$1`, [callId])).rows[0], {
+      action_id: callId, idempotency_key: callKey, task_id: callId, tool_call_id: requestId,
+      tool: 'twilio.call', args_hash: argsHash(effectArgs), state: 'attempting',
+    });
+    assert.equal((await db.query('SELECT effect_id FROM frost_approval_receipts WHERE intent_id=$1',
+      [callIntent.id])).rows[0].effect_id, callId);
+    await assert.rejects(store.claim({ session, id: callIntent.id, tool: 'twilio.call',
+      action: callAction, origin: callOrigin }), { code: 'approval-receipt-unavailable' },
+    'A consumed call receipt cannot be replayed');
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
 }
 

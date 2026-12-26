@@ -1,12 +1,14 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';
 import { callGatewayTool } from 'openclaw/plugin-sdk/agent-harness-runtime';
+import { getSessionEntry } from 'openclaw/plugin-sdk/session-store-runtime';
 import { resolveConfiguredRealtimeVoiceProviderAsync } from 'openclaw/plugin-sdk/realtime-voice';
 import { isBlockedHostnameOrIp } from 'openclaw/plugin-sdk/ssrf-runtime';
 import requests from './request.cjs';
 import engines from './engine.cjs';
 import effectKeys from './effect-key.cjs';
 import twilioReconciliation from './twilioReconciliation.cjs';
+import { bindNexusCallTool, createNexusCallApprovalEffects, createNexusCallRunner } from './nexus-call.mjs';
 
 export const FROST_EFFECTS_BRIDGE_STATUS = 'runtime-http-postgresql';
 
@@ -67,8 +69,10 @@ export default definePluginEntry({
         'Enable substantive consults with the owning agent tool policy.');
       check('reports', voice.reports?.enabled === true && voice.reports?.includeTranscript === true
         && voice.live?.transcript === true, 'Enable stock reports and live transcript delivery.');
-      check('report-generation', voice.agentId !== 'nexus',
-        'NEXUS calling is held until report delivery can be bound to the original requester session generation.');
+      check('report-generation', voice.agentId !== 'nexus' || voice.sessionScope === 'per-call'
+        && voice.reports?.enabled === true && voice.reports?.includeTranscript === true
+        && voice.live?.transcript === true,
+      'Use per-call sessions and enable the stock transcript report delivered to the exact requester session.');
       check('outbound', voice.outbound?.defaultMode === 'conversation', 'Use outbound conversation mode.');
       check('inbound', voice.inboundPolicy === 'allowlist', 'Use an inbound allowlist; leave it empty unless callbacks are authorized.');
       check('recording', voice.twilio?.record !== true, 'Raw audio recording must remain disabled for this integration.');
@@ -204,7 +208,8 @@ export default definePluginEntry({
         requests.fail('call-owner-unavailable', 'Use an authorized call conversation.', 409);
       }
       const session = (await call('sessions.describe', { key: identity.sessionKey, agentId: identity.agentId }))?.session;
-      if (session?.key !== identity.sessionKey || session.sessionId !== identity.sessionId || session.archived) {
+      if (session?.key !== identity.sessionKey || session.sessionId !== identity.sessionId || session.archived
+          || identity.lifecycleRevision && session.lifecycleRevision !== identity.lifecycleRevision) {
         requests.fail('call-session-retired', 'This native conversation changed. Reopen its current call brief.', 409);
       }
     }
@@ -287,12 +292,14 @@ export default definePluginEntry({
       };
       try {
         assertCurrent();
-        if (!params || Object.keys(params).some(key => !['identity', 'operation', 'request', 'id', 'revision', 'message', 'carrierVerifiedEnded', 'records', 'confirmLocalRemoval'].includes(key))
+        if (!params || Object.keys(params).some(key => !['identity', 'operation', 'request', 'id', 'revision', 'message',
+          'carrierVerifiedEnded', 'records', 'confirmLocalRemoval', 'approvalClaim'].includes(key))
             || !['prepare', 'start', 'snapshot', 'detail', 'end', 'steer', 'reconcile', 'remove-local'].includes(params.operation)) {
           requests.fail('invalid-call-operation', 'Choose a supported call operation.');
         }
-        if (params.operation === 'start' && voiceConfig().agentId === 'nexus') {
-          requests.fail('call-report-binding-unavailable', 'NEXUS calls are held until exact requester-generation delivery is supported.', 409);
+        if (params.operation === 'start' && (!params.approvalClaim || typeof params.approvalClaim !== 'object'
+            || Array.isArray(params.approvalClaim))) {
+          requests.fail('call-approval-receipt-required', 'The owner-approved call receipt is required.', 409);
         }
         await checkIdentity(params.identity || {});
         assertCurrent();
@@ -302,7 +309,7 @@ export default definePluginEntry({
         if (operation === 'remove-local' && params.confirmLocalRemoval !== true) requests.fail('call-removal-confirmation-required', 'Confirm removal of these local Athena records only.');
         const result = operation === 'remove-local' ? await engine.removeLocal(params.records, identity)
           : operation === 'prepare' ? await engine.prepare(params.request, identity)
-          : operation === 'start' ? await engine.start(params.id, params.revision, identity)
+          : operation === 'start' ? await engine.start(params.id, params.revision, identity, params.approvalClaim)
             : operation === 'end' ? await engine.end(params.id, identity)
               : operation === 'steer' ? await engine.steer(params.id, params.message, identity)
                 : operation === 'reconcile' ? await engine.reconcile(params.id, params.revision, identity)
@@ -350,5 +357,31 @@ export default definePluginEntry({
         return { structuredContent: receipt, content: [{ type: 'text', text: JSON.stringify(receipt) }] };
       },
     }) }, { optional: true, names: ['frost_call'] });
+    api.registerTool({ contextVersion: 2, create: context => bindNexusCallTool({
+      name: 'nexus_call',
+      description: 'Place one reviewed telephone call through the stock Voice Call plugin. This NEXUS-only tool '
+        + 'requires Joris to approve the exact destination, purpose and limits in Frost before any dial. '
+        + 'The approval receipt is consumed in the calls ledger before dispatch. Wait for the exact requester-session '
+        + 'report; an unconfirmed or unknown call is never retried.',
+      parameters: { type: 'object', additionalProperties: false, required: ['request'],
+        properties: { request: requests.requestSchema } },
+      async execute(input, boundContext) {
+        const signal = boundContext.abortSignal;
+        const call = async (method, params, _context, activeSignal) => {
+          activeSignal?.throwIfAborted();
+          boundContext.assertInvocationCurrent();
+          const result = await callGatewayTool(method, { timeoutMs: 60000 }, params,
+            { requireAgentRuntimeIdentity: true, signal: activeSignal });
+          activeSignal?.throwIfAborted();
+          boundContext.assertInvocationCurrent();
+          return result;
+        };
+        const runner = createNexusCallRunner({ call, effects,
+          approvals: createNexusCallApprovalEffects({ baseUrl: effectsBaseUrl, bearer: effectsBearer }),
+          getEntry: (agentId, sessionKey) => getSessionEntry({ agentId, sessionKey }) });
+        const result = await runner.run(boundContext, input.request);
+        return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
+      },
+    }, context) }, { optional: true, names: ['nexus_call'] });
   },
 });

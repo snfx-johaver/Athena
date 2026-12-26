@@ -68,7 +68,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     if (!['applied', 'unchanged'].includes(result.status)) fail('call-review-conflict', 'The call changed. Refresh before acting.', 409);
   }
   const matches = (row, identity) => row && row.sessionKey === identity.sessionKey && row.sessionId === identity.sessionId
-    && row.agentId === identity.agentId;
+    && row.agentId === identity.agentId
+    && (!row.lifecycleRevision || row.lifecycleRevision === identity.lifecycleRevision);
   async function markUnknown(key, lastError) {
     const effect = await effects.get(key);
     if (['succeeded', 'failed'].includes(effect?.state) && effect.manual_resolution === effect.state) return true;
@@ -154,7 +155,30 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     return result;
   }
-  async function start(id, revision, identity) {
+  function approvalOriginMatches(origin, identity, id, revision) {
+    const text = value => typeof value === 'string' && value.length > 0 && value.length <= 1024
+      && !/[\u0000-\u001f\u007f]/.test(value);
+    if (!origin || typeof origin !== 'object' || Array.isArray(origin)
+        || !UUID.test(origin.conversationId || '') || !identity.lifecycleRevision) return false;
+    const sameRoot = root => root?.agentId === identity.agentId && root.sessionKey === identity.sessionKey
+      && root.sessionId === identity.sessionId && root.lifecycleRevision === identity.lifecycleRevision;
+    if (origin.kind === 'calls-widget') {
+      return Object.keys(origin).sort().join(',') === 'callId,callRevision,conversationId,kind,requestId,root'
+        && Object.keys(origin.root || {}).sort().join(',') === 'agentId,lifecycleRevision,sessionId,sessionKey'
+        && origin.callId === id && origin.callRevision === revision && UUID.test(origin.requestId || '')
+        && sameRoot(origin.root);
+    }
+    return Object.keys(origin).sort().join(',') === 'child,conversationId,root,toolCallId'
+      && Object.keys(origin.root || {}).sort().join(',') === 'agentId,lifecycleRevision,runId,sessionId,sessionKey'
+      && Object.keys(origin.child || {}).sort().join(',') === 'agentId,lifecycleRevision,runId,sessionId,sessionKey'
+      && origin.child.agentId === identity.agentId && origin.child.sessionKey === identity.sessionKey
+      && origin.child.sessionId === identity.sessionId && origin.child.lifecycleRevision === identity.lifecycleRevision
+      && origin.child.runId === identity.runId && origin.toolCallId === identity.toolCallId
+      && UUID.test(origin.child.runId || '') && text(origin.root.runId)
+      && typeof origin.root.agentId === 'string' && origin.root.sessionKey.startsWith(`agent:${origin.root.agentId}:`)
+      && text(origin.toolCallId);
+  }
+  async function start(id, revision, identity, approvalClaim = null) {
     await assertCallCurrent(identity);
     let observation = await owned(id, identity);
     let row = observation.value;
@@ -172,17 +196,39 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       args: effectArgs,
     }) : null;
     if (effects) {
-      await effects.begin({
-        actionId: id,
-        idempotencyKey: effectKeyValue,
-        taskId: id,
-        tool: 'twilio.call',
-        argsHash: argsHash(effectArgs),
-      });
+      if (approvalClaim) {
+        if (Object.keys(approvalClaim).some(key => !['actionId', 'idempotencyKey', 'state', 'tool',
+          'argsHash', 'taskId', 'toolCallId', 'intentId', 'origin'].includes(key))
+            || approvalClaim.actionId !== id || approvalClaim.idempotencyKey !== effectKeyValue
+            || approvalClaim.state !== 'attempting' || approvalClaim.tool !== 'twilio.call'
+            || approvalClaim.argsHash !== argsHash(effectArgs) || !UUID.test(approvalClaim.intentId || '')
+            || typeof approvalClaim.toolCallId !== 'string' || !approvalClaim.toolCallId
+            || !approvalOriginMatches(approvalClaim.origin, identity, id, revision)
+            || approvalClaim.taskId !== (approvalClaim.origin.kind === 'calls-widget' ? id : identity.runId)
+            || approvalClaim.toolCallId !== (approvalClaim.origin.kind === 'calls-widget'
+              ? approvalClaim.origin.requestId : identity.toolCallId)) {
+          fail('call-approval-receipt-required', 'The owner-approved call receipt could not be verified.', 409);
+        }
+        const effect = await effects.get(effectKeyValue);
+        if (!effect || effect.action_id !== id || effect.idempotency_key !== effectKeyValue
+            || effect.tool !== 'twilio.call' || effect.args_hash !== argsHash(effectArgs)
+            || effect.task_id !== approvalClaim.taskId || effect.tool_call_id !== approvalClaim.toolCallId
+            || effect.state !== 'attempting') {
+          fail('call-approval-receipt-required', 'The owner-approved call receipt could not be verified.', 409);
+        }
+      } else {
+        await effects.begin({
+          actionId: id,
+          idempotencyKey: effectKeyValue,
+          taskId: id,
+          tool: 'twilio.call',
+          argsHash: argsHash(effectArgs),
+        });
+      }
       await change(id, observation, { ...row, effectIdempotencyKey: effectKeyValue });
       observation = await owned(id, identity);
       row = observation.value;
-      await effects.attempting(effectKeyValue);
+      if (!approvalClaim) await effects.attempting(effectKeyValue);
     }
     // Atomic global admission is retained across restarts and uncertain RPC receipts.
     // Never expire/replay an unknown dial; an operator must reconcile it explicitly.
