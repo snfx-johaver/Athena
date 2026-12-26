@@ -72,6 +72,54 @@ async function main() {
     '22050 Hz samples are interpolated rather than relabeled'
   );
 
+  const textClient = new FakeSocket();
+  textClient.readyState = 1;
+  const textRequests = [];
+  let textSyntheses = 0;
+  const textSession = createOpenclawRealtimeSession({
+    clientWs: textClient,
+    createWhisperSocket() { return new FakeSocket(); },
+    runAgentTurn(request) {
+      textRequests.push(request);
+      return Promise.resolve({ ok: true, text: 'Text Talk answer.' });
+    },
+    synthesize() {
+      textSyntheses++;
+      throw new Error('Text Talk must not synthesize audio');
+    },
+    logger: { warn() {}, error() {} },
+  });
+  textSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  textSession.handleMessage(JSON.stringify({
+    type: 'conversation.item.create',
+    item: {
+      role: 'user',
+      content: [{ type: 'input_text', text: 'Are the lights on in my office?' }],
+    },
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  textSession.handleMessage(JSON.stringify({
+    type: 'conversation.item.create',
+    item: {
+      role: 'user',
+      content: [{ type: 'input_text', text: 'What time is it?' }],
+    },
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(textRequests.length, 2);
+  assert.equal(textRequests[0].messages[0].content, 'Are the lights on in my office?');
+  assert.equal(textRequests[1].messages[0].content, 'What time is it?');
+  assert.equal(textRequests[0].sessionId, textRequests[1].sessionId);
+  assert.equal(textSyntheses, 0);
+  const textFrames = textClient.sent.map(value => JSON.parse(value));
+  assert(textFrames.some(frame => frame.type === 'conversation.item.input_text.completed'));
+  assert(textFrames.some(frame => frame.type === 'response.text.done'
+    && frame.text === 'Text Talk answer.'));
+  assert.equal(textFrames.some(frame => typeof frame.type === 'string'
+    && frame.type.startsWith('response.audio')), false);
+
   const wav = wav24k([1, -2, 3]);
   const extracted = extractPcm16Wav(wav);
   assert.strictEqual(extracted.sampleRate, 24000);

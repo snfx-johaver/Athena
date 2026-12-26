@@ -454,11 +454,11 @@ function createAgentFabricRepository(pool) {
            AND status IN ('completed', 'failed', 'cancelled')
            AND runtime_id = 'openclaw'
            AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
-           AND repository_context->'nativeAgent'->'chatHandoff'->>'sourceAgentId' = 'hearth'
+           AND repository_context->'nativeAgent'->'chatHandoff'->>'sourceAgentId' IN ('hearth', 'frost')
            AND repository_context->'nativeAgent'->'chatHandoff'->>'sourceExperience' = 'chat'
            AND repository_context->'nativeAgent'->'chatHandoff'->>'conversationId' = $3
            AND repository_context->'nativeAgent'->'chatHandoff'->>'targetAgentId'
-             IN ('atlas', 'envoy', 'curator', 'nexus')`,
+             IN ('atlas', 'envoy', 'curator', 'nexus', 'frost')`,
         [owner, taskId, conversationId, correlationId],
       );
       return rowCount === 1;

@@ -911,7 +911,7 @@ function harness(responses, options = {}) {
       const projected = frames.join('');
       ok(turns === 1 && res.writableEnded && projected.includes('"status":424')
         && projected.includes('"reason":"' + reason + '"') && projected.endsWith('data: [DONE]\n\n'),
-      `CONTRACT: ${name} native chat projection is one terminal 424 error frame without a retry`);
+      `CONTRACT: ${name} native chat projection is one terminal 424 error frame without a retry\n${projected}`);
     }
   }
   console.log(`\npassed ${pass}   failed ${fail}\n`);
