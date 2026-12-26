@@ -1317,30 +1317,6 @@ export class VoiceController {
       ws.onopen = () => {
         console.log('[Frost] Realtime pipeline connected');
 
-        try {
-          const pendingTextTaskId = localStorage.getItem('snfx-talk-text-task');
-          if (pendingTextTaskId) {
-            fetch(`/api/frost/tasks/${encodeURIComponent(pendingTextTaskId)}`, {
-              credentials: 'same-origin',
-              headers: { 'Accept': 'application/json' },
-            }).then(response => response.ok ? response.json() : null)
-              .then(payload => {
-                const task = payload?.task;
-                if (task && ['completed', 'failed', 'cancelled'].includes(task.status)) {
-                  const text = typeof task.resultSummary === 'string'
-                    ? task.resultSummary
-                    : typeof task.result_summary === 'string' ? task.result_summary
-                    : '';
-                  if (ws.readyState === 1) {
-                    ws.send(JSON.stringify({ type: 'task.recover', taskId: pendingTextTaskId }));
-                  }
-                  if (text) this.onResponseComplete(text);
-                  localStorage.removeItem('snfx-talk-text-task');
-                }
-              }).catch(() => {});
-          }
-        } catch {}
-
         // Configure the session
         ws.send(JSON.stringify({
           type: 'session.update',
@@ -1354,6 +1330,15 @@ export class VoiceController {
             turn_detection: null,
           },
         }));
+
+        try {
+          const pendingTextTaskId = localStorage.getItem('snfx-talk-text-task');
+          if (pendingTextTaskId) {
+            ws.send(JSON.stringify({ type: 'task.recover', taskId: pendingTextTaskId }));
+          }
+        } catch (error) {
+          console.error('[Frost] Could not recover the Talk text task:', error);
+        }
 
         // Start streaming mic audio
         this._startRealtimeMic({ followUp, followUpSeconds });
@@ -1525,8 +1510,11 @@ export class VoiceController {
         if (event.text) {
           this._realtimeAssistantText = event.text;
         }
-        if (event.taskId) {
-          try { localStorage.setItem('snfx-talk-text-task', event.taskId); } catch {}
+        if (event.taskId && event.status === 'running') {
+          try { localStorage.setItem('snfx-talk-text-task', event.taskId); }
+          catch (error) { console.error('[Frost] Could not save the Talk text task:', error); }
+        } else if (event.taskId && event.status === 'completed') {
+          this._completedTextTaskId = event.taskId;
         }
         break;
 
@@ -1534,6 +1522,16 @@ export class VoiceController {
         if (this._realtimeAssistantText) {
           this.onResponseComplete(this._realtimeAssistantText);
           this._realtimeAssistantText = '';
+        }
+        if (this._completedTextTaskId) {
+          try {
+            if (localStorage.getItem('snfx-talk-text-task') === this._completedTextTaskId) {
+              localStorage.removeItem('snfx-talk-text-task');
+            }
+          } catch (error) {
+            console.error('[Frost] Could not clear the Talk text task:', error);
+          }
+          this._completedTextTaskId = null;
         }
         if (Number.isFinite(this._textDeliveryStartedAtMs)) {
           const elapsedMs = Math.max(0, Math.round(performance.now() - this._textDeliveryStartedAtMs));
@@ -1558,6 +1556,7 @@ export class VoiceController {
           this.onResponseComplete(this._realtimeAssistantText);
           this._realtimeAssistantText = '';
         }
+        this._completedTextTaskId = null;
         this._realtimeTurnCommitted = false;
         this._realtimeHeardSound = true;
         this._realtimeLastSoundAt = Date.now();
@@ -1592,6 +1591,7 @@ export class VoiceController {
     this._realtimeHeardSound = false;
     this._bargeInCandidateFrames = [];
     this._realtimeAssistantText = '';
+    this._completedTextTaskId = null;
     this._setStates({ isProcessing: false, isRecording: false, isSpeaking: false });
     this.onError(message);
 
