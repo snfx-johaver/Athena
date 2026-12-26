@@ -850,11 +850,12 @@ async function main() {
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify(body) });
       assert.equal((await requestBoard('/api/frost/boards', { create_only: true, boards: [{}] })).status, 400);
-      assert.equal((await requestBoard('/api/frost/boards/create-only', { boards: [{}] })).status, 400);
+      assert.equal((await requestBoard('/api/frost/boards/create-only', { boards: [{}] })).status, 503);
       assert.equal((await requestBoard('/api/frost/boards/create-only',
-        { create_only: true, validate_only: true, boards: [{}] })).status, 400);
+        { create_only: true, validate_only: true, boards: [{}] })).status, 503);
       assert.equal((await requestBoard('/api/frost/boards/create-only',
-        { create_only: true, boards: [{}, {}] })).status, 400);
+        { create_only: true, boards: [{}, {}] })).status, 503);
+      assert.equal(saveCount, 0);
       const readReceipt = () => fetch(endpoint + '/api/frost/echo-receipt', { headers: { 'x-fixture-session': 'yes' } });
       assert.equal((await fetch(endpoint + '/api/frost/echo-receipt')).status, 401);
       const missing = await readReceipt();
@@ -886,14 +887,9 @@ async function main() {
         const prepared = await createTool.prepareBeforeToolCallParams(value, { toolCallId: 'create', hookContext: hook });
         return createTool.execute('create', createTool.finalizeBeforeToolCallParams(prepared, prepared));
       };
-      const created = await invokeCreate(createBoard);
-      assert.equal(created.details.action, 'created');
-      const slug = created.details.slug;
-      assert.equal(savedBoards.get(slug).metadata.acting_agent_id, 'frost');
-      assert.equal(savedBoards.get(slug).metadata.runId, hook.runId);
-      const original = structuredClone(savedBoards.get(slug));
-      await assert.rejects(invokeCreate({ ...createBoard, body_md: 'Replacement' }), /refused without overwriting/);
-      assert.deepEqual(savedBoards.get(slug), original);
+      await assert.rejects(invokeCreate(createBoard), /HTTP 503/);
+      assert.equal(saveCount, 0);
+      assert.equal(savedBoards.size, 0);
       async function prepareReceipt() {
         const first = await publish(initialEcho);
         await publish(initialAtlas);
