@@ -290,6 +290,22 @@ function group(summary, stage, category = 'home-state') {
 }
 
 {
+  const tools = [
+    mcp({ callId: 'mail-call', tool: 'mail__read', category: 'mail', elapsedMs: '60' }),
+    mcp({ callId: 'calendar-call', tool: 'calendar__read', category: 'calendar', elapsedMs: '90' }),
+  ];
+  for (const summary of [collect(tools), collect([
+    frost('turn_metadata', { category: 'unknown' }),
+    ...tools,
+  ])]) {
+    assert.equal(group(summary, 'tool:mail__read', 'mail').p50Ms, 60);
+    assert.equal(group(summary, 'tool:calendar__read', 'calendar').p50Ms, 90);
+    assert.equal(group(summary, 'tool:calendar__read', 'mail'), undefined);
+    assert.equal(summary.categoryCoverage[0].dimensions[0], 'unknown');
+  }
+}
+
+{
   const summary = collect([
     frost('turn_metadata', { category: 'chat' }),
     frost('turn_route_stage', { category: 'home-state', requestToRouteMs: 25 }),

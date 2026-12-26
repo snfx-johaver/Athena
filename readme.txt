@@ -89,6 +89,8 @@ their timing fields are available; boundaries without emitted measurements stay
 explicitly uninstrumented rather than receiving inferred durations.
 Turn-stage category attribution uses the server route-stage category when present,
 then turn metadata; MCP tool category is a fallback when turn category is unknown.
+For mixed-category MCP turns without authoritative route or turn metadata, tool
+groups retain each call's category while turn-level category coverage remains unknown.
 `task_creation_to_adapter_metadata` is separate from the server
 `request_to_route` timer.
 For MCP rows, `elapsedMs` and `budgetMs` describe only the first `callTool`
