@@ -252,8 +252,9 @@ async function main() {
       agentId: expectedAgent === 'frost' ? 'forge' : 'frost',
     } } };
     submitted = undefined;
-    await assert.rejects(options.runAgentTurn({ messages: [{ role: 'user', content: 'Another request' }] }),
-      /Native Talk agent must be frost/);
+    const stale = await options.runAgentTurn({ messages: [{ role: 'user', content: 'Another request' }] });
+    assert.equal(stale.ok, true);
+    assert.match(stale.text, /⚠|Native Talk agent changed|Native Talk agent must be frost/);
     assert.equal(submitted, undefined, 'a stale socket never dispatches after configuration changes');
     clientWs.close();
     assert.equal(counts.get('fixture'), 0);

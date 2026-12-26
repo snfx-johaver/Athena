@@ -1852,6 +1852,7 @@ snfx-online/
     postOrder.js              Blog post read order & move-one-step arithmetic
     proxyIdentity.js          Client-IP classification + longitudinal proxy health probe
     publicPayloadGuard.js     Strips private-network addresses from public responses
+    responseLanguage.js       Per-turn EN/NL detection, response validation and localized failure templates
     searxngSearch.js          The one bounded path to SearXNG: an AbortController deadline
                               that stays armed across the BODY read, caps on result count
                               and per-result content, and a timeout that is reported as a

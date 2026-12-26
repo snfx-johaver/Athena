@@ -19,7 +19,7 @@ const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
   abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
   terminalOutcome, steerTarget, steerReceipt, agentId = 'frost', providerStart = false, history, status,
-  spawnResult, toolResult, mutateDescribe, questionRequest } = {}) {
+  spawnResult, toolResult, mutateDescribe, questionRequest, replyText = 'Runtime-owned reply' } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture', agentId),
@@ -129,7 +129,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
               sessionKey: native.sessionKey, seq: ++chatSequence, ...delta } });
           }
           const payload = { runId: native.runId, sessionKey: native.sessionKey, seq: ++chatSequence,
-            state: 'final', message: { content: [{ type: 'text', text: 'Runtime-owned reply' }] } };
+            state: 'final', message: { content: [{ type: 'text', text: replyText }] } };
           this.options.onEvent({ event: 'chat', payload: mutateChat ? mutateChat(payload) : payload });
         }
         return acceptance || { status: 'started', runId: native.runId };
@@ -340,12 +340,14 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     }
 
     for (const objective of ['Hallo, wat is de tijd?', 'Hallo frost, hoe gaat het?', 'hello there']) {
-      const other = fixture({ agentId: 'frost' });
+      const dutch = /^(?:hallo|Hoi)/i.test(objective);
+      const replyText = dutch ? 'Het runtime antwoord is klaar.' : 'This is a runtime-owned English reply.';
+      const other = fixture({ agentId: 'frost', replyText });
       Object.assign(other.task.repository_context.nativeAgent, {
         binding: 'native-chat-turn-v1', agentId: 'frost', envelope: { experience: 'chat' },
       });
       other.task.objective = objective;
-      assert.equal((await other.run()).text, 'Runtime-owned reply');
+      assert.equal((await other.run()).text, replyText);
       assert.ok(other.calls.some(call => call.method === 'chat.send'));
     }
     const attached = fixture({ agentId: 'frost' });
