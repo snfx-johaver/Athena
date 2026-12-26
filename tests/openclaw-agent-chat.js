@@ -4487,7 +4487,7 @@ async function httpTurnFixture(options = {}) {
       });
       parser.push(outcome.output);
       parser.finish();
-      assert.strictEqual(text, 'measured reply');
+      assert.strictEqual(text.replace(/^…/, ''), 'measured reply');
       assert.strictEqual(outcome.cancelled, false);
       assert.deepStrictEqual(metadata, [{ terminalOutcome: 'success' }]);
       assert.strictEqual(outcome.headers['x-snfx-ai-label'], 'OpenClaw / Frost');
@@ -4664,13 +4664,14 @@ async function httpTurnFixture(options = {}) {
       sessionSeed: 'fixture', sessionKey: 'agent:frost-mind:fixture', sessionId: 'session',
       runId, envelope: { experience: 'chat' },
     } } };
-    let aborted = 0;
+    let calls = 0;
+    const lifecycle = [];
     const common = {
       nativeAgentAdmission: async () => ({ ok: true }),
-      runConversation: ({ signal }) => {
-        Date.now = originalNow;
-        signal.addEventListener('abort', () => { aborted++; }, { once: true });
-        return new Promise(() => {});
+      runConversation: async () => {
+        calls++;
+        await new Promise(resolve => setTimeout(resolve, 30));
+        return { ok: true, text: 'completed in the single original run' };
       },
     };
     try {
@@ -4678,54 +4679,18 @@ async function httpTurnFixture(options = {}) {
         if (prefix === '[Frost] latency') records.push(JSON.parse(payload));
       };
       const configured = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 15 })
-        .startNativeTurn(task);
-      assert.strictEqual(configured.nativeOutcome.evidenceSource, 'foreground-cap');
-      assert.deepStrictEqual(records[0], { clock: 'server', unit: 'ms', turn: runId, model: null,
-        event: 'foreground_cap', route: 'native_chat', transcriptClass: 'short',
-        capMs: 15, capBasis: 'configured', elapsedMs: records[0].elapsedMs });
-      assert(records[0].elapsedMs >= 10);
-
-      const now = originalNow();
-      Date.now = () => now;
-      const recall = createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 100,
-        keeperChatContext: async () => {
-          Date.now = () => now + require('../lib/keeperChatContext').KEEPER_RECALL_TURN_TIMEOUT_MS - 20;
-          return { status: 'injected', context: 'private recall context' };
-        },
-      });
-      const recalled = await recall.startNativeTurn({ ...task, objective: 'remember private content' });
-      assert.strictEqual(recalled.nativeOutcome.evidenceSource, 'foreground-cap');
-      assert.strictEqual(records[1].route, 'native_chat_recall');
-      assert.strictEqual(records[1].capBasis, 'recall_deadline');
-      assert.strictEqual(records[1].capMs, 20);
-      assert(records[1].elapsedMs >= 15);
-
-      const other = { ...task, objective: 'private'.repeat(30), repository_context: {
-        nativeAgent: { ...task.repository_context.nativeAgent, runId: 'private invalid run id',
-          envelope: { experience: 'agent' } },
-      } };
-      await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5 }).startNativeTurn(other);
-      assert.strictEqual(records[2].route, 'native_other');
-      assert.strictEqual(records[2].transcriptClass, 'long');
-      assert.strictEqual(records[2].turn, null);
-      assert.strictEqual(records[2].capMs, 5);
-      assert.strictEqual(aborted, 3);
-      assert.doesNotMatch(JSON.stringify(records), /private|remember/);
-
-      const abortWinner = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 0.5,
-        runConversation: ({ signal }) => new Promise(resolve => {
-          signal.addEventListener('abort', () => resolve({ ok: false, reason: 'aborted' }), { once: true });
-        }),
-      }).startNativeTurn({ ...task, objective: ' ' });
-      assert.strictEqual(abortWinner.reason, 'aborted');
-      assert.strictEqual(records[3].transcriptClass, 'empty');
-      assert.strictEqual(records[3].capMs, 1);
-      assert.strictEqual(records[3].capBasis, 'configured');
-
-      const completed = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 5,
-        runConversation: async () => ({ ok: true, text: 'completed' }) }).startNativeTurn(task);
-      assert.strictEqual(completed.text, 'completed');
-      assert.strictEqual(records.length, 4);
+        .startNativeTurn(task, {
+          onLifecycleEvent: async event => lifecycle.push(event),
+        });
+      assert.strictEqual(calls, 1, 'foreground holding does not replay the turn');
+      assert.strictEqual(configured.text, 'completed in the single original run');
+      assert(lifecycle.some(event => event.type === 'runtime.answer_delta'
+        && /continuing|…|achtergrond/i.test(event.text)),
+        'holding text is emitted immediately in the original lifecycle');
+      assert(records.some(record => record.event === 'holding_to_native_final'
+        && record.status === 'delivered'
+        && record.boundaryKind === 'native_promise_resolution'));
+      assert.doesNotMatch(JSON.stringify(records), /foreground_cap|Dat duurt te lang|try again/i);
     } finally {
       Date.now = originalNow;
       console.log = originalLog;
@@ -4754,7 +4719,7 @@ async function httpTurnFixture(options = {}) {
         search: async () => { searchCalls++; return { engine: 'pgvector', retrieval: 'semantic', results: rows }; },
       }),
       weatherFastPath: async text => { weatherCalls++; return text === 'weather now' ? { text: 'Weather unavailable.' } : null; },
-      runConversation: async options => { calls++; return { ok: true, text: options.keeperContext ? 'Synthesized' : 'Native' }; },
+      runConversation: async options => { calls++; return { ok: true, text: options.keeperContext ? 'Synthesized' : 'This is an English answer.' }; },
     });
     const task = taskFor('frost');
     const answer = await adapter.startNativeTurn(task);
@@ -4768,7 +4733,7 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(calls, 0);
     for (const [objective, expected] of [['Hey Frost, what do you remember about Maple Office, please?',
       'Volgens Keeper: "The office is painted blue."'], ['weather now', 'Weather unavailable.'],
-    ['Hey Frost, turn on the light', 'Native']]) {
+    ['Hey Frost, turn on the light', 'This is an English answer.']]) {
       const answer = await adapter.startNativeTurn({ ...taskFor('frost'), objective });
       assert.strictEqual(answer.text, expected, objective);
     }
@@ -4863,7 +4828,12 @@ async function httpTurnFixture(options = {}) {
         settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
         now: () => new Date('2026-09-30T22:00:00Z'),
       }),
-      runConversation: async () => { models++; return { ok: true, text: 'Native' }; },
+      runConversation: async options => {
+        models++;
+        const objective = String(options.messages?.at(-1)?.content || '');
+        return { ok: true, text: /\b(?:het|de|wat|staat|morgen)\b/i.test(objective)
+          ? 'Het antwoord is klaar.' : 'This is an English answer.' };
+      },
     });
     const task = { objective: '', repository_context: { nativeAgent: {
       origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost-mind',
@@ -4890,13 +4860,15 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(models, 0);
     const householdCallsBeforeCalendar = householdCalls.length;
     for (const objective of ["What's on my calendar tomorrow?", 'Wat staat er morgen in mijn agenda?']) {
-      assert.strictEqual((await adapter.startNativeTurn({ ...task, objective })).text, 'Native');
+      const answer = await adapter.startNativeTurn({ ...task, objective });
+      assert.strictEqual(answer.text, /\b(?:het|de|wat|staat|morgen)\b/i.test(objective)
+        ? 'Het antwoord is klaar.' : 'This is an English answer.');
     }
     assert.strictEqual(householdCalls.length, householdCallsBeforeCalendar,
       'calendar reads bypass the household integration and enter Frost Mind');
     assert.strictEqual(models, 2);
     const write = 'Add a meeting to my calendar tomorrow';
-    assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: write })).text, 'Native');
+    assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: write })).text, 'This is an English answer.');
     assert.strictEqual(householdCalls.at(-1), write, 'calendar writes retain the existing fast-path check');
     assert.strictEqual(models, 3);
   });
@@ -4956,7 +4928,12 @@ async function httpTurnFixture(options = {}) {
     await check(`${reason} remains a failed stream after heartbeats, never a successful 200 answer`, async () => {
       const outcome = await httpTurnFixture({ result: { ok: false, reason } });
       assert.equal(outcome.transportError, undefined, 'Parser assertions require a complete HTTP fixture response');
-      const parser = createChatStreamParser({ onDelta: () => assert.fail('failure must not emit model text') });
+      const parser = createChatStreamParser({
+        onDelta: delta => {
+          assert(/^(?:…|I am continuing this in the background|Ik zet dit op de achtergrond voort)/.test(delta),
+            'only the holding line may precede a terminal failure');
+        },
+      });
       assert.throws(() => parser.push(outcome.output), error => {
         assert.strictEqual(error.reason, reason);
         assert.strictEqual(error.provider, 'openclaw');
@@ -4988,7 +4965,12 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual((outcome.output.match(/"terminalOutcome"/g) || []).length, 1);
     assert(outcome.output.indexOf('"terminalOutcome"') < outcome.output.indexOf('[DONE]'));
     assert.doesNotMatch(outcome.output, /fixture upstream error/);
-    const parser = createChatStreamParser({ onDelta: () => assert.fail('unexpected reply') });
+    const parser = createChatStreamParser({
+      onDelta: delta => {
+        assert(/^(?:…|I am continuing this in the background|Ik zet dit op de achtergrond voort)/.test(delta),
+          'only the holding line may precede an upstream rejection');
+      },
+    });
     assert.throws(() => parser.push(outcome.output), error => error.reason === 'upstream_error');
   });
 

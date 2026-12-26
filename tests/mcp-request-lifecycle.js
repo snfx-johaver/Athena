@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 const Module = require('module');
 const http = require('http');
-const { EventEmitter, once } = require('events');
+const { EventEmitter, getEventListeners, once } = require('events');
 const { execFileSync } = require('child_process');
 const root = path.join(__dirname, '..');
 const read = file => process.env.MCP_LIFECYCLE_REF
@@ -234,6 +234,168 @@ async function main() {
       callTool: async () => { batchCalls++; batchAbort.abort(); return { ok: true, text: '{}' }; },
     });
     assert.strictEqual(batchCalls, 1);
+  });
+  await check('an aborted in-flight tool emits one unknown stage even if it has not settled', async () => {
+    const abort = new AbortController();
+    const logs = [];
+    let release, entered, calls = 0;
+    const ready = new Promise(resolve => { entered = resolve; });
+    const running = loop.executeToolCalls([
+      { id: 'first', name: names[1], arguments: '{}' },
+      { id: 'second', name: names[1], arguments: '{}' },
+    ], {
+      routes: catalogue.routes, signal: abort.signal, runId: 'fixture-turn', timeoutMs: 200,
+      logger: { log: line => logs.push(line), warn() {} },
+      callTool: async () => {
+        calls++;
+        entered();
+        return new Promise(resolve => { release = resolve; });
+      },
+    });
+    await ready;
+    abort.abort();
+    let stages = logs.filter(line => line.startsWith('[MCP] stage=tool '));
+    let result;
+    try {
+      assert.strictEqual(stages.length, 1, 'the abort itself emits the stage before settlement');
+      assert.match(stages[0], /\bstatus=unknown\b/);
+      assert.match(stages[0], /\bcensored=false\b/);
+      assert.match(stages[0], /\bbudgetMs=200\b/);
+      assert.doesNotMatch(stages[0], /\belapsedMs=/, 'an unfinished await has no completion latency');
+    } finally {
+      release({ ok: true, text: 'PRIVATE_RESULT' });
+      result = await running;
+    }
+    assert.deepStrictEqual(result, []);
+    stages = logs.filter(line => line.startsWith('[MCP] stage=tool '));
+    assert.strictEqual(stages.length, 1, 'settlement does not emit a duplicate or claim success');
+    assert.strictEqual(calls, 1, 'no second tool is executed');
+    assert.doesNotMatch(stages[0], /PRIVATE_RESULT/);
+  });
+  await check('aborting post-call verification reports unknown, not a verified outcome', async () => {
+    const abort = new AbortController();
+    const logs = [];
+    let release, entered;
+    const ready = new Promise(resolve => { entered = resolve; });
+    const running = loop.executeToolCalls([{
+      id: 'action', name: 'homeassistant__entity_action',
+      arguments: '{"entity_id":"light.fixture","action":"turn_on"}',
+    }], {
+      routes: { homeassistant__entity_action: { url: 'http://offline.invalid' } },
+      knownEntityIds: new Set(['light.fixture']), signal: abort.signal,
+      logger: { log: line => logs.push(line), warn() {} },
+      callTool: async (_server, name) => {
+        if (name === 'homeassistant__entity_action') return { ok: true, text: 'accepted', censored: true };
+        entered();
+        return new Promise(resolve => { release = resolve; });
+      },
+    });
+    await ready;
+    abort.abort();
+    release({ ok: true, text: '{"entity_id":"light.fixture","state":"on"}' });
+    assert.deepStrictEqual(await running, []);
+    const stages = logs.filter(line => line.startsWith('[MCP] stage=tool '));
+    assert.strictEqual(stages.length, 1);
+    assert.match(stages[0], /\bstatus=unknown\b/);
+    assert.match(stages[0], /\belapsedMs=\d+\b/, 'the completed first wrapper has a measured duration');
+    assert.match(stages[0], /\bcensored=true\b/, 'known payload redaction remains visible');
+  });
+  await check('tool abort observers are removed after completion and recovery errors', async () => {
+    const signal = new AbortController().signal;
+    await loop.executeToolCalls([{ id: 'normal', name: names[1], arguments: '{}' }], {
+      routes: catalogue.routes, signal, logger: silent,
+      callTool: async () => ({ ok: true, text: '{}' }),
+    });
+    assert.strictEqual(getEventListeners(signal, 'abort').length, 0);
+    let calls = 0;
+    const name = 'network__unifi_tool_index';
+    await assert.rejects(loop.executeToolCalls([{
+      id: 'recovery', name, arguments: '{"category":"health"}',
+    }], {
+      routes: { [name]: { url: 'http://offline.invalid' } }, signal, timeoutMs: 1000, logger: silent,
+      callTool: async () => {
+        calls++;
+        if (calls === 1) return { ok: true, text: '{"tools":[],"categories":["system"]}' };
+        throw new Error('fixture recovery failure');
+      },
+    }), /fixture recovery failure/);
+    assert.strictEqual(getEventListeners(signal, 'abort').length, 0);
+  });
+  await check('the MCP timeout option is per call, not a shared multi-round deadline', async () => {
+    let clock = 0, models = 0;
+    const budgets = [];
+    const realNow = Date.now;
+    try {
+      Date.now = () => clock;
+      const outcome = await loop.runOpenAiToolLoop({
+        messages: [], tools: [], routes: catalogue.routes, timeoutMs: 100, perToolTimeoutMs: 100,
+        requestUpstream: async () => {
+          models++;
+          return { ok: true, chunks: models <= 2 ? chunks('', names[1]) : chunks('Finished') };
+        },
+        callTool: async (_server, _name, _args, options) => {
+          budgets.push(options.timeoutMs);
+          clock += 60;
+          return { ok: true, text: '{}' };
+        },
+        write() {}, logger: silent,
+      });
+      assert.strictEqual(outcome.ok, true);
+      assert.deepStrictEqual(budgets, [100, 100]);
+      assert.strictEqual(clock, 120, 'two calls can consume more than the nominal per-call timeout');
+      assert.strictEqual(models, 3);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+  await check('an external deadline aborts an in-flight second-batch MCP fetch without replay', async () => {
+    const deadline = new AbortController();
+    let models = 0, calls = 0, rpcSignal, entered;
+    const ready = new Promise(resolve => { entered = resolve; });
+    const running = loop.runOpenAiToolLoop({
+      messages: [], tools: [], routes: catalogue.routes, timeoutMs: 1000, signal: deadline.signal,
+      requestUpstream: async () => {
+        models++;
+        return { ok: true, chunks: chunks('', names[1]) };
+      },
+      callTool: (server, name, args, options) => client.callTool(server, name, args, {
+        ...options,
+        fetchImpl: async (_url, init) => {
+          calls++;
+          if (calls === 1) return { ok: true, text: async () => JSON.stringify({
+            jsonrpc: '2.0', result: { content: [{ type: 'text', text: '{}' }] },
+          }) };
+          rpcSignal = init.signal;
+          return new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+            entered();
+          });
+        },
+      }),
+      write() {}, logger: silent,
+    });
+    await ready;
+    deadline.abort(new DOMException('Turn deadline', 'TimeoutError'));
+    const outcome = await running;
+    assert.strictEqual(rpcSignal.aborted, true);
+    assert.strictEqual(outcome.reason, 'cancelled');
+    assert.strictEqual(calls, 2);
+    assert.strictEqual(models, 2, 'no replay or later model round starts');
+  });
+  await check('the loop cannot interrupt an upstream transport that does not observe the deadline', async () => {
+    const deadline = new AbortController();
+    let release, settled = false;
+    const upstream = new Promise(resolve => { release = resolve; });
+    const running = loop.runOpenAiToolLoop({
+      messages: [], tools: [], routes: {}, signal: deadline.signal,
+      requestUpstream: async () => upstream, callTool: async () => assert.fail('no tool should run'),
+      write() {}, logger: silent,
+    }).then(result => { settled = true; return result; });
+    deadline.abort();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(settled, false, 'the upstream callback must observe the signal itself');
+    release({ ok: true, chunks: chunks('late') });
+    assert.strictEqual((await running).reason, 'cancelled');
   });
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;

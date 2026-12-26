@@ -147,6 +147,127 @@ const { pathToFileURL } = require('node:url');
     attribute_keys: null,
   } });
 
+  const partialPrepared = tool.prepareBeforeToolCallParams(
+    { entity_id: ['light.office_fixture', 'climate.office_fixture'] },
+    { toolCallId: 'partial-call', hookContext: hook },
+  );
+  const savedClimate = mockPayload.data.states['climate.office_fixture'];
+  delete mockPayload.data.states['climate.office_fixture'];
+  const partial = JSON.parse((await tool.execute('partial-call',
+    tool.finalizeBeforeToolCallParams(partialPrepared, partialPrepared))).content[0].text);
+  assert.deepEqual(partial, { states: [{ entity_id: 'light.office_fixture', state: 'off' }], missing: 1 });
+  mockPayload.data.states['climate.office_fixture'] = savedClimate;
+
+  for (const stage of ['source loading', 'connection', 'discovery', 'state read']) {
+    let definition, release, entered, closeCalls = 0, reads = 0;
+    const ready = new Promise(resolve => { entered = resolve; });
+    const pause = () => { entered(); return new Promise(resolve => { release = resolve; }); };
+    class StallingClient extends Client {
+      async connect(...args) { return stage === 'connection' ? pause() : super.connect(...args); }
+      async listTools(...args) { return stage === 'discovery' ? pause() : super.listTools(...args); }
+      async callTool(...args) {
+        reads++;
+        return stage === 'state read' ? pause() : super.callTool(...args);
+      }
+      async close() { closeCalls++; }
+    }
+    registerHearthOfficeRead({
+      runtime: { config: { current: () => config } },
+      registerTool(value) { definition = value; },
+    }, { loadMcp: async () => {
+      if (stage === 'source loading') await pause();
+      return { Client: StallingClient, StreamableHTTPClientTransport: Transport };
+    } });
+    const instance = definition.create(context);
+    const preparedCall = instance.prepareBeforeToolCallParams({ entity_id: 'light.office_fixture' },
+      { toolCallId: 'deadline-call', hookContext: hook });
+    const abort = new AbortController();
+    const pending = instance.execute('deadline-call',
+      instance.finalizeBeforeToolCallParams(preparedCall, preparedCall), abort.signal);
+    await ready;
+    abort.abort();
+    try {
+      await assert.rejects(pending, new RegExp(`HEARTH office read ${stage} timed out or was cancelled`));
+      assert.equal(reads, stage === 'state read' ? 1 : 0);
+      assert.equal(closeCalls, stage === 'source loading' ? 0 : 1);
+    } finally {
+      release(stage === 'discovery' ? await new Client().listTools() : undefined);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(reads, stage === 'state read' ? 1 : 0, 'Late completion cannot dispatch a new read');
+  }
+
+  {
+    let definition;
+    const timeouts = [];
+    const originalTimeout = AbortSignal.timeout;
+    AbortSignal.timeout = ms => {
+      timeouts.push(ms);
+      return originalTimeout(ms === 10000 ? 25 : ms);
+    };
+    const keepAlive = setTimeout(() => {}, 2000);
+    try {
+      registerHearthOfficeRead({
+        runtime: { config: { current: () => config } },
+        registerTool(value) { definition = value; },
+      }, { loadMcp: () => new Promise(() => {}) });
+      const instance = definition.create(context);
+      const preparedCall = instance.prepareBeforeToolCallParams({ entity_id: 'light.office_fixture' },
+        { toolCallId: 'budget-call', hookContext: hook });
+      await assert.rejects(() => instance.execute('budget-call',
+        instance.finalizeBeforeToolCallParams(preparedCall, preparedCall)), /source loading timed out/);
+      assert.deepEqual(timeouts, [10000], 'The read owns a ten-second total source budget');
+    } finally {
+      clearTimeout(keepAlive);
+      AbortSignal.timeout = originalTimeout;
+    }
+  }
+
+  {
+    let definition, entered;
+    const ready = new Promise(resolve => { entered = resolve; });
+    class StallingCloseClient extends Client {
+      async close() { entered(); return new Promise(() => {}); }
+    }
+    registerHearthOfficeRead({
+      runtime: { config: { current: () => config } },
+      registerTool(value) { definition = value; },
+    }, { loadMcp: async () => ({ Client: StallingCloseClient, StreamableHTTPClientTransport: Transport }) });
+    const instance = definition.create(context);
+    const preparedCall = instance.prepareBeforeToolCallParams({ entity_id: 'light.office_fixture' },
+      { toolCallId: 'cleanup-call', hookContext: hook });
+    const pending = instance.execute('cleanup-call', instance.finalizeBeforeToolCallParams(preparedCall, preparedCall));
+    await ready;
+    const keepAlive = setTimeout(() => {}, 2000);
+    try {
+      await assert.rejects(pending, /HEARTH office read cleanup timed out or was cancelled/);
+    } finally {
+      clearTimeout(keepAlive);
+    }
+  }
+
+  {
+    let definition;
+    class FailedCleanupClient extends Client {
+      async listTools() { throw new Error('PRIVATE_SOURCE_FAILURE'); }
+      async close() { throw new Error('PRIVATE_CLEANUP_FAILURE'); }
+    }
+    registerHearthOfficeRead({
+      runtime: { config: { current: () => config } },
+      registerTool(value) { definition = value; },
+    }, { loadMcp: async () => ({ Client: FailedCleanupClient, StreamableHTTPClientTransport: Transport }) });
+    const instance = definition.create(context);
+    const preparedCall = instance.prepareBeforeToolCallParams({ entity_id: 'light.office_fixture' },
+      { toolCallId: 'failed-cleanup-call', hookContext: hook });
+    await assert.rejects(() => instance.execute('failed-cleanup-call',
+      instance.finalizeBeforeToolCallParams(preparedCall, preparedCall)), error => {
+      assert.match(error.message, /source call failed.*cleanup failed/);
+      assert.doesNotMatch(error.message, /PRIVATE_/);
+      assert.equal(error.errors.length, 2);
+      return true;
+    });
+  }
+
   const climatePrepared = tool.prepareBeforeToolCallParams({ entity_id: 'climate.office_fixture' }, {
     toolCallId: 'fixture-call',
     hookContext: hook,
