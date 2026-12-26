@@ -4677,9 +4677,16 @@ async function httpTurnFixture(options = {}) {
       console.log = (prefix, payload) => {
         if (prefix === '[Frost] latency') records.push(JSON.parse(payload));
       };
+      const handoffs = [];
       const configured = await createOpenClawRuntimeAdapter({ ...common, foregroundCapMs: 15 })
-        .startNativeTurn(task);
-      assert.strictEqual(configured.nativeOutcome.evidenceSource, 'foreground-cap');
+        .startNativeTurn(task, { startForegroundHandover: async handoff => {
+          handoffs.push(handoff);
+          return { ok: true };
+        } });
+      assert.strictEqual(configured.nativeOutcome.evidenceSource, 'foreground-handover');
+      assert.match(configured.text, /…|continuing|werk/i);
+      assert.doesNotMatch(configured.text, /Dat duurt te lang|try again|probeert? het zo nog eens/i);
+      assert.strictEqual(handoffs.length, 1);
       assert.deepStrictEqual(records[0], { clock: 'server', unit: 'ms', turn: runId, model: null,
         event: 'foreground_cap', route: 'native_chat', transcriptClass: 'short',
         capMs: 15, capBasis: 'configured', elapsedMs: records[0].elapsedMs });
@@ -4694,7 +4701,7 @@ async function httpTurnFixture(options = {}) {
         },
       });
       const recalled = await recall.startNativeTurn({ ...task, objective: 'remember private content' });
-      assert.strictEqual(recalled.nativeOutcome.evidenceSource, 'foreground-cap');
+      assert.strictEqual(recalled.nativeOutcome.evidenceSource, 'foreground-handover');
       assert.strictEqual(records[1].route, 'native_chat_recall');
       assert.strictEqual(records[1].capBasis, 'recall_deadline');
       assert.strictEqual(records[1].capMs, 20);
