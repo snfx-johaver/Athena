@@ -1657,9 +1657,13 @@ The candidate preserves other identities and model/provider definitions (includi
 existing native provider and GitHub Copilot runtime mappings), auth profiles, MCP
 connections, Signal/WhatsApp channels, plugin configuration/credentials and
 native transport settings. Apart from the Frost Graph additions below, it preserves
-native tool profiles, allow/alsoAllow/deny/provider/sender controls and subagent allowlists. Without
+native tool profiles, allow/alsoAllow/deny/provider/sender controls and subagent allowlists, except
+for targeted NEXUS calls and messaging selections when those plugins are already
+enabled. That path rejects conflicting inherited restrictions rather than
+overriding them; it does not enable plugins. NEXUS call ownership remains
+held until original-session report binding is qualified. Without
 a configured profile it defaults to native `tools.profile: "full"`; enabled
-plugins do not automatically acquire optional-tool grants. It makes
+plugins otherwise do not automatically acquire optional-tool grants. It makes
 `frost` the native system and Talk agent id (legacy `default` markers are removed because
 installed OpenClaw rejects them under explicit ownership) and retains
 `agents.ownership: "explicit"`. It does not create wildcard worker grants.
@@ -1690,7 +1694,7 @@ For the retired split, the offline candidate accepts exactly `frost-mind`,
 `llama`-provider Qwen3.8-27B without fallback, Forge on the explicit frontier
 model without fallback, and a tool-denied, memory-disabled voice agent. It
 retains the mind's workspace, agent directory, model and tool policy as Frost
-(apart from the scoped Graph tool additions above),
+(apart from the scoped Graph and NEXUS delegation tool additions),
 maps explicit split channel bindings and the known active-memory agent list,
 maps the known Voice Call owner and per-number `frost-mind` owners to Frost
 without changing inbound admission, and bounds subagent concurrency and depth
@@ -2762,6 +2766,10 @@ after installing that closure to check literal Windows batch arguments and
 the extension's actual MCP stdio transport.
 Copy the tracked source directory rather than relying on `npm pack`: npm
 tarballs omit `package-lock.json`, so a tarball alone is not this locked closure.
+Fresh installations also include the complete source closure in the read-only
+`/app/athena-plugins/snfx-communications` bundle. Copy it to an operator-owned
+writable extension directory before installing its locked dependencies; bundling
+the source does not install dependencies, enable the plugin or grant tool access.
 
 The host must supply the public `openclaw/plugin-sdk` entry points imported
 by `index.mjs`: plugin-entry, secret-file-runtime, session-store-runtime,

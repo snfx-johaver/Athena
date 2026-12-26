@@ -147,6 +147,18 @@ try {
       fs.readFileSync(path.join(buildRoot, 'extensions', plugin, name)),
       fs.readFileSync(path.join(repository, 'integrations', 'openclaw', plugin, name)));
   }
+  const communications = path.join(buildRoot, 'extensions', 'snfx-communications');
+  const communicationsSource = path.join(repository, 'integrations', 'openclaw', 'snfx-communications');
+  assert.deepEqual(fs.readdirSync(communications).sort(),
+    fs.readdirSync(communicationsSource, { withFileTypes: true }).filter(entry => entry.isFile()).map(entry => entry.name).sort(),
+    'the complete locked communications source closure is bundled');
+  assert.equal(config.plugins.entries['snfx-communications'], undefined, 'communications remains opt-in');
+  for (const name of fs.readdirSync(communications).filter(file => /\.(mjs|cjs)$/.test(file))) {
+    const text = fs.readFileSync(path.join(communications, name), 'utf8');
+    for (const match of text.matchAll(/(?:from\s+|require\()['"](\.\/[^'"]+)['"]/g)) {
+      assert(fs.existsSync(path.resolve(communications, match[1])), `${name} is missing ${match[1]}`);
+    }
+  }
   const loadCallsEngine = spawnSync(process.execPath, ['-e',
     'if(typeof require(process.argv[1]).createCallEngine!=="function")throw Error("Missing packaged calls engine");',
     path.join(buildRoot, 'extensions', 'snfx-calls', 'engine.cjs')],
