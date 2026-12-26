@@ -190,6 +190,8 @@ async function main() {
 
   const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   assert.match(server, /turn\.textOnly[\s\S]*nativeConversations\.create[\s\S]*agentFabricService\.createTask[\s\S]*readTask/);
+  assert.match(server, /readTask\(taskId, talkOwner\)[\s\S]*terminal\.status/);
+  assert.match(server, /req\.session\?\.(?:username)[\s\S]*talkOwner/);
   const realtimeStart = server.indexOf('function openOpenclawRealtime(');
   const realtimeEnd = server.indexOf('\n  server.listen(', realtimeStart);
   assert.ok(realtimeStart >= 0 && realtimeEnd > realtimeStart, 'actual OpenClaw realtime route extracted');
@@ -203,6 +205,8 @@ async function main() {
     let requestOptions;
     let stopped = 0;
     let submitted;
+    let textTask;
+    let textTaskReads = 0;
     const delivered = [];
     let resolveSnapshot;
     const snapshotPromise = new Promise(resolve => { resolveSnapshot = resolve; });
@@ -233,6 +237,28 @@ async function main() {
         }),
       }),
       runOpenclawConversation: async value => { submitted = value; return { ok: true, text: 'answer' }; },
+      nativeConversations: {
+        create: async (owner, input) => ({
+          conversationId: '00000000-0000-4000-8000-000000000321',
+          owner,
+          agentId: input.agentId,
+        }),
+      },
+      agentFabricService: {
+        createTask: async (input, owner) => {
+          textTask = { input, owner };
+          return { ok: true, task: { id: '00000000-0000-4000-8000-000000000654' } };
+        },
+        readTask: async (taskId, owner) => {
+          textTaskReads++;
+          return {
+            id: taskId,
+            owner,
+            status: 'completed',
+            result_summary: 'Durable text Talk answer.',
+          };
+        },
+      },
       createOpenclawRealtimeSession: value => {
         options = value;
         return { handleMessage: data => delivered.push(data), close() {} };
@@ -256,6 +282,25 @@ async function main() {
     await options.runAgentTurn({ agentId: 'forge', messages: [{ role: 'user', content: 'A request' }] });
     assert.equal(submitted.agentId, expectedAgent, 'native turn uses the same server-selected agent');
     assert.equal(submitted.model, undefined);
+    if (expectedAgent === 'frost') {
+      const textAnswer = await options.runAgentTurn({
+        textOnly: true,
+        inputLanguage: 'en',
+        messages: [{ role: 'user', content: 'Explain this in text only' }],
+        signal: new AbortController().signal,
+      });
+      assert.equal(textAnswer.ok, true);
+      assert.equal(textAnswer.taskId, '00000000-0000-4000-8000-000000000654');
+      assert.match(textAnswer.text, /continuing|…/i);
+      const textFinal = await textAnswer.backgroundContinuation;
+      assert.equal(textFinal.ok, true);
+      assert.equal(textFinal.text, 'Durable text Talk answer.');
+      assert.equal(textTask.owner, 'fixture');
+      assert.equal(textTask.input.mode, 'native-task');
+      assert.match(textTask.input.objective, /Current owner turn: Explain this in text only/);
+      assert.match(textTask.input.objective, /Previous owner turn:/);
+      assert(textTaskReads >= 1, 'text task reads the direct task status, not an {ok,task} wrapper');
+    }
     for (const [prompt, expected] of [
       ['What time is it?', 'It is 00:00 (Europe/Amsterdam).'],
       ['Welke datum is het vandaag?', 'Het is donderdag 1 oktober 2026 (Europe/Amsterdam).'],
@@ -393,6 +438,7 @@ async function main() {
   assert.match(voice, /case 'response\.text\.delta':/);
   assert.match(voice, /case 'response\.text\.done':/);
   assert.match(voice, /snfx-talk-text-task/);
+  assert.match(voice, /frost:delivery_timing/);
 
   console.log('OpenClaw browser realtime checks passed');
 }

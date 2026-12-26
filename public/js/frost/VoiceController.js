@@ -1510,6 +1510,9 @@ export class VoiceController {
 
       case 'response.text.delta':
         if (event.delta) {
+          if (!Number.isFinite(this._textDeliveryStartedAtMs)) {
+            this._textDeliveryStartedAtMs = performance.now();
+          }
           this._realtimeAssistantText += event.delta;
           this.onResponse(event.delta);
         }
@@ -1528,6 +1531,21 @@ export class VoiceController {
         if (this._realtimeAssistantText) {
           this.onResponseComplete(this._realtimeAssistantText);
           this._realtimeAssistantText = '';
+        }
+        if (Number.isFinite(this._textDeliveryStartedAtMs)) {
+          const elapsedMs = Math.max(0, Math.round(performance.now() - this._textDeliveryStartedAtMs));
+          try {
+            window.dispatchEvent(new CustomEvent('frost:delivery_timing', {
+              detail: {
+                boundaryKind: 'talk_text_client_response_done',
+                ingress: 'talk',
+                status: 'delivered',
+                elapsedMs,
+                censored: false,
+              },
+            }));
+          } catch {}
+          this._textDeliveryStartedAtMs = null;
         }
         this._setState('isProcessing', false);
         break;
