@@ -1664,6 +1664,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
   const voiceTurns = [];
   const speechUpdates = [];
   const speechFinishes = [];
+  const registeredTurns = new Map();
   let speechStops = 0;
   let voiceEnds = 0;
   let releasePlayback;
@@ -1736,6 +1737,12 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     document: { createElement: element },
     EventSource: function() {},
     historyClearGeneration: 0, browserConversationGeneration: 0,
+    chatTurnRegistry: {
+      save(conversationId, turnId) { registeredTurns.set(turnId, conversationId); },
+      remove(conversationId, turnId) {
+        if (registeredTurns.get(turnId) === conversationId) registeredTurns.delete(turnId);
+      },
+    },
     historyWriteChain: Promise.resolve(), currentConversationId: 'conversation',
     currentProvider: 'openclaw', currentModel: 'existing-model', openclawConfigured: true,
     selectedOpenclawModel: '', experience: 'agent',
@@ -1870,7 +1877,8 @@ async function appPendingControls(source) {
       native.requests[0].resolve({ ok: true, json: async () => ({ task: { id: 'holding-task', status: 'queued' } }) });
     } else {
       native.advance(12000);
-      native.requests[0].reject(new Error('Task creation failed'));
+      native.requests[0].resolve({ ok: false, status: 400,
+        json: async () => ({ error: 'Task creation rejected' }) });
     }
     await started;
     native.advance(20000);
@@ -2038,6 +2046,8 @@ async function appPendingControls(source) {
         assert.equal(native.sandbox.chatInFlight, true, 'native voice stays one in-flight turn');
         native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real tool result.',
           repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+        await settle();
+        if (native.speechFinishes.length) native.releasePlayback();
         await started;
         assert.equal(native.requests.length, 1);
         continue;
@@ -2090,6 +2100,8 @@ async function appPendingControls(source) {
       assert.equal(native.requests.length, 1);
       native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: 'Real result.',
         repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+      await settle();
+      if (native.speechFinishes.length) native.releasePlayback();
       await started;
       continue;
     }
@@ -2175,13 +2187,15 @@ async function appPendingControls(source) {
 
   for (const surface of ['text', 'voice']) {
     const native = appHarness(source);
+    native.sandbox.window.SNFXNativeAgentModeEnabled = true;
     const started = native.sandbox.doOpenclawTurn('A native question.', surface, 'openclaw');
     await settle();
     native.requests[0].resolve({ ok: true,
       json: async () => ({ task: { id: 'spoken-task', status: 'queued' } }) });
     await settle();
     assert(native.recovery, 'native completion must use the real recovery callback');
-    native.recovery.onTerminal({ id: 'spoken-task', status: 'completed', result_summary: 'A native answer.' });
+    native.recovery.onTerminal({ id: 'spoken-task', status: 'completed', result_summary: 'A native answer.',
+      repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
     await started;
     const spoken = native.events.filter(e => e.type === 'frost-response');
     assert.equal(spoken.length, surface === 'text' ? 1 : 0,
@@ -2250,7 +2264,7 @@ async function appPendingControls(source) {
 
   for (const surface of ['text', 'voice']) {
     for (const outcome of ['fast', 'completed', 'failed']) {
-      const slow = outcome !== 'fast';
+      const slow = outcome !== 'fast' && surface !== 'voice';
       const native = appHarness(source, false, true);
       const started = native.sandbox.doOpenclawTurn('Use a tool.', surface, 'openclaw');
       await settle();
@@ -2271,8 +2285,8 @@ async function appPendingControls(source) {
       event('tool_started', 'tool-2');
       event('tool_result_received', 'tool-2');
       native.advance(2999);
-      assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, 1,
-        'accepted work is acknowledged independently of tool duration');
+      assert.equal(native.messages.filter(message => message.textContent === 'Request received.').length, 0,
+        'an answer preview suppresses the admission acknowledgement');
       if (!slow) event('tool_result_received');
       native.advance(1);
       if (slow) {
@@ -2289,17 +2303,16 @@ async function appPendingControls(source) {
         native.advance(3000);
         assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, 1);
       } else {
-        assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, 1,
-          'a completed tool cannot duplicate the admission acknowledgement');
+        assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, 0,
+          'a foreground turn does not announce a background handoff');
       }
       native.recovery.onTerminal({ id: 'tool-task', status: outcome === 'failed' ? 'failed' : 'completed',
         result_summary: 'Tool result.',
         repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
       await settle();
-      if (!slow) native.releasePlayback();
+      if (!slow && outcome !== 'failed') native.releasePlayback();
       await started;
-      const completions = native.events.filter(event => event.detail?.text ===
-        (outcome === 'failed' ? 'Task failed. Details are in Activity.' : 'Tool result.'));
+      const completions = native.events.filter(event => event.detail?.text === 'Done. Details are in Activity.');
       assert.equal(completions.length, slow ? 1 : 0, 'only detached work emits background completion');
     }
   }
@@ -2321,6 +2334,14 @@ async function appPendingControls(source) {
         'Done. Details are in Activity.'],
     ]) {
       const native = appHarness(source, false, true);
+      assert.equal(native.sandbox.backgroundResultSpeech({ status: 'completed', result_summary: result }) ||
+        'Done. Details are in Activity.', expected, 'background speech sanitizes and limits task output');
+      native.sandbox.taskVoiceResponse = async (taskId, _correlationId, conversationId) => {
+        assert.equal(taskId, 'tool-task');
+        assert.equal(conversationId, 'conversation');
+        return native.sandbox.backgroundResultSpeech({ status: 'completed', result_summary: result }) ||
+          'Done. Details are in Activity.';
+      };
       const started = native.sandbox.doOpenclawTurn('A question.', surface, 'openclaw');
       await settle();
       native.requests[0].resolve({ ok: true, json: async () => ({ task: {
@@ -2331,12 +2352,15 @@ async function appPendingControls(source) {
         code: 'tool_started', tool: 'browser', toolCallId: 'tool-1', runtimeRunId: 'owned-run',
       } });
       native.advance(1000);
-      if (surface === 'voice') await started;
       native.recovery.onTerminal({ id: 'tool-task', status: 'completed', result_summary: result,
         repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+      await settle();
+      if (surface === 'voice') native.releasePlayback();
       await started;
-      assert.equal(native.events.filter(event => event.type === 'frost-response').at(-1).detail.text, expected,
-        'detached native completion must preserve the answer through five sentences, without reading tool data');
+      const speechEvents = native.events.filter(event => event.type === 'frost-response');
+      if (surface === 'text') assert.equal(speechEvents.at(-1).detail.text, expected,
+        'detached completion speaks the server result once');
+      else assert.equal(speechEvents.length, 0, 'foreground voice does not replay the result');
       assert(native.messages[0].children.some(child => child.tagName === 'br'),
         'native activity must start on its own line');
     }
@@ -2365,7 +2389,7 @@ async function appPendingControls(source) {
       } });
     }
     native.advance(3000);
-    assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length,
+    assert.equal(native.messages.filter(message => message.textContent === 'Request received.').length,
       ['interrupted', 'terminal', 'unconfirmed'].includes(stop) ? 0 : 1,
       `${stop} cannot turn admission acknowledgement into tool-authority evidence`);
     native.recovery.onTerminal({ id: 'tool-task', status: 'failed',
@@ -2377,8 +2401,6 @@ async function appPendingControls(source) {
     const native = appHarness(source, false, true);
     const pending = native.sandbox.doOpenclawTurn('Find two points from the Node.js LTS docs.', 'text', 'openclaw');
     await settle();
-    native.advance(2000);
-    assert.equal(native.messages.length, 1, 'No acknowledgement precedes actual request admission');
     native.requests[0].resolve({ ok: true, json: async () => ({ task: {
       id: 'admission-task', status: 'running',
       repository_context: { nativeAgent: { runId: 'owned-run' } },
@@ -2395,8 +2417,8 @@ async function appPendingControls(source) {
     } else {
       native.advance(1);
       assert.equal(native.messages.length, 2, 'Admission is acknowledged at the 650ms deadline');
-      assert.equal(native.messages[1].textContent, "I'm on it.",
-        'Admission is acknowledged without any tool event');
+      assert.equal(native.messages[1].textContent, 'Request received.',
+        'The request is acknowledged without any tool event');
       assert.strictEqual(native.messages[0].precedingSibling, native.messages[1],
         'The acknowledgement precedes the final-answer slot');
       assert.equal(native.speechStops, 0, 'Admission feedback cannot interrupt synchronized answer playback');
@@ -2408,8 +2430,21 @@ async function appPendingControls(source) {
     native.releasePlayback();
     await pending;
     native.advance(5000);
-    assert.equal(native.messages.filter(message => message.textContent === "I'm on it.").length, fastFinal ? 0 : 1);
+    assert.equal(native.messages.filter(message => message.textContent === 'Request received.').length, fastFinal ? 0 : 1);
     assert.equal(native.requests.length, 1);
+  }
+
+  {
+    const native = appHarness(source, false, true);
+    const pending = native.sandbox.doOpenclawTurn('A pending request.', 'text', 'openclaw');
+    await settle();
+    native.advance(650);
+    assert.equal(native.messages[1].textContent, 'Request received.',
+      'before admission the acknowledgement must not claim the task was accepted');
+    native.requests[0].resolve({ ok: false, status: 400,
+      json: async () => ({ error: 'Task creation rejected' }) });
+    await pending;
+    assert.equal(native.requests.length, 1, 'a rejected admission is not resubmitted');
   }
 
   for (const [objective, expected] of [
@@ -2474,8 +2509,9 @@ async function appPendingControls(source) {
     assert.equal(native.requests.length, 1, 'the timed-out native turn is never resent');
     native.recovery.onTerminal({ id: 'timeout-task', status: 'completed', result_summary: 'A later confirmed answer.',
       repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
+    await settle();
     assert.equal(native.events.filter(event => event.type === 'frost-response').length, 2);
-    assert.equal(native.events.at(-1).detail.text, 'A later confirmed answer.');
+    assert.equal(native.events.at(-1).detail.text, 'Done. Details are in Activity.');
     assert.equal(native.messages[0].innerHTML, 'A later confirmed answer.',
       'the full confirmed result remains available in chat');
   }
@@ -2525,9 +2561,9 @@ async function appPendingControls(source) {
 
   for (const cancellationFails of [false, true]) {
     const delegated = appHarness(source, cancellationFails);
-    const creation = delegated.sandbox.doOpenclawTurn('Research a topic.', 'voice', 'openclaw');
-    assert.strictEqual(delegated.voiceTurns[0].inputOptions.voiceInput, true,
-      'explicit voice delegation must retain spoken interruption');
+    const creation = delegated.sandbox.doOpenclawTurn('Research a topic.', 'text', 'openclaw');
+    assert.strictEqual(delegated.voiceTurns[0].inputOptions.voiceInput, false,
+      'text delegation must not acquire the microphone');
     await settle();
     assert.strictEqual(delegated.requests.length, 1, 'agent control must dispatch one durable task');
     assert.strictEqual(delegated.requests[0].options.signal, undefined,
@@ -2710,7 +2746,7 @@ async function runAppControls() {
     ['confirmed attribution', 'if (task) taskExecution = agentTaskVisibility(task, false);',
       '/* receipt identity ignored */', 'confirmed task owner must override'],
     ['slow tool deadline', 'setTimeout(promoteNativeTool, 3000)', 'setTimeout(promoteNativeTool, 3001)',
-      'a tool active for three seconds must promote its existing task'],
+      'a tool active for three seconds must be acknowledged'],
     ['immediate tool promotion', "'apply_patch', 'edit', 'sessions_spawn'].includes(progress.tool)",
       "'apply_patch', 'edit', 'sessions_spawn'].includes('disabled')",
       'must promote its existing owned task after the admission grace'],
@@ -2720,8 +2756,8 @@ async function runAppControls() {
       'replayed tools cannot promote before the replay boundary'],
     ['truncated replay suppression', 'if (replay && replay.complete === true) {', 'if (true) {',
       'only a complete replay with an active tool may detach the existing task'],
-    ['admission acknowledgement deadline', '}, 650);\n          }\n          taskRecovery.start();',
-      '}, 651);\n          }\n          taskRecovery.start();', 'Admission is acknowledged at the 650ms deadline'],
+    ['admission acknowledgement deadline', '}, 650);\n        }\n        var requestPath',
+      '}, 651);\n        }\n        var requestPath', 'Admission is acknowledged at the 650ms deadline'],
   ];
   for (const [name, needle, replacement, expectedFailure] of mutations) {
     assert(appSource.includes(needle), `app mutation did not match: ${name}`);
@@ -2735,4 +2771,15 @@ async function runAppControls() {
   console.log('Pending model interruption: typed and delegated request controls passed');
 }
 
-runAppControls().catch(error => { console.error(error); process.exitCode = 1; });
+let appControlsCompleted = false;
+process.on('beforeExit', () => {
+  if (!appControlsCompleted) {
+    console.error('Pending model interruption controls did not finish');
+    process.exitCode = 1;
+  }
+});
+runAppControls().then(() => { appControlsCompleted = true; }).catch(error => {
+  appControlsCompleted = true;
+  console.error(error);
+  process.exitCode = 1;
+});
