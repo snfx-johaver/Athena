@@ -154,6 +154,39 @@ function group(summary, stage, category = 'home-state') {
 
 {
   const summary = collect([
+    frost('turn_metadata', { requestToRouteMs: 31 }),
+    frost('turn_route_stage', { requestToRouteMs: 24 }),
+    frost('holding_to_native_final', {
+      elapsedMs: 500,
+      status: 'delivered',
+      boundaryKind: 'native_promise_resolution',
+      censored: false,
+    }),
+    frost('legacy_handoff_to_report', {
+      elapsedMs: 800,
+      status: 'completed',
+      boundaryKind: 'legacy_handoff_report_available',
+    }),
+    frost('legacy_handoff_to_delivery', {
+      elapsedMs: 900,
+      status: 'delivered',
+      boundaryKind: 'legacy_handoff_acknowledgement',
+    }),
+  ]);
+  assert.equal(group(summary, 'task_creation_to_adapter_metadata').p50Ms, 31);
+  assert.equal(group(summary, 'request_to_route').p50Ms, 24);
+  assert.equal(group(summary, 'holding_to_native_promise_resolution').p50Ms, 500);
+  assert.equal(group(summary, 'legacy_handoff_to_report_available').p50Ms, 800);
+  assert.equal(group(summary, 'legacy_handoff_to_delivery_ack').p50Ms, 900);
+  assert.equal(summary.counters.ambiguousEvents, 0);
+  const uninstrumented = renderReport(summary).split('\n')
+    .find(line => line.startsWith('Uninstrumented boundaries:'));
+  assert.match(uninstrumented, /delivery acknowledgement of the final answer/);
+  assert.match(uninstrumented, /Promise resolution, not final-answer delivery/);
+}
+
+{
+  const summary = collect([
     mcp({ callId: 'call-one', elapsedMs: '100' }),
     mcp({ callId: 'call-two', status: 'error', elapsedMs: '200' }),
     mcp({ callId: 'call-three', status: 'timeout', timedOut: 'true', elapsedMs: '300', budgetMs: '300' }),
@@ -249,9 +282,14 @@ function group(summary, stage, category = 'home-state') {
   const summary = collect([
     mcp({ callId: 'bad-timeout', status: 'error', timedOut: 'true' }),
     frost('final_pass', { elapsedMs: 100, timedOut: 'true', outcome: 'failed' }),
+    frost('holding_to_native_final', {
+      elapsedMs: 10,
+      status: 'delivered',
+      boundaryKind: 'wrong_boundary',
+    }),
     mcp({ callId: 'valid-call', elapsedMs: '80' }),
   ]);
-  assert.equal(summary.counters.invalidRecords, 2);
+  assert.equal(summary.counters.invalidRecords, 3);
   assert.equal(group(summary, 'tool:homeassistant.get_state').n, 1);
   assert.equal(group(summary, 'final_pass'), undefined);
 }

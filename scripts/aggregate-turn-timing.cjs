@@ -20,6 +20,12 @@ const FROST_EVENTS = new Set([
   'native_first_tool', 'native_first_text_delta', 'native_terminal',
   'native_provider_metrics', 'native_returned', 'final_pass', 'turn_route_stage',
   'delegation_start', 'delegation_result', 'child_completion_to_parent_final',
+  'holding_to_native_final', 'legacy_handoff_to_report', 'legacy_handoff_to_delivery',
+]);
+const BOUNDARY_KINDS = new Map([
+  ['holding_to_native_final', 'native_promise_resolution'],
+  ['legacy_handoff_to_report', 'legacy_handoff_report_available'],
+  ['legacy_handoff_to_delivery', 'legacy_handoff_acknowledgement'],
 ]);
 const EVENT_LATENCIES = new Map([
   ['native_request_dispatched', 'time_to_native_dispatch'],
@@ -115,7 +121,12 @@ function parseFrost(line) {
         && routeToModelStartMs === null)) {
     return { kind: 'invalid', source: 'frost' };
   }
+  const boundaryKind = BOUNDARY_KINDS.get(value.event) || null;
+  if (boundaryKind && value.boundaryKind !== boundaryKind) {
+    return { kind: 'invalid', source: 'frost' };
+  }
   const hasRouteToModelStart = Object.hasOwn(value, 'routeToModelStartMs');
+  const hasRequestToRoute = Object.hasOwn(value, 'requestToRouteMs');
   const callId = value.callId === undefined ? null
     : typeof value.callId === 'string' && SAFE_ID.test(value.callId) ? value.callId : null;
   const tool = value.tool === undefined ? null
@@ -136,15 +147,17 @@ function parseFrost(line) {
     event: value.event,
     elapsedMs,
     requestToRouteMs,
+    hasRequestToRoute,
     routeToModelStartMs,
     hasRouteToModelStart,
     callId,
     tool,
+    boundaryKind,
     outcome: ['ok', 'failed', 'timeout'].includes(value.outcome) ? value.outcome : 'unknown',
     timedOut: value.timedOut === true,
     capMs: validMilliseconds(value.capMs),
     status: ['ok', 'error', 'timeout', 'unknown', 'handover', 'accepted',
-      'failed', 'result_unconfirmed', 'started', 'completed'].includes(value.status)
+      'failed', 'result_unconfirmed', 'started', 'completed', 'delivered'].includes(value.status)
       ? value.status : 'unknown',
     metrics,
   };
@@ -296,9 +309,11 @@ function nearestRank(values, percentile) {
 function sameEvent(left, right) {
   return left.elapsedMs === right.elapsedMs
     && left.requestToRouteMs === right.requestToRouteMs
+    && left.hasRequestToRoute === right.hasRequestToRoute
     && left.routeToModelStartMs === right.routeToModelStartMs
     && left.callId === right.callId
     && left.tool === right.tool
+    && left.boundaryKind === right.boundaryKind
     && left.outcome === right.outcome
     && left.status === right.status
     && contextKey(left.context) === contextKey(right.context)
@@ -471,6 +486,10 @@ function addFrostObservations(groups, record) {
     addObservation(groups, context, 'request_to_route', 'latency', {
       durationMs: record.requestToRouteMs,
     });
+  } else if (event === 'turn_metadata' && record.hasRequestToRoute) {
+    addObservation(groups, context, 'task_creation_to_adapter_metadata', 'latency', {
+      durationMs: record.requestToRouteMs,
+    });
   } else if (event === 'native_request_dispatched') {
     addObservation(groups, context, EVENT_LATENCIES.get(event), 'latency', { durationMs: elapsedMs });
     if (record.hasRouteToModelStart) {
@@ -494,6 +513,20 @@ function addFrostObservations(groups, record) {
     addObservation(groups, context, 'child_completion_to_parent_final', 'duration', {
       durationMs: elapsedMs,
       status: record.status === 'failed' ? 'failed' : record.status === 'completed' ? 'ok' : 'unknown',
+    });
+  } else if (event === 'holding_to_native_final') {
+    addObservation(groups, context, 'holding_to_native_promise_resolution', 'duration', {
+      durationMs: elapsedMs,
+      status: record.status === 'failed' ? 'failed' : record.status === 'delivered' ? 'ok' : 'unknown',
+    });
+  } else if (event === 'legacy_handoff_to_report') {
+    addObservation(groups, context, 'legacy_handoff_to_report_available', 'duration', {
+      durationMs: elapsedMs,
+    });
+  } else if (event === 'legacy_handoff_to_delivery') {
+    addObservation(groups, context, 'legacy_handoff_to_delivery_ack', 'duration', {
+      durationMs: elapsedMs,
+      status: record.status === 'delivered' ? 'ok' : 'unknown',
     });
   } else if (event === 'native_returned') {
     addObservation(groups, context, 'native_conversation_to_return', 'latency', {
@@ -587,7 +620,7 @@ function renderReport(summary) {
     '', '## Frost event coverage', '',
     '| Event | Records |', '|---|---:|');
   for (const { event, count } of summary.eventCoverage) lines.push(`| ${event} | ${count} |`);
-  lines.push('', 'Uninstrumented boundaries: delegation acceptance to child completion; handover to report/delivery in the same chat/Talk (the emitter schema is pending revision verification). `sessions_spawn` measures start to tool result/acceptance, not child execution time. No percentiles are reported for these boundaries.',
+  lines.push('', 'Uninstrumented boundaries: delegation acceptance to child completion; delivery acknowledgement of the final answer after the direct Chat/Talk holding line. `holding_to_native_final` measures holding emission to original-run Promise resolution, not final-answer delivery. Legacy handoff report availability and delivery acknowledgements are reported separately. `sessions_spawn` measures start to tool result/acceptance, not child execution time. No percentiles are reported for these boundaries.',
     '', 'Raw prompts, replies, tool call IDs, arguments, results, model names and other unapproved fields are omitted.');
   return lines.join('\n');
 }
