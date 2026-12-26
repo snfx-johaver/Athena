@@ -158,8 +158,8 @@ receipt binds that conversation ID, the server-resolved turn language
 (`en`, `nl` or `null`), and a hash of the latest owner turn's server-provided
 ID and text, plus a hash of the calendar and event review source. A missing turn
 ID, unavailable history, changed conversation, turn, language or review source
-fails closed when the review is rechecked at decision or dispatch. These
-rechecks do not atomically prevent a new turn after the check.
+fails closed when the review is rechecked at decision. That check does not
+atomically prevent a new turn after the check.
 Ownership of a client-selected conversation does not independently prove it is
 the active browser conversation. The Frost editor compares the local browser
 conversation generation when opening and closes on conversation changes;
@@ -197,8 +197,12 @@ receipt and starting an attempting ledger row before conditional provider
 write and readback. A lost response or interruption after that transaction
 leaves an unresolved effect, not an automatic retry. Session authority is
 checked under database locks at claim; the external write cannot be atomic
-with subsequent session revocation. This endpoint does not authorize the
-native bridge. The widget does not call dispatch.
+with subsequent session revocation. At dispatch, the original conversation,
+turn and language are immutable receipt-bound provenance, not a claim that the
+turn remains latest. The provider review source is rechecked, and the receipt
+transaction authenticates the supplied provenance and exact action. A newer
+turn does not itself revoke an already issued owner decision. This endpoint
+does not authorize the native bridge. The widget does not call dispatch.
 
 A future widget integration must display the complete action in the owner's
 turn language and retain the same current HTTP session through consumption.

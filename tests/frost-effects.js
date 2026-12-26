@@ -769,7 +769,7 @@ async function checkWidgetCalendarDispatch() {
       const decisionResponse = await post('/decision', { reviewId: review.reviewId });
       assert.equal(decisionResponse.status, 200);
       const decision = await decisionResponse.json();
-      return { ...action, actionId: review.action.actionId, receipt: decision.receipt };
+      return { ...action, actionId: review.action.actionId, receipt: decision.receipt, origin: review.origin };
     }
     const approved = await prepare(input);
     assert.equal(writes, 0);
@@ -782,6 +782,7 @@ async function checkWidgetCalendarDispatch() {
     assert.equal((await post('/dispatch', approved, { 'x-csrf-token': 'invalid' })).status, 403);
     assert.equal((await post('/dispatch', approved, { 'x-session': 'other-session' })).status, 409);
     assert.equal((await post('/dispatch', { ...approved, receipt: { ...approved.receipt, token: 'A'.repeat(43) } })).status, 409);
+    assert.equal((await post('/dispatch', { ...approved, origin: undefined })).status, 400);
     assert.equal((await post('/dispatch', { ...approved, event: { ...input.event, summary: 'Different fixture' } })).status, 409);
     assert.equal((await post('/dispatch', { ...approved, accountId: 'other-account' })).status, 409);
     assert.equal((await post('/dispatch', { ...approved, conversationId: otherConversation })).status, 409);
@@ -791,6 +792,13 @@ async function checkWidgetCalendarDispatch() {
     ownerTurn = 'Is het licht aan in mijn kantoor?';
     assert.equal((await post('/dispatch', approved)).status, 409);
     ownerTurn = 'Are the lights on in my office?';
+    assert.equal((await post('/dispatch', { ...approved, conversationId: otherConversation })).status, 400);
+    for (const origin of [
+      { ...approved.origin, turnRef: 'a'.repeat(64) },
+      { ...approved.origin, language: 'nl' },
+      { ...approved.origin, conversationId: otherConversation },
+      { ...approved.origin, reviewHash: 'b'.repeat(64) },
+    ]) assert.notEqual((await post('/dispatch', { ...approved, origin })).status, 200);
     stored.attendees = [{ email: 'attendee@example.invalid' }];
     assert.equal((await post('/dispatch', approved)).status, 409);
     delete stored.attendees;
@@ -803,7 +811,13 @@ async function checkWidgetCalendarDispatch() {
     await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", ['owner-session', session]);
     assert.equal(writes, 0);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects')).rows[0].n, 0);
+    historyAvailable = false;
+    ownerTurn = 'Is het licht aan in mijn kantoor?';
+    beforeClaim = () => { ownerTurn = 'Another owner turn'; };
     const response = await post('/dispatch', approved);
+    beforeClaim = null;
+    historyAvailable = true;
+    ownerTurn = 'Are the lights on in my office?';
     assert.equal(response.status, 200);
     assert.equal((await response.json()).result.verified, true);
     assert.equal(writes, 1);
@@ -828,6 +842,10 @@ async function checkWidgetCalendarDispatch() {
     assert.equal((await db.query('SELECT state FROM frost_effects WHERE action_id=$1', [uncertain.actionId])).rows[0].state, 'unknown');
     assert.equal(writes, 2);
     assert.notEqual((await post('/dispatch', uncertain)).status, 200);
+    assert.equal(writes, 2);
+    const repeated = await prepare(input);
+    assert.equal((await post('/dispatch', repeated)).status, 409,
+      'a newly issued receipt cannot repeat an unresolved exact effect');
     assert.equal(writes, 2);
 
     const distinct = { ...input, event: { ...input.event, summary: 'Separate fixture' } };
