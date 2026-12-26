@@ -162,6 +162,13 @@ function group(summary, stage, category = 'home-state') {
     frost('turn_route_stage', { requestToRouteMs: 24 }),
     frost('holding_to_native_final', {
       elapsedMs: 500,
+      status: 'resolved',
+      boundaryKind: 'native_promise_resolution',
+      censored: false,
+    }),
+    frost('holding_to_native_final', {
+      turn: 'ea44886a-c561-4a18-9b11-bbad821f04d3',
+      elapsedMs: 700,
       status: 'delivered',
       boundaryKind: 'native_promise_resolution',
       censored: false,
@@ -179,7 +186,8 @@ function group(summary, stage, category = 'home-state') {
   ]);
   assert.equal(group(summary, 'task_creation_to_adapter_metadata').p50Ms, 31);
   assert.equal(group(summary, 'request_to_route').p50Ms, 24);
-  assert.equal(group(summary, 'holding_to_native_promise_resolution').p50Ms, 500);
+  assert.equal(group(summary, 'holding_to_native_promise_resolution').p50Ms, 600);
+  assert.equal(group(summary, 'holding_to_native_promise_resolution').completedN, 2);
   assert.equal(group(summary, 'legacy_handoff_to_report_available').p50Ms, 800);
   assert.equal(group(summary, 'legacy_handoff_to_delivery_ack').p50Ms, 900);
   assert.equal(summary.counters.ambiguousEvents, 0);

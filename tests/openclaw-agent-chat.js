@@ -5023,7 +5023,7 @@ async function httpTurnFixture(options = {}) {
         && /working|…|ermee bezig/i.test(event.text)),
         'holding text is emitted immediately in the original lifecycle');
       assert(records.some(record => record.event === 'holding_to_native_final'
-        && record.status === 'delivered'
+        && record.status === 'resolved'
         && record.boundaryKind === 'native_promise_resolution'));
       assert.doesNotMatch(JSON.stringify(records), /foreground_cap|Dat duurt te lang|try again/i);
     } finally {

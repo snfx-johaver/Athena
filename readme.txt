@@ -106,7 +106,9 @@ network transport. `status` reflects the final result after recovery/verificatio
 so it may describe a later stage than the measured interval.
 Chat final-content writes and Talk text/audio response-done boundaries are reported
 separately. Holding-to-native-result timing is Promise resolution, not proof that
-the final answer reached the client; legacy handoff acknowledgements are separate.
+the final answer reached the client. Older events may label that boundary
+`delivered`; the collector treats those as Promise resolution only. Legacy
+handoff acknowledgements are separate.
 The browser-only `frost:delivery_timing` Talk event is not ingested by this log
 collector and is excluded from its aggregates; server-side boundaries do not prove
 client rendering or audio playback.

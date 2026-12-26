@@ -212,7 +212,7 @@ function parseFrost(line) {
     timedOut: value.timedOut === true,
     capMs: validMilliseconds(value.capMs),
     status: ['ok', 'error', 'timeout', 'unknown', 'handover', 'accepted',
-      'failed', 'result_unconfirmed', 'started', 'completed', 'delivered', 'pending', 'observed'].includes(value.status)
+      'failed', 'result_unconfirmed', 'started', 'completed', 'delivered', 'resolved', 'pending', 'observed'].includes(value.status)
       ? value.status : 'unknown',
     censored: value.censored === true,
     metrics,
@@ -627,7 +627,8 @@ function addFrostObservations(groups, record) {
   } else if (event === 'holding_to_native_final') {
     addObservation(groups, context, 'holding_to_native_promise_resolution', 'duration', {
       durationMs: elapsedMs,
-      status: record.status === 'failed' ? 'failed' : record.status === 'delivered' ? 'ok' : 'unknown',
+      status: record.status === 'failed' ? 'failed'
+        : ['resolved', 'delivered'].includes(record.status) ? 'ok' : 'unknown',
     });
   } else if (event === 'chat_answer_delivered') {
     addObservation(groups, context, 'chat_holding_to_final_content_write', 'duration', {
