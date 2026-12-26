@@ -121,6 +121,92 @@ async function main() {
   assert.equal(textFrames.some(frame => typeof frame.type === 'string'
     && frame.type.startsWith('response.audio')), false);
 
+  const durableClient = new FakeSocket();
+  durableClient.readyState = 1;
+  let durableTaskCreates = 0;
+  let durableTaskReads = 0;
+  let resolveDurable;
+  const durableTask = {
+    id: '00000000-0000-4000-8000-000000000777',
+    status: 'running',
+    resultSummary: null,
+  };
+  const durableSession = createOpenclawRealtimeSession({
+    clientWs: durableClient,
+    createWhisperSocket() { return new FakeSocket(); },
+    runAgentTurn(request) {
+      if (request.taskId) {
+        durableTaskReads++;
+        return Promise.resolve(durableTask.status === 'completed'
+          ? { ok: true, text: durableTask.resultSummary, taskId: durableTask.id }
+          : { ok: false, reason: 'talk_task_running', taskId: durableTask.id });
+      }
+      if (!request.textOnly) throw new Error('Durable reconnect fixture requires textOnly');
+      durableTaskCreates++;
+      const backgroundContinuation = new Promise(resolve => { resolveDurable = resolve; });
+      return Promise.resolve({
+        ok: true,
+        text: 'I am continuing this in the same original task.',
+        taskId: durableTask.id,
+        backgroundContinuation,
+      });
+    },
+    synthesize() { throw new Error('Durable text Talk must not synthesize audio'); },
+    logger: { warn() {}, error() {} },
+  });
+  durableSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  durableSession.handleMessage(JSON.stringify({
+    type: 'conversation.item.create',
+    item: {
+      role: 'user',
+      content: [{ type: 'input_text', text: 'Finish this durable text turn.' }],
+    },
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  const admittedFrame = durableClient.sent.map(value => JSON.parse(value))
+    .find(frame => frame.type === 'response.text.done' && frame.taskId);
+  assert(admittedFrame, 'taskId is delivered after admission and before terminal completion');
+  assert.equal(admittedFrame.taskId, durableTask.id);
+  durableSession.close();
+
+  durableTask.status = 'completed';
+  durableTask.resultSummary = 'Durable terminal result after reconnect.';
+  resolveDurable({
+    ok: true,
+    text: durableTask.resultSummary,
+    taskId: durableTask.id,
+  });
+  await new Promise(resolve => setImmediate(resolve));
+
+  const reconnectClient = new FakeSocket();
+  reconnectClient.readyState = 1;
+  const reconnectSession = createOpenclawRealtimeSession({
+    clientWs: reconnectClient,
+    createWhisperSocket() { return new FakeSocket(); },
+    runAgentTurn(request) {
+      if (request.taskId !== durableTask.id) throw new Error('Reconnect changed task identity');
+      durableTaskReads++;
+      return Promise.resolve({
+        ok: true,
+        text: durableTask.resultSummary,
+        taskId: durableTask.id,
+      });
+    },
+    synthesize() { throw new Error('Reconnect text Talk must not synthesize audio'); },
+    logger: { warn() {}, error() {} },
+  });
+  reconnectSession.handleMessage(JSON.stringify({ type: 'session.update', session: {} }));
+  await reconnectSession.recoverTextTask(durableTask.id);
+  const reconnectFrames = reconnectClient.sent.map(value => JSON.parse(value));
+  assert(reconnectFrames.some(frame => frame.type === 'response.text.done'
+    && frame.text === 'Durable terminal result after reconnect.'
+    && frame.taskId === durableTask.id));
+  assert.equal(durableTaskCreates, 1, 'disconnect/reconnect does not create a second task');
+  assert(durableTaskReads >= 1, 'reconnect polls the same task ID');
+  assert.equal(reconnectFrames.some(frame => typeof frame.type === 'string'
+    && frame.type.startsWith('response.audio')), false);
+
   const recoveredClient = new FakeSocket();
   recoveredClient.readyState = 1;
   let recoveredTaskReads = 0;
