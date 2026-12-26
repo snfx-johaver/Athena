@@ -184,6 +184,24 @@ async function main() {
     .find(event => event.type === 'error');
   assert.equal(failedTalkError.error.message, 'Ik kon deze beurt niet afronden. Probeer het opnieuw.');
 
+  const resolvedErrorClient = new FakeSocket();
+  resolvedErrorClient.readyState = 1;
+  const resolvedErrorWhisper = new FakeSocket();
+  const resolvedError = createOpenclawRealtimeSession({
+    clientWs: resolvedErrorClient,
+    createWhisperSocket: () => resolvedErrorWhisper,
+    async runAgentTurn() { return { ok: false, responseLanguage: 'nl' }; },
+    async synthesize() { throw new Error('not reached'); },
+    logger: { warn() {}, error() {} },
+  });
+  resolvedError.handleMessage(JSON.stringify({ type: 'session.update' }));
+  resolvedErrorWhisper.open();
+  resolvedErrorWhisper.emit('message', Buffer.from('ambiguous'));
+  await resolvedError.commitTurn();
+  const resolvedErrorFrame = resolvedErrorClient.sent.map(value => JSON.parse(value))
+    .find(event => event.type === 'error');
+  assert.equal(resolvedErrorFrame.error.message, 'Ik kon deze beurt niet afronden. Probeer het opnieuw.');
+
   for (let offset = 0; offset < audioOutput.length; offset += 2) {
     assert.strictEqual(audioOutput.readInt16LE(offset), 1000, 'resampling preserves PCM sample amplitude');
   }
@@ -335,8 +353,9 @@ async function main() {
       agentId: expectedAgent === 'frost' ? 'forge' : 'frost',
     } } };
     submitted = undefined;
-    await assert.rejects(options.runAgentTurn({ messages: [{ role: 'user', content: 'Another request' }] }),
-      /Native Talk agent must be frost/);
+    const stale = await options.runAgentTurn({ messages: [{ role: 'user', content: 'Another request' }] });
+    assert.equal(stale.ok, false);
+    assert.equal(stale.text, "I couldn't complete this turn. Please try again.");
     assert.equal(submitted, undefined, 'a stale socket never dispatches after configuration changes');
     clientWs.close();
     assert.equal(counts.get('fixture'), 0);

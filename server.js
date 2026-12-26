@@ -364,6 +364,7 @@ const { greetingTemplate } = require('./lib/frostGreetingTemplate');
 const { classifyTurn, createFastPathHandler } = require('./lib/turnRouter');
 const {
   resolveResponseLanguage,
+  localizeKeeperRecall,
   responseLanguageFailure,
   responseLanguageInstruction,
   responseLanguageUnavailable,
@@ -9023,7 +9024,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
           route: turnRoute.route, reason: turnRoute.reason, agentId: routedAgentId,
         }));
         logServerChatTiming({ outcome: 'ok', earlySse: 'recall_template' });
-        res.write(mcpContentChunk(recall.answer));
+        res.write(mcpContentChunk(localizeKeeperRecall(recall.answer, responseLanguage)));
         endChatStream('success');
         return;
       }
@@ -9049,7 +9050,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     const languageValidation = !fastReply?.text && result?.ok === true
       ? validateResponseLanguage(result.text, responseLanguage) : null;
     const languageRejected = responseLanguage !== null && languageValidation
-      && !['match', 'neutral'].includes(languageValidation.status);
+      && ['mismatch', 'bilingual'].includes(languageValidation.status);
     const hasAnswer = !languageRejected && result?.ok === true
       && typeof result.text === 'string' && Boolean(result.text.trim());
     logServerChatTiming({
@@ -10716,12 +10717,10 @@ initData().then(async () => {
           const responseLanguage = resolveResponseLanguage(
             currentOwnerTurn, previousOwnerTurn, turn.inputLanguage,
           );
-          if (await readTalkAgent() !== talkAgentId) {
-            const error = new Error('Native Talk agent changed; reconnect to continue');
-            error.responseLanguage = responseLanguage;
-            throw error;
-          }
           try {
+            if (await readTalkAgent() !== talkAgentId) {
+              throw new Error('Native Talk agent changed; reconnect to continue');
+            }
             const turnRoute = classifyTurn(text);
             const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
               ? greetingTemplate(turn.messages[0].content, responseLanguage) : null;
@@ -10743,15 +10742,12 @@ initData().then(async () => {
               clientVersion: pkg.version,
             });
             if (!result?.ok || !result.text) {
-              const failureText = responseLanguageFailure(responseLanguage);
-              if (failureText) {
-                result = { ok: true, text: failureText, responseLanguage };
-              }
+              result = { ...result, ok: false, text: responseLanguageUnavailable(responseLanguage), responseLanguage };
             }
             if (result?.ok && result.text && !fastReply?.text) {
               const languageValidation = validateResponseLanguage(result.text, responseLanguage);
               if (responseLanguage !== null
-                && !['match', 'neutral'].includes(languageValidation.status)) {
+                && ['mismatch', 'bilingual'].includes(languageValidation.status)) {
                 result = {
                   ...result,
                   text: responseLanguageFailure(responseLanguage),
@@ -10767,15 +10763,18 @@ initData().then(async () => {
             } else if (result?.ok && result.text) {
               result.responseLanguage = responseLanguage;
             }
-            if (result.ok && !turn.signal?.aborted) {
-              dialogue.push(...turn.messages, { role: 'assistant', content: result.text });
+            if (!turn.signal?.aborted) {
+              dialogue.push(...turn.messages);
+              if (result.ok) dialogue.push({ role: 'assistant', content: result.text });
               dialogue.splice(0, Math.max(0, dialogue.length - 12));
             }
             return result;
           } catch (error) {
             if (turn.signal?.aborted) throw error;
             logger.warn('voice', 'Talk turn unavailable', { code: error.code || 'turn_unavailable' }, clientIp);
-            return { ok: true, text: responseLanguageUnavailable(responseLanguage), responseLanguage };
+            dialogue.push(...turn.messages);
+            dialogue.splice(0, Math.max(0, dialogue.length - 12));
+            return { ok: false, text: responseLanguageUnavailable(responseLanguage), responseLanguage };
           }
         },
         synthesize: async (text, options = {}) => xttsSynthesisQueue(async () => {
