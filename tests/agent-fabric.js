@@ -1815,6 +1815,51 @@ function memoryRepository() {
     assert.ok(!repository.events.some(event => event.event_type === 'task.native_projection'));
   });
 
+  await check('mail and To Do read templates settle as local answers', async () => {
+    const crypto = require('crypto');
+    const repository = memoryRepository();
+    const persistedAnswers = [];
+    const readReasons = [];
+    const adapter = require('../lib/agentRuntimeAdapters').createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: async route => {
+        readReasons.push(route.reason);
+        return { text: `Named ${route.reason} failure fixture.` };
+      },
+      runConversation: async () => { throw new Error('Read intents must not reach Frost.'); },
+    });
+    const service = createAgentFabric({ env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async () => ({ mode: 'agent' }),
+      persistNativeAnswers: async (...args) => persistedAnswers.push(args),
+      adapters: new Map([['openclaw', adapter]]) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const cases = [
+      { objective: 'Any unread emails from today?', reason: 'mail-read',
+        source: 'mail-read-fast-path' },
+      { objective: "What's on my To Do list?", reason: 'todo-read',
+        source: 'todo-read-fast-path' },
+    ];
+    const conversations = [];
+    for (const testCase of cases) {
+      const conversationId = crypto.randomUUID();
+      conversations.push(conversationId);
+      const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: testCase.objective, conversationId, turnId: crypto.randomUUID() }, 'alice');
+      assert.equal(created.ok, true);
+      await service.executeTask(created.task.id);
+      const task = await service.readTask(created.task.id, 'alice');
+      assert.equal(task.status, 'completed');
+      assert.equal(task.result_summary, `Named ${testCase.reason} failure fixture.`);
+      assert.equal(task.repository_context.answerSource, testCase.source);
+      const events = repository.events.filter(event => event.task_id === created.task.id);
+      assert.ok(events.some(event => event.event_type === 'task.template_answer'
+        && event.metadata.answerSource === testCase.source));
+      assert.ok(!events.some(event => event.event_type === 'task.native_projection'));
+    }
+    assert.deepEqual(readReasons, cases.map(testCase => testCase.reason));
+    assert.deepEqual(persistedAnswers, conversations.map(conversationId => ['alice', conversationId]));
+  });
+
   await check('Keeper recall template persists as local evidence without a native submission', async () => {
     const repository = memoryRepository();
     const persistedAnswers = [];
