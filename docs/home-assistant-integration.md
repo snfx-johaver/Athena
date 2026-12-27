@@ -167,11 +167,13 @@ lowercase `sensor.<id>` or `climate.<id>`, with letters, digits or underscores
 in the ID, and at most 255 characters. Invalid maps return HTTP 400 without
 saving any settings.
 
-The configured entity is read directly, never selected by a broad area search;
-invalid or ambiguous matching mappings and unavailable values fail closed.
-Unmapped areas retain the existing search behavior. Temperature sensors must
-report a temperature device class and a valid unit. Keep actual entity IDs in
-private instance settings, not repository defaults.
+Frost's read-only chat path uses a direct HA state GET and requires a private
+`HOME_ASSISTANT_TOKEN` and an entity included in the widget mapping. A state
+request must match exactly one configured badge; a temperature mapping must
+also be included in that allowlist. Ambiguous, unmapped, or unavailable values
+fail closed rather than searching the MCP catalog. Spoken area aliases are not
+currently applied by this read path. Keep tokens and actual entity IDs in
+private instance configuration, not repository defaults.
 The separate HEARTH exact-read route also requires its private
 `hearthOfficeReadEntityIds` opt-in to include the selected entity.
 

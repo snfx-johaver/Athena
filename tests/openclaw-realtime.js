@@ -1140,6 +1140,13 @@ async function main() {
       handleFastPath: require('../lib/turnRouter').createFastPathHandler({
         calendarFastPath: async () => ({ text: 'Calendar fixture' }),
         weatherFastPath: async () => ({ text: 'Weather fixture' }),
+        readOnlyFastPath: async (route, _text, { language }) => {
+          if (route.reason === 'household-state') {
+            householdCalls.push('state-get');
+            return { text: language === 'nl' ? 'Office Light staat aan.' : 'Office Light is on.' };
+          }
+          return { text: route.reason === 'weather' ? 'Weather fixture' : 'Calendar fixture' };
+        },
         clockFastPath: require('../lib/frostClock').createClockFastPath({
           settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
           now: () => new Date('2026-09-30T22:00:00Z'),
@@ -1413,11 +1420,13 @@ async function main() {
     const logger = { warn() {} };
     const weatherCache = createWeatherSourceCache({ sourceKey: () => 'fixture',
       load: () => { weatherCalls++; return weatherPending; }, logger });
+    const calendarFixture = createCalendarFastPath({ sourceKey: () => 'fixture',
+      lookup: () => { calendarCalls++; return calendarPending; }, logger });
+    const weatherFixture = createWeatherFastPath({ loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
+      ? weatherCache.readWhenReady(signal, onWaiting) : weatherCache.read(), logger });
     context.handleFastPath = require('../lib/turnRouter').createFastPathHandler({
-      calendarFastPath: createCalendarFastPath({ sourceKey: () => 'fixture',
-        lookup: () => { calendarCalls++; return calendarPending; }, logger }),
-      weatherFastPath: createWeatherFastPath({ loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
-        ? weatherCache.readWhenReady(signal, onWaiting) : weatherCache.read(), logger }),
+      readOnlyFastPath: (route, text, options) => (route.reason === 'calendar-read'
+        ? calendarFixture(text, options) : weatherFixture(text, options)),
     });
     const talkClient = new FakeSocket();
     talkClient.readyState = 1;
@@ -1514,13 +1523,15 @@ async function main() {
       const source = new Promise(resolve => { finish = resolve; });
       const audioWeatherCache = createWeatherSourceCache({ sourceKey: () => 'fixture', logger,
         load: () => { reads++; return source; } });
+      const calendarAudioFixture = createCalendarFastPath({ sourceKey: () => 'fixture', logger,
+        lookup: () => { reads++; return source; } });
+      const weatherAudioFixture = createWeatherFastPath({
+        loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
+          ? audioWeatherCache.readWhenReady(signal, onWaiting) : audioWeatherCache.read(), logger,
+      });
       context.handleFastPath = require('../lib/turnRouter').createFastPathHandler({
-        calendarFastPath: createCalendarFastPath({ sourceKey: () => 'fixture', logger,
-          lookup: () => { reads++; return source; } }),
-        weatherFastPath: createWeatherFastPath({
-          loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
-            ? audioWeatherCache.readWhenReady(signal, onWaiting) : audioWeatherCache.read(), logger,
-        }),
+        readOnlyFastPath: (route, text, options) => (route.reason === 'calendar-read'
+          ? calendarAudioFixture(text, options) : weatherAudioFixture(text, options)),
       });
       const audioClient = new FakeSocket();
       audioClient.readyState = 1;
