@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.145.6](https://github.com/snfx-johaver/Athena/compare/v5.145.5...v5.145.6) (2026-12-27)
+
+
+### Fixed
+
+* recover Frost tool results and bound search ([#995](https://github.com/snfx-johaver/Athena/issues/995)) ([1305658](https://github.com/snfx-johaver/Athena/commit/13056586d93deb367018c6683f378abaf68cfaf5))
+
 ## [5.145.5](https://github.com/snfx-johaver/Athena/compare/v5.145.4...v5.145.5) (2026-12-27)
 
 
