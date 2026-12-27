@@ -4095,7 +4095,7 @@ app.use('/api/frost/calendar/approval', requireAuth, verifyCsrfUnsafe, createAdm
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 }), require('./lib/frostWidgetCalendarApproval').createFrostWidgetCalendarApprovalRouter({
   service: communicationCalendarService,
-  receipts: createFrostWidgetReceipts({ getPool: dal.getPool }),
+  receipts: require('./lib/frostWidgetReceipts').createFrostWidgetReceipts({ getPool: dal.getPool }),
   readConversation: nativeConversations.get,
   enabled: () => productModules.isEnabled('communication') && frostEnabledWidgetIds().includes('calendar'),
   dispatchEnabled: () => true,
