@@ -66,6 +66,8 @@ function checkWorkflow(ci, regression, release) {
   assert.equal(regression.on.push, undefined, 'Main regression runs once through the release dependency');
   assert(Object.hasOwn(regression.on, 'workflow_call'));
   assert(Object.hasOwn(regression.on, 'workflow_dispatch'));
+  assert.equal(regression.on.workflow_call.inputs.exact_sha.type, 'string');
+  assert.equal(regression.on.workflow_call.inputs.exact_sha.required, true);
   const fast = ci.jobs['lint-and-test'];
   assert.equal(fast.services, undefined, 'PR must not boot services');
   assert.equal(fast['timeout-minutes'], 5, 'CI must remain within the documented five-minute budget');
@@ -104,10 +106,14 @@ function checkWorkflow(ci, regression, release) {
   assert(integration.run.includes("'/api/admin/modules/' + id + '/install'"),
     'Module integration must explicitly install its fixture modules');
   assert.equal(regressionSteps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref,
-    '${{ github.sha }}');
+    '${{ inputs.exact_sha || github.sha }}');
+  assert.equal(ci.jobs['hosted-regression'].uses, './.github/workflows/regression.yml');
+  assert.equal(ci.jobs['hosted-regression'].with.exact_sha,
+    '${{ github.event.pull_request.head.sha }}');
   assert.equal(release.concurrency['cancel-in-progress'], false);
   assert.equal(release.jobs.release.needs, 'regression');
   assert.equal(release.jobs.regression.uses, './.github/workflows/regression.yml');
+  assert.equal(release.jobs.regression.with.exact_sha, '${{ github.sha }}');
   assert.equal(release.jobs.regression.permissions.contents, 'read');
   assert.equal(release.jobs.release.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref,
     '${{ github.sha }}');
