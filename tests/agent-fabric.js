@@ -464,7 +464,7 @@ function memoryRepository() {
     assert.equal(storedHolding.metadata.runtimeRunId, created.task.repository_context.nativeAgent.runId);
     assert.equal(globalDeltas.length, 0, 'private holding text is never published on the global event channel');
     assert.equal(lookups, 1);
-    finish({ text: 'Today: 1 event.' });
+    finish({ text: 'Today: 1 event.', calendarStages: { calendarGetMs: 132, calendarRenderMs: 247 } });
     await execution;
     const completed = await service.readTask(created.task.id, 'alice');
     assert.equal(completed.status, 'completed');
@@ -491,8 +491,10 @@ function memoryRepository() {
       assert.equal(event.category, 'calendar');
       assert.equal(event.ingress, 'chat');
       assert(Number.isSafeInteger(event.elapsedMs) && event.elapsedMs >= 0);
+      assert.equal(event.calendarGetMs, 132);
+      assert.equal(event.calendarRenderMs, 247);
       assert.deepEqual(Object.keys(event).sort(), [
-        'appVersion', 'cacheStatus', 'category', 'clock', 'elapsedMs', 'event', 'ingress',
+        'appVersion', 'cacheStatus', 'calendarGetMs', 'calendarRenderMs', 'category', 'clock', 'elapsedMs', 'event', 'ingress',
         'language', 'model', 'turn', 'unit',
       ].sort());
     }
@@ -526,10 +528,22 @@ function memoryRepository() {
       const finished = await service.readTask(weather.task.id, 'alice');
       assert.equal(finished.status, 'completed');
       assert.match(finished.result_summary, /Fixture.*20 °C/);
+      assert.ok(finished.result_summary.endsWith('Source: https://open-meteo.com/'));
       assert.equal(finished.repository_context.answerSource, 'weather-fast-path');
       assert.deepEqual(weatherDeltas.map(event => [event.runtimeRunId, event.holding]),
         [[weather.task.repository_context.nativeAgent.runId, true],
           [weather.task.repository_context.nativeAgent.runId, false]]);
+      const dutchWeather = await service.createTask({
+        mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+        objective: 'Wat is het weer?', conversationId, turnId: crypto.randomUUID(),
+      }, 'alice');
+      assert.equal(dutchWeather.ok, true);
+      await service.executeTask(dutchWeather.task.id);
+      const dutchFinished = await service.readTask(dutchWeather.task.id, 'alice');
+      assert.equal(dutchFinished.status, 'completed');
+      assert.match(dutchFinished.result_summary, /^In Fixture is het 20 °C/);
+      assert.ok(dutchFinished.result_summary.endsWith('Source: https://open-meteo.com/'));
+      assert.equal(dutchFinished.repository_context.answerSource, 'weather-fast-path');
       assert.equal(weatherCalls, 1);
       assert.equal(modelCalls, 0);
     } finally {

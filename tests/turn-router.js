@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const crypto = require('node:crypto');
 const { classifyTurn, normalize, createFastPathHandler, READ_REASONS } = require('../lib/turnRouter');
 const { createClockFastPath } = require('../lib/frostClock');
+const { resolveResponseLanguage } = require('../lib/responseLanguage');
 
 assert.match(normalize(' Frost, uh WHAT’S THE WEATHER, please! '), /^what.s the weather$/);
 assert.equal(classifyTurn('Hello').route, 'fast-path');
@@ -28,6 +29,8 @@ for (const text of ['Summarise my day', 'Summarize my day', 'Vat mijn dag samen'
   assert.equal(classifyTurn(text).reason, 'day-summary', text);
   assert.equal(classifyTurn(text).route, 'fast-path', text);
 }
+assert.equal(resolveResponseLanguage('Summarise my day', '', 'nl'), 'en');
+assert.equal(resolveResponseLanguage('Summarize my day', '', 'nl'), 'en');
 assert(READ_REASONS.has('day-summary'));
 assert.equal(classifyTurn('What’s on my calendar tomorrow?').route, 'fast-path');
 assert.equal(classifyTurn("What's my next event?").reason, 'calendar-read');
@@ -106,6 +109,8 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   const todoListId = 'list+1==';
   let nextLink = false;
   let phraseFailure = false;
+  let activeCalendarViews = 0;
+  let maxCalendarViews = 0;
   const reader = createFrostReadOnly({
     accounts: { list: async () => [...otherProviderAccounts, account],
       withAccount: async (id, _cap, fn) => {
@@ -132,8 +137,15 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
       if (url.pathname === '/api/states/light.office') payload = { entity_id: 'light.office', state: 'on', attributes: {} };
       else if (url.pathname.endsWith('/mailFolders/inbox/messages')) payload = { value: [{ id: '1' }] };
       else if (url.pathname.endsWith('/calendars')) payload = { value: [{ id: 'calendar1' }, { id: 'calendar2' }] };
-      else if (url.pathname.endsWith('/calendars/calendar1/calendarView')) payload = { value: [{ subject: 'Fixture', isCancelled: false }] };
-      else if (url.pathname.endsWith('/calendars/calendar2/calendarView')) payload = { value: [{ subject: 'Other', isCancelled: false }] };
+      else if (url.pathname.endsWith('/calendars/calendar1/calendarView')
+          || url.pathname.endsWith('/calendars/calendar2/calendarView')) {
+        activeCalendarViews++;
+        maxCalendarViews = Math.max(maxCalendarViews, activeCalendarViews);
+        await new Promise(resolve => setTimeout(resolve, 2));
+        activeCalendarViews--;
+        payload = { value: [{ subject: url.pathname.includes('calendar1') ? 'Fixture' : 'Other',
+          isCancelled: false }] };
+      }
       else if (url.pathname.endsWith('/todo/lists')) payload = { value: [{ id: todoListId }] };
       else if (url.pathname.endsWith(`/todo/lists/${encodeURIComponent(todoListId)}/tasks`)) {
         payload = { value: [{ title: 'Fixture', status: 'notStarted' }] };
@@ -148,7 +160,11 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal((await read('Zijn de lampen aan in mijn kantoor?', 'nl')).text, 'Office staat aan.');
   assert.equal(phraseCalls.length, 0, 'household reads do not invoke model phrasing');
   assert.equal((await read('Any unread email from today?')).text, 'You have 1 unread email from today in your inbox.');
-  assert.equal((await read("What's on my calendar today?")).text, 'Today on your calendar: Fixture; Other.');
+  const calendarAnswer = await read("What's on my calendar today?");
+  assert.equal(calendarAnswer.text, 'Today on your calendar: Fixture; Other.');
+  assert.ok(calendarAnswer.calendarStages.calendarGetMs > 0);
+  assert.ok(calendarAnswer.calendarStages.calendarRenderMs >= 0);
+  assert.ok(maxCalendarViews > 1 && maxCalendarViews <= 4);
   assert.equal((await read("What's on my To Do list?")).text, 'Your open tasks: Fixture.');
   for (const [text, language] of [['Summarise my day', 'en'], ['Vat mijn dag samen', 'nl']]) {
     const summary = await read(text, language);
@@ -162,7 +178,10 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     assert.equal(phraseCalls.at(-1).language, language);
     assert.equal(phraseCalls.at(-1).purpose, 'summary');
   }
-  assert.match((await read("What's the weather tomorrow?")).text, /Source: https:\/\/open-meteo\.com\/$/);
+  for (const [prompt, language] of [["What's the weather tomorrow?", 'en'], ['Wat voor weer wordt het morgen?', 'nl']]) {
+    const answer = await read(prompt, language);
+    assert.ok(answer.text.endsWith('Source: https://open-meteo.com/'), `${language} weather source must end the answer`);
+  }
   const beforeUnsupported = requests.length;
   assert.match((await read('What meetings are on my calendar next week?')).text, /calendar.*unavailable/);
   assert.equal(requests.length, beforeUnsupported);

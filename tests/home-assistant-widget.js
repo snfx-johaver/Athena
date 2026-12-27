@@ -295,6 +295,14 @@ async function main() {
   const never = () => { throw new Error('Disabled direct credentials must not be read'); };
   const validated = validateHomeAssistantWidgetConfig(mapping);
   for (const [key, value] of Object.entries(mapping)) assert.deepEqual(validated[key], value);
+  const groupedMapping = {
+    ...mapping,
+    badges: [...mapping.badges, { entity: 'light.segment', name: 'Lightstrip segment' }],
+    physicalLightGroups: [['light.example', 'light.segment']],
+  };
+  const groupedConfig = validateHomeAssistantWidgetConfig(groupedMapping);
+  assert.deepEqual(groupedConfig.physicalLightGroups, groupedMapping.physicalLightGroups);
+  assert.ok(configuredEntityIds(groupedConfig).includes('light.segment'));
   for (const invalid of [
     null, [], { token: 'not a mapping' }, { badges: Array(31).fill({}) },
     { badges: [{ entity: 'light.example', user: 'a-private-user-id' }] },
@@ -303,6 +311,10 @@ async function main() {
     { badges: [{ entity: 'light.example', conditionEntity: 'invalid' }] },
     { badges: [mapping.badges[0], mapping.badges[0]] },
     { shoppingListEntity: 'invalid' },
+    { ...groupedMapping, physicalLightGroups: [['light.example']] },
+    { ...groupedMapping, physicalLightGroups: [['light.example', 'light.example']] },
+    { ...groupedMapping, physicalLightGroups: [['light.example', 'switch.example']] },
+    { ...mapping, physicalLightGroups: [['light.example', 'light.unmapped']] },
   ]) assert.throws(() => validateHomeAssistantWidgetConfig(invalid));
 
   let states = fixture();
