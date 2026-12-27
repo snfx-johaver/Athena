@@ -1,12 +1,14 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const express = require('express');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { PGlite } = require('@electric-sql/pglite');
 const { createFrostEffectsStore } = require('../lib/frostEffects');
-const { createCommunicationCalendarService, validateEvent } = require('../lib/communicationCalendar');
+const { createCommunicationBridge } = require('../lib/communicationBridge');
+const { createCommunicationCalendarService, createCommunicationCalendarRouter, validateEvent } = require('../lib/communicationCalendar');
 let passed = 0;
 const check = async (name, run) => { await run(); console.log('  passed: ' + name); passed++; };
 const change = { summary: 'Personal appointment', description: 'Reviewed notes', location: 'Home',
@@ -31,10 +33,127 @@ function fixture(provider, respond) {
     requests.push({ url: new URL(url), ...init });
     return respond(new URL(url), init, requests.length);
   } });
-  return { requests, execute: input => service.execute({ accountId: 'personal', calendarId: 'primary', ...input }) };
+  return { requests, execute: input => service.execute({ accountId: 'personal', calendarId: 'primary', ...input }),
+    reviewEvent: input => service.reviewEvent({ accountId: 'personal', calendarId: 'primary', ...input }),
+    microsoftWritePlan: input => service.microsoftWritePlan({ calendarId: 'primary', ...input }) };
 }
 
 async function main() {
+  await check('Google owner review preserves all provider attendees and the recurrence master or fails closed', async () => {
+    const organizer = { email: 'owner@example.invalid' };
+    const attendees = Array.from({ length: 101 }, (_, index) => ({ email: `person${index}@example.invalid`, responseStatus: 'accepted' }));
+    const occurrence = googleEvent({ organizer, attendees, recurringEventId: 'series-1',
+      originalStartTime: { dateTime: '2026-07-01T10:00:00Z' } });
+    const master = googleEvent({ id: 'series-1', organizer, attendees, recurrence: ['RRULE:FREQ=WEEKLY;COUNT=4'] });
+    const f = fixture('google', url => reply(url.pathname.endsWith('/series-1') ? master : occurrence));
+    const reviewed = await f.reviewEvent({ operation: 'event', eventId: 'event-1' });
+    assert.equal(reviewed.reviewSource.mutationScope, 'occurrence');
+    assert.deepEqual(reviewed.reviewSource.event.attendees, attendees);
+    assert.deepEqual(reviewed.reviewSource.series.recurrence, master.recurrence);
+    assert.equal(reviewed.event.participants.length, 101, 'ordinary projection remains bounded');
+    assert.equal(f.requests.length, 2);
+    assert.ok(f.requests.every(request => request.method === 'GET' && !request.url.searchParams.has('maxAttendees')));
+
+    for (const invalid of [
+      googleEvent({ organizer, attendeesOmitted: true }),
+      googleEvent({ organizer, attendees: [{ displayName: 'No identity' }] }),
+      googleEvent({ attendees: [] }),
+      googleEvent({ organizer, recurrence: ['RRULE:FREQ=DAILY'] }),
+      googleEvent({ organizer, recurringEventId: 'series-1' }),
+      googleEvent({ organizer, recurringEventId: 'series-1', originalStartTime: { date: '2026-02-31' } }),
+    ]) {
+      const bad = fixture('google', () => reply(invalid));
+      await assert.rejects(bad.reviewEvent({ operation: 'event', eventId: 'event-1' }));
+      assert.ok(bad.requests.every(request => request.method === 'GET'));
+    }
+    const missingMaster = fixture('google', url => reply(url.pathname.endsWith('/series-1')
+      ? googleEvent({ id: 'series-1', organizer }) : occurrence));
+    await assert.rejects(missingMaster.reviewEvent({ operation: 'event', eventId: 'event-1' }), /recurrence/);
+    const omittedMasterAttendees = fixture('google', url => reply(url.pathname.endsWith('/series-1')
+      ? { ...master, attendeesOmitted: true } : occurrence));
+    await assert.rejects(omittedMasterAttendees.reviewEvent({ operation: 'event', eventId: 'event-1' }), /participants/);
+    const apple = fixture('apple', () => { throw new Error('unsupported review must not fetch'); });
+    await assert.rejects(apple.reviewEvent({ operation: 'event', eventId: 'event-1' }), /review source/);
+    assert.equal(apple.requests.length, 0);
+  });
+  await check('Microsoft review preserves qualified event details and rejects uncertain recipients and recurrence', async () => {
+    const participants = Array.from({ length: 101 }, (_, index) => ({
+      emailAddress: { address: `person${index}@example.invalid`, name: `Person ${index}` }, type: 'required',
+    }));
+    const qualified = graphEvent({ changeKey: 'fixture-change', type: 'singleInstance', recurrence: null,
+      seriesMasterId: null, isOrganizer: true, hideAttendees: false, isOnlineMeeting: false,
+      hasAttachments: false, locations: [], organizer: { emailAddress: { address: 'owner@example.invalid' } },
+      attendees: participants });
+    const graph = fixture('microsoft', () => reply(qualified));
+    const reviewed = await graph.reviewEvent({ operation: 'event', eventId: 'event-1' });
+    assert.equal(reviewed.reviewSource.format, 'microsoft-event-v1');
+    assert.deepEqual(reviewed.reviewSource.event.attendees, participants);
+    assert.equal(reviewed.event.participants.length, 101);
+    assert.equal(graph.requests.length, 1);
+    assert.equal(graph.requests[0].method, 'GET');
+    for (const change of [
+      { type: 'seriesMaster' }, { type: 'occurrence' }, { type: undefined }, { seriesMasterId: undefined },
+      { recurrence: { pattern: {} } }, { hideAttendees: true }, { isOrganizer: false },
+      { isOnlineMeeting: true }, { hasAttachments: true }, { locations: undefined },
+      { attendees: undefined }, { attendees: [{ emailAddress: {} }] },
+      { attendees: Array.from({ length: 501 }, () => participants[0]) }, { changeKey: undefined },
+    ]) {
+      const bad = fixture('microsoft', () => reply({ ...qualified, ...change }));
+      await assert.rejects(bad.reviewEvent({ operation: 'event', eventId: 'event-1' }));
+      assert.ok(bad.requests.every(request => request.method === 'GET'));
+    }
+    for (const operation of ['create', 'update']) {
+      const f = fixture('microsoft', () => reply(graphEvent()));
+      const args = { operation, event: change, ...(operation === 'update'
+        ? { eventId: 'event-1', revision: 'W/"revision-1"' } : {}) };
+      const plan = f.microsoftWritePlan(args);
+      assert.deepEqual(plan.effects, { mayNotifyAttendees: operation === 'update',
+        replacesBody: operation === 'update', replacesLocations: operation === 'update' });
+      await f.execute({ ...args, confirmed: true });
+      const write = f.requests.find(request => request.method !== 'GET');
+      assert.equal(write.method, plan.method);
+      assert.equal(write.url.pathname, plan.path);
+      assert.equal(write.url.origin, plan.origin);
+      assert.equal(write.headers['If-Match'], plan.headers['If-Match']);
+      assert.deepEqual(JSON.parse(write.body), plan.body);
+    }
+  });
+  await check('native Calendar bridge admits reads but blocks writes without owner-session provenance', async () => {
+    const crypto = require('node:crypto');
+    const token = 'A'.repeat(43);
+    const bridge = createCommunicationBridge({ repository: { get: async () => ({
+      tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
+    }) } });
+    const executions = [];
+    const router = createCommunicationCalendarRouter({ service: {
+      execute: async input => { executions.push(input.operation); return { ok: true }; },
+    } });
+    const app = express(); app.use(express.json());
+    app.use('/native', bridge.authorize, router);
+    app.use('/direct', router);
+    const server = await new Promise(resolve => {
+      const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+    });
+    try {
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      const post = (route, body, bearer = token) => fetch(origin + route, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + bearer },
+        body: JSON.stringify(body),
+      });
+      assert.equal((await post('/native', { operation: 'event' }, 'B'.repeat(43))).status, 401);
+      for (const operation of ['calendars', 'events', 'event']) {
+        assert.equal((await post('/native', { operation })).status, 200);
+      }
+      for (const operation of ['create', 'update', 'delete', 'future-write']) {
+        const response = await post('/native', { operation, confirmed: true, actionId: randomUUID() });
+        assert.equal(response.status, 403);
+        assert.equal((await response.json()).code, 'calendar-owner-approval-unavailable');
+      }
+      assert.deepEqual(executions, ['calendars', 'events', 'event']);
+      assert.equal((await post('/direct', { operation: 'create', confirmed: true })).status, 200);
+      assert.equal(executions.at(-1), 'create');
+    } finally { await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+  });
   await check('Calendar validation rejects impossible dates, mixed types and backwards intervals before provider access', async () => {
     for (const event of [{ ...change, summary: '' }, { ...change, start: { date: '2026-02-31' }, end: { date: '2026-03-05' } },
       { ...change, start: { dateTime: '2026-02-31T10:00:00Z' } },
@@ -144,6 +263,7 @@ async function main() {
       const service = createCommunicationCalendarService({ accounts, effects, apple: async (_account, input) => {
         const rows = await db.query("SELECT state FROM frost_effects WHERE state = 'attempting'");
         assert.equal(rows.rows.length, 1);
+        assert.equal(Object.hasOwn(input, 'actionId'), false);
         writes++;
         if (input.event.summary === change.summary) throw new Error('receipt lost');
         return { verified: true, event: { id: 'fixture-event' } };

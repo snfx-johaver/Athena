@@ -11,6 +11,7 @@
 .frost-calendar-frame { display: block; width: 100%; min-height: 420px; border: 0; background: transparent; flex: 1; }
 .frost-calendar-widget:is(.is-docked-sized, .frost-media-float) .frost-calendar-frame { min-height: 180px; height: 100%; }
 .frost-calendar-settings-dialog { --dialog-width: 42.5rem; }
+.frost-calendar-review :is(pre, dd) { white-space: pre-wrap; overflow-wrap: anywhere; }
 .frost-calendar-settings { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; }
 .frost-calendar-dialog-content { display: grid; gap: 12px; }
 .frost-dialog .frost-native-field { display: grid; grid-template-columns: 12rem minmax(0, 1fr); align-items: center; margin-block: .5rem; }

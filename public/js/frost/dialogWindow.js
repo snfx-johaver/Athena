@@ -10,14 +10,17 @@ export function isFrostDialogBackdropClick(dialog, event) {
     || event.clientY < rect.top || event.clientY > rect.bottom;
 }
 
-export function enhanceFrostDialog(dialog, { title, content, footer, close, closeLabel = 'Close window', document: doc = document }) {
+export function enhanceFrostDialog(dialog, { title, content, footer, close, closeLabel = 'Close window', labels = {}, document: doc = document }) {
   const win = doc.defaultView || window;
+  const text = { move: 'Move window. Use Alt and arrow keys.', moveHint: 'Drag to move. Use Alt and arrow keys.',
+    minimize: 'Minimize window', restore: 'Restore window', resize: 'Resize window. Use arrow keys.',
+    resizeHint: 'Drag or use arrow keys to resize.', ...labels };
   dialog.classList.add('frost-dialog');
   const header = doc.createElement('header');
   header.className = 'frost-dialog-heading';
   header.tabIndex = 0;
-  header.setAttribute('aria-label', 'Move window. Use Alt and arrow keys.');
-  header.title = 'Drag to move. Use Alt and arrow keys.';
+  header.setAttribute('aria-label', text.move);
+  header.title = text.moveHint;
   header.append(widgetIcon('grip', doc));
   const heading = doc.createElement('h2');
   heading.id = 'frost-dialog-title-' + ++dialogSequence;
@@ -26,12 +29,12 @@ export function enhanceFrostDialog(dialog, { title, content, footer, close, clos
   header.append(heading);
   const controls = doc.createElement('div');
   controls.className = 'frost-dialog-controls';
-  const minimize = widgetIconButton('Minimize window', 'down', () => {
+  const minimize = widgetIconButton(text.minimize, 'down', () => {
     const minimized = dialog.classList.toggle('is-minimized');
     content.hidden = minimized;
     if (footer) footer.hidden = minimized;
-    minimize.setAttribute('aria-label', minimized ? 'Restore window' : 'Minimize window');
-    minimize.title = minimized ? 'Restore window' : 'Minimize window';
+    minimize.setAttribute('aria-label', minimized ? text.restore : text.minimize);
+    minimize.title = minimized ? text.restore : text.minimize;
     minimize.setAttribute('aria-expanded', String(!minimized));
   }, doc);
   minimize.setAttribute('aria-expanded', 'true');
@@ -39,10 +42,10 @@ export function enhanceFrostDialog(dialog, { title, content, footer, close, clos
   controls.append(minimize, closeButton);
   header.append(controls);
   content.classList.add('frost-dialog-body');
-  const resize = widgetIconButton('Resize window. Use arrow keys.', 'expand', () => {}, doc);
+  const resize = widgetIconButton(text.resize, 'expand', () => {}, doc);
   resize.replaceChildren(resizeIcon(name => widgetIcon(name, doc)));
   resize.className = 'frost-dialog-resize';
-  resize.title = 'Drag or use arrow keys to resize.';
+  resize.title = text.resizeHint;
   resize.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
   if (footer) footer.classList.add('frost-dialog-footer');
   dialog.replaceChildren(header, content, ...(footer ? [footer] : []), resize);
@@ -108,7 +111,7 @@ export function enhanceFrostDialog(dialog, { title, content, footer, close, clos
   return { closeButton, setTitle(value) { heading.textContent = value; }, show() {
     dialog.classList.remove('is-minimized'); content.hidden = false;
     if (footer) footer.hidden = false;
-    minimize.setAttribute('aria-label', 'Minimize window'); minimize.title = 'Minimize window';
+    minimize.setAttribute('aria-label', text.minimize); minimize.title = text.minimize;
     minimize.setAttribute('aria-expanded', 'true');
     appliedGeometry = null;
     for (const key of ['margin', 'left', 'top', 'right', 'bottom', 'width', 'height']) dialog.style[key] = '';

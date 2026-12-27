@@ -122,3 +122,87 @@ It requires the existing disposable test database configuration and a database
 named `keeper_test_*`; `node tests/frost-effects.js --require-receipt-postgres`
 fails instead of skipping when that configuration is absent. The test creates
 and removes only its own uniquely named schema.
+
+## Widget receipt foundation
+
+The internal widget receipt store is separate from native tool approvals. It
+binds a two-minute, single-use opaque receipt to the configured owner, current
+persisted HTTP session, widget action ID, conversation identifier and exact
+ledger arguments and guard arguments. The receipt is consumed transactionally
+with a new effects row; a conflicting row, expired receipt, changed action or
+changed session fails closed. Only hashes of the token, session ID and action
+binding are retained. The owner session and credential version are checked
+under database locks before committing. A receipt is not evidence that an effect
+was dispatched or completed.
+
+The Calendar review and decision endpoint requires the authenticated owner,
+administrator and CSRF controls. It reads the selected account and writable
+calendar, rechecks the exact event and provider revision where applicable, and
+reads the authenticated owner's selected native conversation history. The
+receipt binds that conversation ID, the server-resolved turn language
+(`en`, `nl` or `null`), and a hash of the latest owner turn's server-provided
+ID and text, plus a hash of the calendar and event review source. A missing turn
+ID, unavailable history, changed conversation, turn, language or review source
+fails closed when the review is rechecked at decision. That check does not
+atomically prevent a new turn after the check.
+Ownership of a client-selected conversation does not independently prove it is
+the active browser conversation. The Frost editor compares the local browser
+conversation generation when opening and closes on conversation changes;
+this is not server-attested active context and does not detect every new turn.
+
+The Frost Calendar editor localizes its owner-review flow from authenticated
+owner history and requires a known turn language and stable turn ID. Ordinary
+save and delete submissions remain disabled. An executable review requires the
+privately configured account and calendar IDs, the exact calendar name
+`Haverkort - Family Calendar`, the test event title `FROST TEST - delete me`,
+and Microsoft create or a nonrecurring single-instance update with no
+attendees. Create payloads cannot contain attendee or recurrence fields;
+updates require a complete provider review with an empty attendee list and no
+recurrence. The exact Graph write plan must also omit those fields. Ineligible
+reviews offer no approval control and the decision endpoint refuses to issue a
+receipt. The private target IDs are supplied by
+`FROST_OWNER_TEST_CALENDAR_ACCOUNT_ID` and `FROST_OWNER_TEST_CALENDAR_ID`; no
+instance values belong in source or logs. Production dispatch is enabled only
+for this exact target and event subset, and fails closed if the target IDs are
+missing or do not resolve to the required calendar. An owner tap issues a
+one-use receipt for the exact action and conversation; uncertain outcomes are
+not retried automatically.
+The ordinary event projection can omit attendees beyond its limit or without an
+identity. For Google event changes, the owner-only review source instead keeps
+the complete provider event response and, for an occurrence, its separately
+read series master. Missing participant identities, provider-reported omitted
+attendees, incomplete recurrence data and series-wide changes are rejected.
+Microsoft create and update reviews include the exact planned Graph method,
+path and body. Existing-event review requires a single-instance event with a
+verified organizer, no attachments and no online meeting; the executable test
+subset additionally requires an explicitly empty attendee list and no
+recurrence. Microsoft delete and Apple event changes remain blocked. Graph
+update replaces the body and locations. See
+[Microsoft's update contract](https://learn.microsoft.com/en-us/graph/api/event-update?view=graph-rest-1.0).
+Provider reads are not an atomic snapshot. Microsoft review labels and effect
+descriptions are localized; original event and request data are shown as
+technical data without translation or truncation. Session revocation and new
+turns cannot be made atomic with later provider I/O.
+
+The dispatch endpoint rechecks the provider review, consumes the receipt and
+starts an attempting ledger row in one transaction before the conditional
+provider write and readback. A lost response or interruption after that
+transaction leaves an unresolved effect, not an automatic retry. Session
+authority is checked under database locks at claim; the external write cannot
+be atomic with subsequent session revocation. The original conversation, turn
+and language are immutable receipt-bound provenance, not a claim that the turn
+remains latest. This endpoint does not authorize the native bridge. UI and
+dispatch behavior is covered with synthetic approvals and a disposable
+provider; no production provider effect was used for validation.
+
+Each Calendar claim also locks a durable row for the owner and Calendar action
+type in the receipt/effect transaction. A previous intended, attempting or
+unknown action blocks a different Calendar action until independently resolved;
+the database transaction is not held across provider I/O.
+
+The native Communication bridge does not carry that session authority. Do not pass an HTTP session ID through a bridge or
+treat a bridge bearer, browser-supplied receipt fields or `confirmed` flag as
+approval. The native Communication Calendar bridge permits reads only until it
+can verify owner-session approval provenance; direct authenticated Calendar
+operations are unchanged. This change is limited to Calendar; Calls behavior is
+out of scope and unchanged.
