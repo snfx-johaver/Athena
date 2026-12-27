@@ -539,8 +539,28 @@ async function testHearthAssist() {
 async function main() {
   await testHearthClock();
   await testHearthAssist();
-  const { frostEffectPolicy, frostSpawnPolicy, createFrostSpawnGuard } = await import(pathToFileURL(path.join(
+  const { frostEffectPolicy, frostSpawnPolicy, createFrostSpawnGuard, createFrostSearchGuard } = await import(pathToFileURL(path.join(
     __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'v4-policy.mjs')).href);
+  const searchSlots = new Set();
+  const searchGuard = createFrostSearchGuard(() => ({
+    async registerIfAbsent(key) {
+      if (searchSlots.has(key)) return false;
+      searchSlots.add(key);
+      return true;
+    },
+  }), { error() {} });
+  const search = { toolName: 'tool_search' };
+  const searchContext = { agentId: 'frost', sessionId: 'session', sessionKey: 'agent:frost:session',
+    runId: 'search-turn', toolCallId: 'call' };
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await searchGuard(search, { ...searchContext, toolCallId: `call-${i}` }), undefined);
+  }
+  assert.match((await searchGuard(search, { ...searchContext, toolCallId: 'call-4' })).blockReason, /limit reached/);
+  assert.equal(await searchGuard(search, { ...searchContext, runId: 'next-turn' }), undefined);
+  assert.equal(await searchGuard(search, { ...searchContext, agentId: 'hearth' }), undefined);
+  assert.match((await searchGuard(search, { ...searchContext, runId: '' })).blockReason, /current Frost turn/);
+  const failedSearchGuard = createFrostSearchGuard(() => { throw new Error('fixture'); }, { error() {} });
+  assert.match((await failedSearchGuard(search, searchContext)).blockReason, /could not be confirmed/);
   const spawn = { toolName: 'sessions_spawn', params: { agentId: 'hearth', context: 'isolated', task: 'fixture' } };
   const frost = { agentId: 'frost' };
   assert.equal(frostSpawnPolicy(spawn, frost), undefined);

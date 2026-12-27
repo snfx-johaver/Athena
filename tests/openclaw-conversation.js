@@ -13,6 +13,7 @@ const { createAgentFabric } = require('../lib/agentFabric');
 const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic');
 const { buildKeeperRecallWorkContext, formatKeeperContext } = require('../lib/keeperChatContext');
 const { projectQuestion, listNativeQuestions, answerNativeQuestion } = require('../lib/nativeQuestions');
+const { createTurnSynthesizer, finalAnswer } = require('../lib/frostTurnRecovery');
 
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
@@ -155,6 +156,91 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('tool-free recovery uses only retained results and the exact local model', async () => {
+    let requestBody;
+    const synthesize = createTurnSynthesizer({
+      connection: () => ({ baseUrl: 'http://127.0.0.1:8080' }), model: () => 'fixture',
+      verifyModel: async (selected, endpoint) => selected === 'llama/fixture' && endpoint === 'http://127.0.0.1:8080',
+      fetchInference: async (_base, _route, init) => {
+        requestBody = JSON.parse(init.body);
+        return new Response(JSON.stringify({ model: 'fixture', choices: [{ finish_reason: 'stop',
+          message: { content: 'Let me check. The answer is 42.' } }] }));
+      },
+    });
+    const result = await synthesize({ question: 'What is the answer?',
+      results: [{ tool: 'read', result: { value: 42 } }], model: 'llama/fixture' });
+    assert.equal(result, 'The answer is 42.');
+    assert.equal(finalAnswer('The answer is 42.\nLet me check.'), 'The answer is 42.');
+    assert.deepEqual(requestBody.tools, []);
+    assert.equal(requestBody.tool_choice, 'none');
+    assert.equal(requestBody.model, 'fixture');
+    assert.deepEqual(JSON.parse(requestBody.messages[1].content).results,
+      [{ tool: 'read', result: { value: 42 } }]);
+    await assert.rejects(() => synthesize({ question: 'x', results: [], model: 'other/fixture' }),
+      /synthesis_model_unavailable/);
+  });
+  await check('native tool results recover once without replay and final narration is withheld', async () => {
+    const f = fixture({ progress: 'read_fixture', toolResult: { content: [{ type: 'text', text: '42' }] },
+      replyText: 'Let me grab that.',
+      deltaEvents: [{ state: 'delta', deltaText: 'Let me grab that.' }],
+      mutateChat(payload) { payload.message.role = 'assistant'; payload.message.provider = 'llama';
+        payload.message.model = 'fixture'; return payload; } });
+    let recoveryCalls = 0;
+    f.options.synthesizeToolResults = async input => {
+      recoveryCalls++;
+      assert.equal(input.model, 'llama/fixture');
+      assert.deepEqual(input.results, [{ tool: 'read_fixture',
+        result: { content: [{ type: 'text', text: '42' }] } }]);
+      return 'Let me check. The answer is 42.';
+    };
+    const events = [];
+    const result = await f.run(event => events.push(event));
+    assert.equal(result.ok, true);
+    assert.equal(result.text, 'The answer is 42.');
+    assert.equal(recoveryCalls, 1);
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+    assert.deepEqual(events.filter(event => event.type === 'runtime.answer_delta' && !event.holding).map(event => event.text),
+      ['The answer is 42.']);
+  });
+  await check('unavailable tool evidence fails synthesis instead of returning an acknowledgement', async () => {
+    const f = fixture({ progress: 'read_fixture', replyText: "I'll check." });
+    let calls = 0;
+    f.options.synthesizeToolResults = async () => { calls++; return 'not reached'; };
+    const result = await f.run();
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'synthesis_unavailable');
+    assert.equal(result.stage, 'synthesis');
+    assert.equal(calls, 0);
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+    const { responseLanguageStageFailure } = require('../lib/responseLanguage');
+    assert.match(responseLanguageStageFailure(result.code, 'en'), /synthesize.*results/);
+    assert.match(responseLanguageStageFailure(result.code, 'nl'), /resultaten.*antwoord/);
+  });
+  await check('an empty final with a confirmed receipt can synthesize retained tool results', async () => {
+    const f = fixture({ progress: 'read_fixture', toolResult: { content: [{ type: 'text', text: '42' }] },
+      replyText: '', terminalOutcome: { runId: 'reserved-run', status: 'ok',
+        terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+        terminalReply: { disposition: 'visible', text: '' } } });
+    let attempts = 0;
+    f.options.synthesizeToolResults = async () => { attempts++; return 'The answer is 42.'; };
+    const result = await f.run();
+    assert.equal(result.ok, true);
+    assert.equal(result.text, 'The answer is 42.');
+    assert.equal(attempts, 1);
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+  });
+  await check('a failed synthesis is not retried or returned as an acknowledgement', async () => {
+    const f = fixture({ progress: 'read_fixture', toolResult: { content: [{ type: 'text', text: '42' }] },
+      replyText: 'Working on it.' });
+    let attempts = 0;
+    f.options.synthesizeToolResults = async () => { attempts++; throw new Error('fixture'); };
+    const result = await f.run();
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'synthesis_failed');
+    assert.equal(result.stage, 'synthesis');
+    assert.equal(attempts, 1);
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+  });
   await check('native questions recover only the exact pending Frost run and resolve one offered answer', async () => {
     const binding = { agentId: 'frost', sessionKey: 'agent:frost:fixture', runId: 'run-1' };
     const question = { ...binding, id: 'ask-fixture', status: 'pending', createdAtMs: Date.now() - 10,
@@ -497,6 +583,22 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert(Number.isInteger(observed[0].elapsedMs) && observed[0].elapsedMs >= 0);
       assert.doesNotMatch(JSON.stringify(observed), /child-run|native-child|requester-continuation/);
     }
+  });
+  await check('a deferred continuation acknowledgement fails at synthesis', async () => {
+    const text = 'Working on it.';
+    const f = fixture({ agentId: 'frost', progress: 'sessions_spawn',
+      spawnResult: { status: 'accepted', runId: 'child-run', childSessionKey: 'native-child' },
+      mutateChat(payload) { payload.yielded = true; return payload; },
+      terminalOutcome: ({ runId }) => runId === 'reserved-run'
+        ? { runId, status: 'ok', yielded: true }
+        : { runId, status: 'ok', terminalReceipt: { runId, sessionId: 'physical-session',
+          terminalDisposition: 'visible' }, terminalReply: { disposition: 'visible', text } },
+    });
+    const result = await f.run();
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'synthesis_unavailable');
+    assert.equal(result.stage, 'synthesis');
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
   });
   await check('delegated reply recovery rejects missing, hidden and foreign terminal receipts', async () => {
     for (const mutation of ['missing', 'hidden', 'foreign-run', 'foreign-session']) {
@@ -1421,9 +1523,9 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     });
     assert.deepEqual(models, ['vllm/current'], 'Reset must not erase the newly loaded conversation model');
   });
-  await check('only owned native chat deltas stream transiently and final reply remains authoritative', async () => {
+  await check('only the final native Frost answer is delivered and chunked safely', async () => {
     const longText = 'x'.repeat(4095) + '🙂' + 'y';
-    const f = fixture({ deltaEvents: [
+    const f = fixture({ replyText: longText, deltaEvents: [
       { state: 'delta', deltaText: 'draft ' },
       { state: 'delta', deltaText: 'foreign', runId: 'foreign-run' },
       { state: 'delta', deltaText: longText },
@@ -1434,10 +1536,10 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(result.ok, true);
-    assert.equal(result.text, 'Runtime-owned reply');
+    assert.equal(result.text, longText);
     const deltas = events.filter(event => event.type === 'runtime.answer_delta'
       && event.observedModelDelta === true);
-    assert.equal(deltas.map(event => event.text).join(''), 'draft ' + longText);
+    assert.equal(deltas.map(event => event.text).join(''), longText);
     assert(deltas.every(event => event.observedModelDelta === true));
     assert(deltas.every(event => event.purpose === 'interactive_chat'
       && event.callerComponent === 'openclawConversation'

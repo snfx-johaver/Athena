@@ -10,6 +10,36 @@ const effects = new Set([
 ]);
 const assistReads = new Set(["homeassistant__GetLiveContext", "llm__GetDateTime", "energy_statistics"]);
 
+export function createFrostSearchGuard(openStore, logger) {
+  return async (event, context) => {
+    if (event.toolName !== "tool_search" || context?.agentId !== "frost") return;
+    const { sessionId, sessionKey, runId, toolCallId, abortSignal } = context;
+    if (![sessionId, sessionKey, runId, toolCallId].every(value => typeof value === "string" && value.trim())
+        || !sessionKey.startsWith("agent:frost:") || abortSignal?.aborted) {
+      return { block: true, blockReason: "Tool search requires a current Frost turn." };
+    }
+    const assertCurrent = () => {
+      if (abortSignal?.aborted) throw new Error("Search invocation is no longer current.");
+    };
+    try {
+      const store = openStore({ namespace: "frost-search-budget", maxEntries: 1000000, overflowPolicy: "reject-new" },
+        { assertCurrent });
+      for (let slot = 0; slot < 3; slot++) {
+        assertCurrent();
+        const key = createHash("sha256").update(JSON.stringify([sessionId, sessionKey, runId, slot])).digest("hex");
+        if (await store.registerIfAbsent(key, true)) {
+          assertCurrent();
+          return;
+        }
+      }
+      return { block: true, blockReason: "Frost tool_search limit reached for this turn; answer with available results or state what is unavailable." };
+    } catch {
+      logger.error?.("Frost tool search budget could not be confirmed.");
+      return { block: true, blockReason: "Frost tool search budget could not be confirmed." };
+    }
+  };
+}
+
 export function frostSpawnPolicy(event, context) {
   if (event.toolName !== "sessions_spawn") return;
   const target = event.params?.agentId;

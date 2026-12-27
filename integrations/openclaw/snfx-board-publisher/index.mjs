@@ -17,7 +17,7 @@ import { registerGridFindingTool, registerTaskReadTool, registerTaskTools } from
 import { registerHearthAssist } from "./hearth-assist.mjs";
 import { registerHearthOfficeRead } from "./hearth-office-read.mjs";
 import { registerHearthClock } from "./hearth-clock.mjs";
-import { frostSpawnPolicy, frostEffectPolicy, createFrostSpawnGuard } from "./v4-policy.mjs";
+import { frostSpawnPolicy, frostEffectPolicy, createFrostSpawnGuard, createFrostSearchGuard } from "./v4-policy.mjs";
 import { registerIngressReplies } from "./ingress-replies.mjs";
 
 const require = createRequire(import.meta.url);
@@ -57,6 +57,9 @@ export default definePluginEntry({
   name: "Athena Board Publisher",
   description: "Publishes private OpenClaw agent results to canonical Athena boards.",
   register(api) {
+    api.on("before_tool_call", createFrostSearchGuard(
+      (...args) => api.runtime.state.openKeyedStoreV2(...args), api.logger,
+    ));
     api.on("before_tool_call", frostSpawnPolicy);
     api.on("before_tool_call", createFrostSpawnGuard(
       (...args) => api.runtime.state.openKeyedStoreV2(...args), api.logger,

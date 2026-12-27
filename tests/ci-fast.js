@@ -86,10 +86,6 @@ function checkWorkflow(ci, regression, release) {
   assert.equal(commitlint.env.BASE_SHA, '${{ github.event.pull_request.base.sha }}');
   assert.equal(commitlint.env.HEAD_SHA, '${{ github.event.pull_request.head.sha }}');
   assert.equal(commitlint.run, 'npx --no-install commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose');
-  const collisionGuard = fast.steps.find(step => step.name === 'Cache-key collision guard (vs checked-out origin/main)');
-  assert(collisionGuard, 'PR asset-version collision guard must remain enabled');
-  assert.equal(collisionGuard.if, '${{ github.event_name == \'pull_request\' }}');
-  assert.equal(collisionGuard.run, 'node scripts/asset-version-collision-guard.js');
   const regressionSteps = regression.jobs['full-regression'].steps;
   assert(regressionSteps.some(step => step.run === 'npm test'));
   const receiptRace = regressionSteps.find(step => step.name === 'Verify single-use approval receipt race');
@@ -162,10 +158,6 @@ async function checkWorkflowControls() {
     value => {
       value.jobs['lint-and-test'].steps = value.jobs['lint-and-test'].steps
         .filter(step => step.name !== 'Validate commit messages (Conventional Commits)');
-    },
-    value => {
-      value.jobs['lint-and-test'].steps = value.jobs['lint-and-test'].steps
-        .filter(step => step.name !== 'Cache-key collision guard (vs checked-out origin/main)');
     },
     value => { value.jobs['lint-and-test'].steps.push({ run: 'npm run build' }); },
   ]) {

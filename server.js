@@ -177,7 +177,7 @@ const { buildClockContext, currentTimeAnswer, createClockFastPath } = require('.
 const siteTime = require('./public/utils/siteTime');
 const { configure: configureFrostPersona, simpleCommandKind, simpleReply, displayText: assistantDisplayText } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
-const { runOpenclawConversation } = require('./lib/openclawAgent');
+const { runOpenclawConversation: runNativeConversation } = require('./lib/openclawAgent');
 const { nativeContentDiscoveryMessage } = require('./integrations/openclaw/frost-core/automations.cjs');
 const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
@@ -527,6 +527,16 @@ const readOnlyFastPath = require('./lib/frostReadOnly').createFrostReadOnly({
   }),
   logger,
 });
+const synthesizeToolResults = require('./lib/frostTurnRecovery').createTurnSynthesizer({
+  connection: () => {
+    const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
+    return { baseUrl: applicationEndpoint(integrations), apiKey: applicationKey(integrations) };
+  },
+  model: () => configuredModel('local',
+    normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {}),
+  verifyModel: verifyRecoveryModel,
+});
+const runOpenclawConversation = options => runNativeConversation({ ...options, synthesizeToolResults });
 const clockFastPath = createClockFastPath({ settings: () => readJSON('settings.json') });
 const handleFastPath = createFastPathHandler({ clockFastPath, readOnlyFastPath });
 const agentFabricService = createAgentFabric({
@@ -557,6 +567,7 @@ const agentFabricService = createAgentFabric({
     }),
     weatherFastPath,
     readOnlyFastPath,
+    synthesizeToolResults,
     clockFastPath,
     keeperChatContext: query => keeperChatContext
       ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
@@ -8832,6 +8843,21 @@ async function resolveNativeLocalModel(model) {
   return loadLocalModel(model, options => connectGateway({
     env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version, ...options,
   }), { configuredEndpoint: () => getLocalAIBase() });
+}
+
+async function verifyRecoveryModel(model, endpoint) {
+  const connection = await connectGateway({ env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.admin'], requireExistingScopes: true, clientDisplayName: 'Athena synthesis model verification' });
+  try {
+    const snapshot = await connection.request('config.get', {});
+    const provider = snapshot?.config?.models?.providers?.llama;
+    return snapshot?.valid === true && provider?.api === 'openai-completions'
+      && connectionBase(provider.baseUrl) === connectionBase(endpoint)
+      && Array.isArray(provider.models)
+      && provider.models.filter(row => `llama/${row?.id}` === model).length === 1;
+  } finally {
+    await connection.stop();
+  }
 }
 
 async function validateOpenclawModel(model, agentId = 'main', signal, requirements = {}) {

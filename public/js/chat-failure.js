@@ -69,7 +69,10 @@
         return serviceNl + ' kon het verzoek en de vereiste instructies niet verwerken. Probeer een korter verzoek.';
       }
       if (reason === 'tool_timeout') return 'Het hulpmiddel heeft niet op tijd geantwoord.';
-      if (reason === 'synthesis_timeout') return 'De spraakgeneratie heeft niet op tijd geantwoord.';
+      if (reason === 'synthesis_timeout') return 'Het verwerken van de resultaten duurde te lang.';
+      if (reason === 'synthesis_failed' || reason === 'synthesis_unavailable') {
+        return 'Ik kon de opgehaalde resultaten niet verwerken tot een antwoord.';
+      }
       if (['timeout', 'model_timeout', 'tool_timeout', 'synthesis_timeout'].indexOf(reason) !== -1) {
         return serviceNl + ' heeft niet op tijd geantwoord.';
       }
@@ -121,7 +124,10 @@
         + 'persists, ask an administrator to review the runtime guidance.';
     }
     if (reason === 'tool_timeout') return 'The tool did not respond in time.';
-    if (reason === 'synthesis_timeout') return 'Speech synthesis did not respond in time.';
+    if (reason === 'synthesis_timeout') return 'Result synthesis did not respond in time.';
+    if (reason === 'synthesis_failed' || reason === 'synthesis_unavailable') {
+      return 'I could not synthesize the retrieved results into an answer.';
+    }
     var timedOut = ['timeout', 'model_timeout'].indexOf(reason) !== -1;
     if (timedOut || reason === 'upstream_error' || reason === 'malformed_stream') {
       const service = provider ? providerProse(provider) : 'The selected model service';
