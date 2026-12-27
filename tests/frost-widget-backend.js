@@ -772,6 +772,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     'homeassistant__domain_summary_tool',
     'homeassistant__search_entities_tool',
     'homeassistant__list_entities',
+    'ha_get_state',
   ];
   const homeOptions = {
     mapping: {
@@ -804,6 +805,47 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     assert.strictEqual(result.infrastructure.synology.cpuPercent, 12);
     assert.strictEqual(result.infrastructure.synology.diskPercent, 56.8);
     assert.ok(result.infrastructure.synology.uptimeSeconds >= 3500);
+  });
+  const groupedLightIds = ['light.strip_parent', 'light.strip_segment_1', 'light.strip_segment_2'];
+  const groupedLightResult = await homeAssistant({
+    ...homeOptions,
+    homeUrl: 'https://home.example.com/grouped-light-test',
+    mapping: { ...homeOptions.mapping, badges: groupedLightIds.map(entity => ({ entity })),
+      physicalLightGroups: [groupedLightIds] },
+    callTool: async (_route, name, args) => {
+      if (name === 'ha_get_state') return { ok: true, text: JSON.stringify({
+        results: groupedLightIds.map(entity_id => ({ entity_id, state: 'on' })),
+      }) };
+      const key = name + (args.domain ? ':' + args.domain : args.query ? ':' + args.query : '');
+      if (key === 'homeassistant__domain_summary_tool:light') {
+        return { ok: true, text: JSON.stringify({ state_distribution: { on: 5, off: 7 } }) };
+      }
+      return { ok: true, text: responses[key] || responses[name] || '{}' };
+    },
+  });
+  check('Home Assistant counts grouped lightstrip entities as one physical light', () => {
+    assert.strictEqual(groupedLightResult.lightsOn, 3);
+    assert.strictEqual(groupedLightResult.partial.lights, false);
+  });
+  const partialGroupedLightResult = await homeAssistant({
+    ...homeOptions,
+    homeUrl: 'https://home.example.com/grouped-light-partial-test',
+    mapping: { ...homeOptions.mapping, badges: groupedLightIds.map(entity => ({ entity })),
+      physicalLightGroups: [groupedLightIds] },
+    callTool: async (_route, name, args) => {
+      if (name === 'ha_get_state') return { ok: true, text: JSON.stringify({
+        results: groupedLightIds.slice(1).map(entity_id => ({ entity_id, state: 'on' })),
+      }) };
+      const key = name + (args.domain ? ':' + args.domain : args.query ? ':' + args.query : '');
+      if (key === 'homeassistant__domain_summary_tool:light') {
+        return { ok: true, text: JSON.stringify({ state_distribution: { on: 5, off: 7 } }) };
+      }
+      return { ok: true, text: responses[key] || responses[name] || '{}' };
+    },
+  });
+  check('Home Assistant withholds grouped light counts when a member state is missing', () => {
+    assert.strictEqual(partialGroupedLightResult.lightsOn, null);
+    assert.strictEqual(partialGroupedLightResult.partial.lights, true);
   });
   const bearerCalls = [];
   const directResult = await homeAssistant({

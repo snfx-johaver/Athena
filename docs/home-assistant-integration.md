@@ -299,6 +299,12 @@ existing broader discovery behavior; the mapped reader's only-configured-IDs
 guarantee must not be generalized to it. Selected HA infrastructure metrics can
 augment independent infrastructure data.
 
+The legacy aggregate mapping may include `physicalLightGroups`, arrays of mapped
+light entity IDs that represent one physical fixture. Its light count uses
+read-only state reads to replace the member on-count with one when any member is
+on; if a grouped member cannot be verified, the aggregate count is unavailable
+rather than double-counted.
+
 Existing vehicle mappings and their compact renderer remain compatibility
 fallbacks. Navigator's range context remains an estimate, never proof that
 vehicle/cabin preparation succeeded. PULSE uses selected room-temperature
