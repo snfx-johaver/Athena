@@ -146,6 +146,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   const read = (text, language = 'en') => reader(classifyTurn(text), text, { language });
   assert.equal((await read('Are the lights on in my office?')).text, 'Office is on.');
   assert.equal((await read('Zijn de lampen aan in mijn kantoor?', 'nl')).text, 'Office staat aan.');
+  assert.equal(phraseCalls.length, 0, 'household reads do not invoke model phrasing');
   assert.equal((await read('Any unread email from today?')).text, 'You have 1 unread email from today in your inbox.');
   assert.equal((await read("What's on my calendar today?")).text, 'Today on your calendar: Fixture; Other.');
   assert.equal((await read("What's on my To Do list?")).text, 'Your open tasks: Fixture.');
@@ -169,10 +170,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.match((await read('Any unread email from today?')).text, /unavailable/);
   nextLink = false;
   phraseFailure = true;
-  assert.match((await read('Are the lights on in my office?')).text, /read stage is unavailable/);
-  assert.deepEqual(readLogs.at(-1).metadata, {
-    reason: 'household-state', stage: 'local-inference-phrasing', errorClass: 'read-phrasing-error',
-  });
+  assert.equal((await read('Are the lights on in my office?')).text, 'Office is on.');
   phraseFailure = false;
   assert.ok(requests.every(request => request.method === 'GET'
     && !request.url.pathname.includes('ha_call_service')));
@@ -234,7 +232,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   });
   const failedSummary = await failedSummaryReader(classifyTurn('Summarise my day'),
     'Summarise my day', { language: 'en' });
-  assert.match(failedSummary.text, /cannot summarize your day/);
+  assert.match(failedSummary.text, /Day summary incomplete: day-summary-calendar-microsoft-calendar-list \(provider-http-error\); missing: calendar, mail, todo/);
   assert.equal(summaryPhraseCalls, 0);
   assert.deepEqual(failedSummaryLogs.at(-1).metadata, {
     reason: 'day-summary', stage: 'day-summary-calendar-microsoft-calendar-list',
@@ -275,12 +273,69 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     fetchImpl: async () => new Response(JSON.stringify({ entity_id: 'light.office',
       state: 'on', attributes: {} }), { status: 200 }),
   });
-  assert.match((await failedInferenceRead(classifyTurn('Are the lights on in my office?'),
-    'Are the lights on in my office?', { language: 'en' })).text, /read stage is unavailable/);
-  assert.deepEqual(inferenceFailureLogs.at(-1).metadata, {
-    reason: 'household-state', stage: 'local-inference-phrasing',
-    errorClass: 'read-phrasing-unavailable', providerStatus: 503,
+  assert.equal((await failedInferenceRead(classifyTurn('Are the lights on in my office?'),
+    'Are the lights on in my office?', { language: 'en' })).text, 'Office is on.');
+  assert.equal(inferenceFailureLogs.length, 0);
+
+  let active = 0;
+  let maxActive = 0;
+  let badNextLink = false;
+  let budgetFailure = false;
+  const pagedReader = createFrostReadOnly({
+    accounts: { list: async () => [account],
+      withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+    phrase: async value => value,
+    logger: { warn() {} },
+    fetchImpl: async (target, init) => {
+      const url = new URL(target);
+      assert.equal(init.method, 'GET');
+      if (url.pathname.endsWith('/todo/lists')) {
+        if (budgetFailure) return new Response(JSON.stringify({ value: [],
+          '@odata.nextLink': `https://graph.microsoft.com${url.pathname}?page=${Number(url.searchParams.get('page') || 0) + 1}` }));
+        const second = url.searchParams.has('page');
+        return new Response(JSON.stringify({ value: Array.from({ length: second ? 5 : 10 },
+          (_, i) => ({ id: `list${i + (second ? 10 : 0)}` })),
+        ...(!second ? { '@odata.nextLink': badNextLink ? 'https://other.example.test/steal'
+          : `https://graph.microsoft.com${url.pathname}?page=2` } : {}) }));
+      }
+      if (url.pathname.includes('/todo/lists/')) {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise(resolve => setTimeout(resolve, 1));
+        active--;
+        const second = url.searchParams.has('page');
+        const name = url.pathname.split('/').at(-2);
+        return new Response(JSON.stringify({ value: [{ title: `${name}-${second ? 2 : 1}`, status: 'notStarted' }],
+          ...(!second ? { '@odata.nextLink': `https://graph.microsoft.com${url.pathname}?page=2` } : {}) }));
+      }
+      if (url.pathname.endsWith('/calendars')) return new Response(JSON.stringify({ value: [{ id: 'cal1' }] }));
+      if (url.pathname.endsWith('/calendarView')) return new Response(JSON.stringify({ value: [] }));
+      if (url.pathname.endsWith('/messages')) return new Response(JSON.stringify({ value: [] }));
+      throw new Error('unexpected URL');
+    },
   });
+  const todoQuery = "What's on my To Do list?";
+  const paged = await pagedReader(classifyTurn(todoQuery), todoQuery, { language: 'en' });
+  assert.match(paged.text, /list0-1; list0-2/);
+  assert.match(paged.text, /list14-1; list14-2/);
+  assert.equal((paged.text.match(/list\d+-[12]/g) || []).length, 30);
+  assert.ok(maxActive > 1 && maxActive <= 4);
+  badNextLink = true;
+  assert.match((await pagedReader(classifyTurn(todoQuery), todoQuery, { language: 'en' })).text, /unavailable/);
+  badNextLink = false;
+  budgetFailure = true;
+  assert.match((await pagedReader(classifyTurn(todoQuery), todoQuery, { language: 'en' })).text,
+    /microsoft-todo-lists: todo-read-budget-exceeded/);
+  for (const [text, language, expected] of [
+    ['Summarise my day', 'en', /Day summary incomplete: day-summary-todo-microsoft-todo-lists.*missing: todo/],
+    ['Vat mijn dag samen', 'nl', /Dagsamenvatting onvolledig: day-summary-todo-microsoft-todo-lists.*ontbreekt: todo/],
+  ]) {
+    const partial = await pagedReader(classifyTurn(text), text, { language });
+    assert.match(partial.text, expected);
+    assert.match(partial.text, language === 'nl' ? /geen afspraken/ : /no calendar events/);
+    assert.match(partial.text, language === 'nl' ? /ongelezen e-mails/ : /unread emails/);
+  }
 
   const server = fs.readFileSync(require.resolve('../server'), 'utf8');
   const start = server.indexOf("app.post('/api/ai/chat'");

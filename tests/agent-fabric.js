@@ -1693,6 +1693,8 @@ function memoryRepository() {
           settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
           now: () => new Date('2026-09-30T22:00:00Z'),
         }),
+        readOnlyFastPath: async (_route, objective) => ({ text: objective === 'Summarise my day'
+          ? 'Calendar, mail and To Do fixture.' : 'Dagsamenvatting onvolledig: todo ontbreekt.' }),
         runConversation: async () => { modelCalls++; return { ok: true, text: 'Unexpected model reply' }; },
       });
       adapters.get('openclaw').reconcileNativeTurn = async () => { reconciliations++; return { ok: false }; };
@@ -1760,6 +1762,24 @@ function memoryRepository() {
       assert.equal(recovered.messages[0].content, task.result_summary);
       assert.equal(recovered.messages[0].metadata.answerSource, 'clock-fast-path');
       assert.equal(recovered.messages[0].metadata.runtimeId, 'athena-template');
+      for (const [objective, expected] of [
+        ['Summarise my day', 'Calendar, mail and To Do fixture.'],
+        ['Vat mijn dag samen', 'Dagsamenvatting onvolledig: todo ontbreekt.'],
+      ]) {
+        const summary = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
+          objective, conversationId: conversation.id, turnId: crypto.randomUUID() }, 'alice');
+        assert.equal(summary.ok, true);
+        await service.executeTask(summary.task.id);
+        const settled = await service.readTask(summary.task.id, 'alice');
+        assert.equal(settled.status, 'completed');
+        assert.equal(settled.result_summary, expected);
+        assert.equal(settled.repository_context.answerSource, 'day-summary-fast-path');
+        const historyAfterSummary = await history.get('alice', conversation.id);
+        assert.equal(historyAfterSummary.messages.at(-1).content, expected);
+        assert.equal(historyAfterSummary.messages.at(-1).metadata.answerSource, 'day-summary-fast-path');
+      }
+      assert.equal(modelCalls, 0);
+      assert.equal(reconciliations, 0);
       const adapter = adapters.get('openclaw');
       const realStart = adapter.startNativeTurn.bind(adapter);
       for (const mutate of [
