@@ -1,6 +1,6 @@
 import { assistantText } from './identity.js?v=4';
 import { widgetIconButton } from './widgetIcons.js?v=7';
-import { enhanceFrostDialog } from './dialogWindow.js?v=5';
+import { enhanceFrostDialog } from './dialogWindow.js?v=4';
 import './calendarConfig.js?v=5';
 
 const editorCopy = {

@@ -135,22 +135,7 @@ binding are retained. The owner session and credential version are checked
 under database locks before committing. A receipt is not evidence that an effect
 was dispatched or completed.
 
-For Calls, the binding additionally requires the reviewed call revision and the
-originating native agent, session key and session ID. This records the reviewed
-generation; it does not independently verify that generation remains current at
-dispatch or that a report reaches that same generation.
-
-The Calls review and decision HTTP endpoints require an authenticated
-administrator, CSRF protection and the configured owner session. A review
-reconstructs the exact prepared action from the native Calls service. Decision
-is one-use and rechecks the action, revision and native session generation
-before issuing an opaque receipt tied to that same owner session. Review state
-is short-lived and process-local; a restart or a different process fails closed.
-These endpoints do not dispatch a call and no widget consumes the receipt yet.
-Review responses expose the server-resolved turn language (`en`, `nl` or
-`null`); until a trusted history resolver is wired, the language is `null`.
-
-A separate Calendar review and decision endpoint requires the same owner,
+The Calendar review and decision endpoint requires the authenticated owner,
 administrator and CSRF controls. It reads the selected account and writable
 calendar, rechecks the exact event and provider revision where applicable, and
 reads the authenticated owner's selected native conversation history. The
@@ -165,19 +150,23 @@ the active browser conversation. The Frost editor compares the local browser
 conversation generation when opening and closes on conversation changes;
 this is not server-attested active context and does not detect every new turn.
 
-The Frost Calendar editor displays localized fields only when an authenticated
-owner history yields a known language and stable turn ID. Its save and delete
-submissions remain disabled. An executable review requires a privately
-configured exact account ID, calendar ID and calendar name, the test event's
-exact title, and Microsoft create or a nonrecurring single-instance update
-with no attendees. Ineligible reviews offer no approval control and the
-decision endpoint refuses to issue a receipt. The optional target values are
-`FROST_OWNER_TEST_CALENDAR_ACCOUNT_ID`, `FROST_OWNER_TEST_CALENDAR_ID`, and
-`FROST_OWNER_TEST_CALENDAR_NAME`; no instance values belong in source or logs.
-**Production widget dispatch remains disabled even when these values are
-configured.** In isolated tests, an executable review can issue a one-use
-receipt and dispatch the bound action once; an uncertain outcome is not
-retried automatically.
+The Frost Calendar editor localizes its owner-review flow from authenticated
+owner history and requires a known turn language and stable turn ID. Ordinary
+save and delete submissions remain disabled. An executable review requires the
+privately configured account and calendar IDs, the exact calendar name
+`Haverkort - Family Calendar`, the test event title `FROST TEST - delete me`,
+and Microsoft create or a nonrecurring single-instance update with no
+attendees. Create payloads cannot contain attendee or recurrence fields;
+updates require a complete provider review with an empty attendee list and no
+recurrence. The exact Graph write plan must also omit those fields. Ineligible
+reviews offer no approval control and the decision endpoint refuses to issue a
+receipt. The private target IDs are supplied by
+`FROST_OWNER_TEST_CALENDAR_ACCOUNT_ID` and `FROST_OWNER_TEST_CALENDAR_ID`; no
+instance values belong in source or logs. Production dispatch is enabled only
+for this exact target and event subset, and fails closed if the target IDs are
+missing or do not resolve to the required calendar. An owner tap issues a
+one-use receipt for the exact action and conversation; uncertain outcomes are
+not retried automatically.
 The ordinary event projection can omit attendees beyond its limit or without an
 identity. For Google event changes, the owner-only review source instead keeps
 the complete provider event response and, for an occurrence, its separately
@@ -195,34 +184,25 @@ descriptions are localized; original event and request data are shown as
 technical data without translation or truncation. Session revocation and new
 turns cannot be made atomic with later provider I/O.
 
-The app-only dispatch endpoint is disabled in production. Its synthetic
-test-only admission exercises rechecking the action, atomically consuming its
-receipt and starting an attempting ledger row before conditional provider
-write and readback. A lost response or interruption after that transaction
-leaves an unresolved effect, not an automatic retry. Session authority is
-checked under database locks at claim; the external write cannot be atomic
-with subsequent session revocation. At dispatch, the original conversation,
-turn and language are immutable receipt-bound provenance, not a claim that the
-turn remains latest. The provider review source is rechecked, and the receipt
-transaction authenticates the supplied provenance and exact action. A newer
-turn does not itself revoke an already issued owner decision. This endpoint
-does not authorize the native bridge. Widget dispatch is exercised only with
-test-only admission and a disposable provider, not in production.
+The dispatch endpoint rechecks the provider review, consumes the receipt and
+starts an attempting ledger row in one transaction before the conditional
+provider write and readback. A lost response or interruption after that
+transaction leaves an unresolved effect, not an automatic retry. Session
+authority is checked under database locks at claim; the external write cannot
+be atomic with subsequent session revocation. The original conversation, turn
+and language are immutable receipt-bound provenance, not a claim that the turn
+remains latest. This endpoint does not authorize the native bridge. UI and
+dispatch behavior is covered with synthetic approvals and a disposable
+provider; no production provider effect was used for validation.
 
 Each Calendar claim also locks a durable row for the owner and Calendar action
 type in the receipt/effect transaction. A previous intended, attempting or
 unknown action blocks a different Calendar action until independently resolved;
 the database transaction is not held across provider I/O.
 
-Before enabling production widget dispatch, the complete user-facing flow must
-use the owner's turn language. The surrounding shell and stock renderer do not
-yet meet that requirement. The owner confirmation control is not activated by
-automated tests, so its real end-to-end behavior remains unverified.
-The native Calls dispatch and Communication bridges do not carry that session
-authority, and a generation check at review is not an atomic dispatch or
-report-delivery guarantee. Do not pass an HTTP session ID through a bridge or
+The native Communication bridge does not carry that session authority. Do not pass an HTTP session ID through a bridge or
 treat a bridge bearer, browser-supplied receipt fields or `confirmed` flag as
 approval. The native Communication Calendar bridge permits reads only until it
 can verify owner-session approval provenance; direct authenticated Calendar
-operations are unchanged. Neither widget is ready to dispatch an effect;
-the NEXUS generation-bound report hold remains unchanged.
+operations are unchanged. This change is limited to Calendar; Calls behavior is
+out of scope and unchanged.

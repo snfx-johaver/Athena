@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS frost_widget_receipts (
   credential_version INTEGER NOT NULL,
   session_hash TEXT NOT NULL CHECK (session_hash ~ '^[a-f0-9]{64}$'),
   action_id UUID NOT NULL,
-  widget TEXT NOT NULL CHECK (widget IN ('calls', 'calendar')),
+  widget TEXT NOT NULL CHECK (widget = 'calendar'),
   binding_hash TEXT NOT NULL CHECK (binding_hash ~ '^[a-f0-9]{64}$'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   expires_at TIMESTAMPTZ NOT NULL,

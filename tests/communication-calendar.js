@@ -1,12 +1,14 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const express = require('express');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { PGlite } = require('@electric-sql/pglite');
 const { createFrostEffectsStore } = require('../lib/frostEffects');
-const { createCommunicationCalendarService, validateEvent } = require('../lib/communicationCalendar');
+const { createCommunicationBridge } = require('../lib/communicationBridge');
+const { createCommunicationCalendarService, createCommunicationCalendarRouter, validateEvent } = require('../lib/communicationCalendar');
 let passed = 0;
 const check = async (name, run) => { await run(); console.log('  passed: ' + name); passed++; };
 const change = { summary: 'Personal appointment', description: 'Reviewed notes', location: 'Home',
