@@ -66,6 +66,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/regression.yml
+    with:
+      exact_sha: ${{ github.sha }}
 
   release:
     needs: regression

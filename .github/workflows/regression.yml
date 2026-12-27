@@ -3,6 +3,11 @@ name: Regression
 
 on:
   workflow_call:
+    inputs:
+      exact_sha:
+        description: Immutable commit revision to test
+        required: true
+        type: string
   workflow_dispatch:
 
 permissions:
@@ -65,7 +70,7 @@ jobs:
           # Complete regression includes merge-base and annotated-tag guards.
           fetch-depth: 0
           # Validate exactly the source revision the calling release will use.
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.exact_sha || github.sha }}
 
       # v6 for the same reason as the checkout above: v5 clears node20 but does
       # not preserve behaviour. v5's release notes carry a "Breaking Changes"
