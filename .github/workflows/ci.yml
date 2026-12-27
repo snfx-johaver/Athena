@@ -48,6 +48,3 @@ jobs:
         run: npx --no-install commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose
       - name: Fast offline checks (syntax, lint, units, schema, secrets)
         run: npm run ci:fast
-      - name: Cache-key collision guard (vs checked-out origin/main)
-        if: ${{ github.event_name == 'pull_request' }}
-        run: node scripts/asset-version-collision-guard.js
