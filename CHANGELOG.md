@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.145.4](https://github.com/snfx-johaver/Athena/compare/v5.145.3...v5.145.4) (2026-12-27)
+
+
+### Documentation
+
+* restore measurement traps reference ([#993](https://github.com/snfx-johaver/Athena/issues/993)) ([8ccd107](https://github.com/snfx-johaver/Athena/commit/8ccd107c4caa1245a600e4d828660afd4497094a))
+
 ## [5.145.3](https://github.com/snfx-johaver/Athena/compare/v5.145.2...v5.145.3) (2026-12-27)
 
 
