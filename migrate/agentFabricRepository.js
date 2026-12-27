@@ -3,6 +3,7 @@
 const { nativeContinuation, validStockConversationContinuation } = require('../lib/nativeAgentProjection');
 const { settleNativeOrphan } = require('../lib/nativeOrphanReconciliation');
 const { FORGE_DRAFT_APPROVAL } = require('../lib/forgeDelivery');
+const { finalAnswer } = require('../lib/frostTurnRecovery');
 
 const AGENT_ALIASES = Object.freeze({
   'nexus-life': 'nexus',
@@ -758,10 +759,13 @@ function createAgentFabricRepository(pool) {
             || typeof turn.text !== 'string' || !turn.text.trim())) {
         throw new TypeError('Native conversation recovery requires a bound runtime outcome');
       }
-      const status = continued || turn.status === 'reply_observed' ? 'completed' : turn.status === 'aborted' ? 'cancelled' : 'failed';
-      const summary = status === 'completed' ? turn.text.replace(/\r\n?/g, '\n').trim().slice(0, 4000)
+      const completed = continued || turn.status === 'reply_observed';
+      const rawReply = completed ? turn.text.replace(/\r\n?/g, '\n') : '';
+      const reply = /^agent:frost(?:-mind)?:/.test(turn.sessionKey || '') ? finalAnswer(rawReply) : rawReply.trim();
+      const status = completed ? (reply ? 'completed' : 'failed') : turn.status === 'aborted' ? 'cancelled' : 'failed';
+      const summary = status === 'completed' ? reply.slice(0, 4000)
         : status === 'cancelled' ? 'Native conversation stopped; physical effects unverified'
-          : turn.error || 'Native conversation failed';
+          : turn.error || (completed ? 'Native synthesis did not produce a final answer.' : 'Native conversation failed');
       const { rows } = await pool.query(
         `WITH candidate AS (
            SELECT t.id, t.sensitivity, r.id AS run_id FROM frost_agent_tasks t
