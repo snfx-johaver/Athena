@@ -1699,6 +1699,7 @@ snfx-online/
     openclawDraftBridge.js     Native draft bridge
     openclawModels.js         Native model discovery
     transcriptionLanguage.js Transcription language
+    talkTurnIdentity.js       Owner-bound Talk conversation and turn identity
     allowedOrigins.js         WebSocket origin allowlist (exact-match)
     architectureStatus.js     Architecture page probes: HTTP + Loki container liveness, hub found by self-identification not list order; three states where `down` means a probe ran and failed
     architectureService.js    Architecture page minute-scale demand-driven cache, endpoint-sensitive snapshots and cross-sweep MCP hub pin (stored -> env -> measured default)

@@ -114,9 +114,11 @@ test('completed background runs speak their final answer instead of an Activity 
   assert.equal(resultSpeech({ status: 'completed', result_summary: '' }), '');
   assert.equal(resultSpeech({ status: 'completed', result_summary: '```json\n{"ok":true}\n```' }), '');
 
-  const completionStart = app.indexOf('if (backgroundMode || unconfirmedOutcomeReported) {',
+  const completionStart = app.indexOf('if (!recoveredTask && (backgroundMode || unconfirmedOutcomeReported)) {',
     app.indexOf('function doOpenclawTurn('));
   const completionEnd = app.indexOf("document.dispatchEvent(new CustomEvent('frost-response'", completionStart);
+  assert(completionStart >= 0 && completionEnd > completionStart,
+    'background speech must not replay an answer on reattachment');
   const completion = app.slice(completionStart, completionEnd);
   assert.match(completion, /taskVoiceResponse\(latest\.id \|\| task\.id/);
   assert.doesNotMatch(completion, /nativeTurn && latest\.result_summary/,

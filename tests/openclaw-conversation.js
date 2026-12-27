@@ -482,6 +482,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert.equal(result.ok, true, agentId);
       assert.equal(result.text, text);
       assert.equal(result.nativeOutcome.evidenceSource, 'stock-requester-completion');
+      assert.equal(result.nativeOutcome.status, 'continuation_observed');
       assert.equal(result.nativeOutcome.runId, 'reserved-run');
       assert.equal(result.nativeOutcome.continuationRunId, 'requester-continuation');
       assert.ok(deltas.some(event => event.replace === true && event.text === text));
@@ -525,6 +526,62 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       assert(!timing.some(row => row.event === 'delegation_child_completion_observed'),
         'unverified continuation does not report child completion');
     }
+  });
+  await check('stock dispatch_action spawn history retains exact multi-wave correlation', async () => {
+    const root = 'reserved-run';
+    const sessionKey = sessionKeyFor('official-fixture', 'frost');
+    const sessionId = 'physical-session';
+    const child = (runId, childSessionKey, owner) => ({
+      role: 'toolResult', toolName: 'dispatch_action', __openclaw: { runId: owner },
+      content: [{ type: 'text', text: JSON.stringify({ tool: { name: 'sessions_spawn' },
+        result: { content: [{ type: 'text', text: JSON.stringify({
+          status: 'accepted', runId, childSessionKey,
+        }) }] } }) }],
+    });
+    const completion = (runId, key, owner) => ({
+      role: 'assistant', __openclaw: { runId: owner }, content: [{ type: 'subagent_completion' }],
+      subagentCompletions: [{ runId, sessionKey: key }],
+    });
+    const messages = [child('child-a', 'session-a', root), completion('child-a', 'session-a', 'next-a'),
+      child('child-b', 'session-b', 'next-a'), completion('child-b', 'session-b', 'next-b')];
+    const history = { sessionKey, sessionId, hasMore: false, messages };
+    const reply = { runId: 'next-b', status: 'ok',
+      terminalReceipt: { runId: 'next-b', sessionId, terminalDisposition: 'visible' },
+      terminalReply: { disposition: 'visible', text: 'Final answer.' } };
+    async function read(overrides = {}) {
+      return readConversationOutcome(async (method, params) => {
+        if (method === 'sessions.describe') return { session: { key: sessionKey, sessionId } };
+        if (method === 'chat.history') {
+          assert.equal(Object.hasOwn(params, 'sessionId'), false, 'stock rejects sessionId without messageId');
+          return overrides.history || history;
+        }
+        if (method === 'agent.wait') return params.runId === root
+          ? { runId: root, status: 'ok', yielded: true } : overrides.reply || reply;
+        throw new Error(`Unexpected ${method}`);
+      }, { sessionKey, agentId: 'frost', runId: root });
+    }
+    const outcome = await read();
+    assert.equal(outcome.status, 'continuation_observed');
+    assert.deepEqual(outcome.delegation.children.map(item => [item.requesterRunId, item.continuationRunId]),
+      [[root, 'next-a'], ['next-a', 'next-b']]);
+    const broken = structuredClone(history);
+    broken.messages[0].content[0].text = '{"tool":{"name":"sessions_spawn"},"result":{}}';
+    assert.equal((await read({ history: broken })).status, 'unknown');
+    assert.equal((await read({ reply: { runId: 'next-b', status: 'ok', endedAt: 1 } })).status, 'unknown');
+    const ambiguous = structuredClone(history);
+    delete ambiguous.messages[1].__openclaw.runId;
+    assert.equal((await read({ history: ambiguous })).status, 'unknown');
+    const toolSearchTruncated = structuredClone(history);
+    toolSearchTruncated.messages.unshift({ role: 'toolResult', toolName: 'tool_search',
+      __openclaw: { runId: root, truncated: true } });
+    assert.equal((await read({ history: toolSearchTruncated })).status, 'continuation_observed');
+    const spawnTruncated = structuredClone(history);
+    spawnTruncated.messages[0].__openclaw.truncated = true;
+    assert.equal((await read({ history: spawnTruncated })).status, 'unknown');
+    const branching = structuredClone(history);
+    branching.messages.push(child('child-c', 'session-c', root), completion('child-c', 'session-c', 'next-c'));
+    assert.equal((await read({ history: branching, reply: { ...reply, runId: 'next-c',
+      terminalReceipt: { ...reply.terminalReceipt, runId: 'next-c' } } })).status, 'unknown');
   });
   await check('a spawn start or rejected spawn does not invalidate an ordinary native final reply', async () => {
     for (const spawnResult of [undefined, { status: 'error', error: 'not-accepted' }]) {

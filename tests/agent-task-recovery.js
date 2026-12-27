@@ -5,7 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { EventEmitter } = require('events');
-const { create, createHandoffReportPoller, createAgentModelChoicePoller } = require('../public/js/agent-task-recovery');
+const { create, createHandoffReportPoller, createAgentModelChoicePoller,
+  createChatTurnRegistry, createChatTurnLookup } = require('../public/js/agent-task-recovery');
 const { createAgentRouter } = require('../lib/agentRouter');
 
 class FakeEventSource {
@@ -38,6 +39,83 @@ function flush() {
 }
 
 async function main() {
+  {
+    const conversationId = '00000000-0000-4000-8000-000000000001';
+    const otherConversation = '00000000-0000-4000-8000-000000000002';
+    const turnId = '00000000-0000-4000-8000-000000000003';
+    const entries = new Map();
+    const storage = {
+      get length() { return entries.size; },
+      key(index) { return [...entries.keys()][index] || null; },
+      setItem(key, value) { entries.set(key, value); },
+      removeItem(key) { entries.delete(key); },
+    };
+    createChatTurnRegistry(storage).save(conversationId, turnId);
+    const registry = createChatTurnRegistry(storage);
+    assert.deepEqual(registry.list(conversationId), [turnId], 'a reload finds the original turn');
+    assert.deepEqual(registry.list(otherConversation), [], 'turn recovery is conversation scoped');
+    assert(!JSON.stringify([...entries]).includes('private objective'), 'the registry does not store prompt text');
+    const scheduled = [], found = [], errors = [], requests = [];
+    let responses = [
+      { ok: false, status: 404 },
+      { ok: true, json: async () => ({ task: { id: 'task', objective: 'private objective',
+        correlation_id: turnId, repository_context: { nativeAgent: {
+          origin: 'openclaw-native-v1', binding: 'native-chat-turn-v1', conversationId: otherConversation,
+        } } } }) },
+      { ok: true, json: async () => ({ task: { id: 'task', objective: 'private objective',
+        correlation_id: turnId, repository_context: { nativeAgent: {
+          origin: 'openclaw-native-v1', binding: 'native-chat-turn-v1', conversationId,
+        } } } }) },
+    ];
+    const lookup = createChatTurnLookup({
+      conversationId, turnId,
+      fetch: async (url, options) => { requests.push([url, options]); return responses.shift(); },
+      onFound: task => found.push(task), onError: error => errors.push(error),
+      schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancelSchedule() {},
+    });
+    lookup.start();
+    await flush();
+    assert.equal(found.length, 0, 'not found is unconfirmed, not permission to resend');
+    scheduled.shift()();
+    await flush();
+    assert.equal(found.length, 0, 'a mismatched conversation cannot attach');
+    assert.equal(errors.length, 1);
+    scheduled.shift()();
+    await flush();
+    assert.equal(found.length, 1, 'the exact original task attaches after admission becomes visible');
+    assert(requests.every(([url, options]) => url.includes(encodeURIComponent(turnId))
+      && !options.method && options.cache === 'no-store'), 'recovery only reads the exact turn');
+    assert.equal(scheduled.length, 0, 'resolved lookups stop');
+    registry.remove(conversationId, turnId);
+    assert.deepEqual(registry.list(conversationId), []);
+  }
+  {
+    const conversationId = '00000000-0000-4000-8000-000000000001';
+    const turnId = '00000000-0000-4000-8000-000000000003';
+    const task = { id: 'owned-task', runtime_id: 'openclaw', correlation_id: turnId,
+      repository_context: { nativeAgent: { origin: 'openclaw-native-v1',
+        binding: 'native-chat-turn-v1', conversationId } } };
+    const reads = [];
+    const router = createAgentRouter({ repository: {
+      async getChatTurnByCorrelation(owner, conversation, turn) {
+        reads.push([owner, conversation, turn]);
+        return owner === 'alice' && conversation === conversationId && turn === turnId ? task : null;
+      },
+    } });
+    const route = router.stack.find(layer => layer.route?.path === '/tasks/chat-turn').route.stack[0].handle;
+    async function read(owner, conversation, turn) {
+      const response = { code: 200, set() {}, status(code) { this.code = code; return this; },
+        json(body) { this.body = body; return this; } };
+      await route({ query: { conversationId: conversation, turnId: turn },
+        session: { username: owner } }, response, error => { throw error; });
+      return response;
+    }
+    assert.equal((await read('alice', conversationId, turnId)).body.task.id, 'owned-task');
+    assert.equal((await read('bob', conversationId, turnId)).code, 404);
+    assert.equal((await read('alice', '00000000-0000-4000-8000-000000000002', turnId)).code, 404);
+    assert.equal((await read('alice', conversationId, 'invalid')).code, 400);
+    assert.deepEqual(reads[0], ['alice', conversationId, turnId]);
+  }
   {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const start = app.indexOf('      var handoffReportPoller = ');
@@ -1074,6 +1152,7 @@ async function main() {
         agentLabel: 'GRID',
         nativeTurn,
         nativeSpeech: null,
+        recoveredTask: null,
         backgroundMode: false,
         unconfirmedOutcomeReported: false,
         taskExperience: 'agent',
@@ -1125,6 +1204,20 @@ async function main() {
         ? 'Actual GRID result' : '**GRID ' + status + '**\n\nActual GRID result');
       if (clockTemplate) assert.equal(persisted.length, 0, 'native clock history is server-owned');
       else assert.strictEqual(persisted[0][2].runtimeId, 'openclaw');
+      if (nativeTurn && status === 'completed') {
+        let spoken = 0;
+        context.recoveredTask = { id: 'existing-task' };
+        context.surface = 'text';
+        context.window.Frost = { voiceController: { outputMuted: false } };
+        context.document.dispatchEvent = () => { spoken++; };
+        onTerminal({ ...task, status, result_summary: 'Recovered answer',
+          repository_context: { answerSource: 'clock-fast-path' } });
+        assert.equal(spoken, 0, 'reattachment must not replay speech');
+        context.recoveredTask = null;
+        context.surface = 'voice';
+        unlocked--;
+        voiceSettled--;
+      }
       context.formatMarkdown = () => { throw new Error('planted renderer failure'); };
       assert.throws(() => onTerminal({ ...task, status }), /planted renderer failure/);
       assert.strictEqual(unlocked, 2, 'renderer failure must still unlock composer in finally');
@@ -1136,6 +1229,65 @@ async function main() {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const source = app.match(/function doOpenclawTurn\(objective, surface, runtimeId, signal, nativeInput, voiceTiming\) \{[\s\S]*?\n      \}/);
     assert.ok(source);
+    for (const admission of ['pending', 'unknown']) {
+      let rejectAdmission;
+      let turn;
+      let lookup;
+      let speechStops = 0;
+      let cancelRequests = 0;
+      const saved = [];
+      const requests = [];
+      const context = {
+        historyClearGeneration: 0, browserConversationGeneration: 0, clientTurnGeneration: 1,
+        currentConversationId: 'original-thread', currentProvider: 'openclaw', experience: 'chat',
+        backgroundTasksEnabled: false, selectedOpenclawModel: '', nativeConversationReadOnly: false,
+        nativeModelWriteError: null, openclawConfigured: true, openclawModelError: '',
+        openclawModelEntries: [], codeModelError: '', codeModelEntries: [],
+        chatInFlight: false, isStreaming: false, sendBtn: {}, chatHistory: [],
+        historyWriteChain: Promise.resolve(), showTyping() {}, hideTyping() {},
+        publishRequestPath: () => ({ id: 'request' }), updateRequestPath() {},
+        appendMessage: () => ({ appendChild() {}, before() {} }),
+        agentTaskVisibility: () => ({}), formatMarkdown: value => value,
+        beginClientTurn: () => (turn = { interrupted: false, generation: 1 }),
+        endChatTurn() {}, createNativeTurnId: () => 'original-turn',
+        chatTurnRegistry: { save: (...args) => saved.push(args), remove() {} },
+        setTimeout() { return 1; }, clearTimeout() {}, fetch() {}, EventSource: FakeEventSource,
+        console, window: {
+          SNFXNativeAgentModeEnabled: true,
+          Frost: { voiceController: { createNativeSpeech: () => ({ stop() { speechStops++; } }) } },
+          snfxCsrfFetch(url, options) {
+            if (url.endsWith('/cancel')) cancelRequests++;
+            requests.push({ url, body: JSON.parse(options.body) });
+            return new Promise((_resolve, reject) => { rejectAdmission = reject; });
+          },
+          SNFXAgentTaskRecovery: {
+            createChatTurnLookup(options) {
+              lookup = options;
+              return { start() {}, stop() {} };
+            },
+          },
+        },
+      };
+      const run = vm.runInNewContext(`${source[0]}\ndoOpenclawTurn`, context);
+      const pending = run('Are the lights on?', 'voice', 'openclaw');
+      await flush();
+      assert.deepStrictEqual(saved, [['original-thread', 'original-turn']]);
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].body.surface, 'voice');
+      if (admission === 'unknown') {
+        rejectAdmission(new Error('connection lost'));
+        await flush();
+        assert.equal(lookup.conversationId, 'original-thread');
+        assert.equal(lookup.turnId, 'original-turn');
+      }
+      turn.detachForNavigation();
+      const result = await pending;
+      assert.equal(result.status, 'detached');
+      assert.equal(result.speechHandled, true);
+      assert.equal(speechStops, 1);
+      assert.equal(cancelRequests, 0, 'navigation does not cancel the original task');
+      assert.equal(requests.length, 1, 'detachment and unknown admission must not resubmit');
+    }
     for (const switchAt of ['create', 'terminal', 'error', 'reopen', 'history', 'blank-history', 'invalid', 'cleared', 'never']) {
       let resolveCreation;
       let recovery;

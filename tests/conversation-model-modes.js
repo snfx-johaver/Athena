@@ -143,6 +143,7 @@ async function main() {
   const restoredModels = [];
   const resumeContext = {
     visionPreviousModel: null, activeClientTurn: null,
+    retireChatTurnView() {},
     experience: 'chat', rememberExperienceSession() {},
     nativeConversationMode: false, conversationApi: () => '/api/frost/conversations',
     nativeBrowserView: null,
@@ -379,7 +380,7 @@ async function main() {
   assert.equal(briefings.length, 2, 'closing the panel during native open cancels its briefing');
 
   const dispatchStart = app.indexOf('      function doOpenclawTurn(');
-  const dispatchEnd = app.indexOf("        if (taskRuntime === 'openclaw' && !openclawConfigured)", dispatchStart);
+  const dispatchEnd = app.indexOf("        if (taskRuntime === 'openclaw' && !openclawConfigured && !recoveredTask)", dispatchStart);
   assert.ok(dispatchStart > 0 && dispatchEnd > dispatchStart);
   const dispatch = app.slice(dispatchStart, dispatchEnd) + 'return taskModel;\n}';
   const refused = [];

@@ -448,8 +448,12 @@ async function voiceTransportControl(source, native) {
     window: {
       location: { protocol: 'https:', host: 'fixture.invalid' },
       SNFXNativeAgentModeEnabled: native, SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' },
+      _frostTalkConversation: () => '00000000-0000-4000-8000-000000000001',
+      _frostEnsureTalkConversation: async () => '00000000-0000-4000-8000-000000000001',
     },
-    WebSocket: class { constructor() { connections++; } }, console: { log() {} },
+    readPendingTalkTurn: () => null,
+    TALK_UUID: /^[0-9a-f-]{36}$/i,
+    WebSocket: class { constructor() { connections++; } }, console: { log() {}, error() {} },
   });
   const Controller = vm.runInContext(`(class Controller { ${realtime[0]}\n${barge[0]} })`, context);
   const controller = new Controller();
@@ -1007,7 +1011,7 @@ async function voiceTransportControl(source, native) {
           window: { SNFXNativeAgentModeEnabled: true },
           experience, forgeCodePath: 'quick', backgroundTasksEnabled: true,
           handoffSubmissionGeneration: 0, handoffRoutingInFlight: 0,
-          isStreaming: false, historyClearing: false, inputEl: { value: text, style: {} },
+          isStreaming: false, historyClearing: false, chatTurnLookups: new Map(), inputEl: { value: text, style: {} },
           sendBtn: {}, chatHistory: [], nativeComposer: { prepare: () => [] },
           appendMessage() {}, persistDurableMessage() {},
           doOpenclawTurn: (...args) => { tasks.push(args); return Promise.resolve({ status: 'done' }); },
@@ -1036,7 +1040,7 @@ async function voiceTransportControl(source, native) {
         window: { SNFXNativeAgentModeEnabled: true, dispatchEvent: event => events.push(event) },
         CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
         experience: 'agent', forgeCodePath: 'quick',
-        historyClearGeneration: 0, isStreaming: false, historyClearing: false,
+        historyClearGeneration: 0, isStreaming: false, historyClearing: false, chatTurnLookups: new Map(),
         inputEl: { value: text }, chatHistory: [],
         nativeComposer: { prepare: () => attachments },
         appendMessage: (...args) => messages.push(args), persistDurableMessage() {},
@@ -1073,7 +1077,7 @@ async function voiceTransportControl(source, native) {
   });
   await check('native voice transcripts and stale presentation-only events cannot invoke legacy widget matching', () => {
     const source = read('public/js/frost/Frost.js');
-    const transcript = source.match(/    onTranscript: \(text\) => \{([\s\S]*?)\n    \},\n\n    onResponseStart:/);
+    const transcript = source.match(/    onTranscript: \(text, options\) => \{([\s\S]*?)\n    \},\n\n    onResponseStart:/);
     assert(transcript, 'Execute the shipped transcript callback');
     function hear(implementation, native) {
       const events = [], messages = [];
@@ -1089,7 +1093,7 @@ async function voiceTransportControl(source, native) {
         appendMessageToChat: (...args) => messages.push(args),
         parseWidgetCommand: () => { classifications++; return null; },
       });
-      const callback = vm.runInContext(`(function(text) {${implementation}})`, context);
+      const callback = vm.runInContext(`(function(text, options) {${implementation}})`, context);
       callback('Show my camera');
       assert.equal(messages.length, 1);
       return { events, classifications };

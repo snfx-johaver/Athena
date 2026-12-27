@@ -221,6 +221,7 @@ const {
   storeHomeAssistantContext,
 } = require('./lib/homeAssistantOpenclaw');
 const { createOpenclawRealtimeSession, loadTalkAgent } = require('./lib/openclawRealtime');
+const { validTalkTurn, matchesTalkTurn } = require('./lib/talkTurnIdentity');
 const { bindClientAbandonment } = require('./lib/clientAbandonment');
 const { getHermesStatus } = require('./lib/hermesAgent');
 const {
@@ -442,20 +443,40 @@ const agentFabricRepository = createAgentFabricRepository({
 const frostTurnLedger = createFrostTurnLedger({ query: (...args) => dal.getPool().query(...args) });
 async function readChatDialogue(owner, conversationId, { offset = 0, limit = 100 } = {}) {
   const result = await dal.getPool().query(
-    `SELECT id, objective, result_summary, status, created_at,
-            repository_context->'nativeAgent'->>'runId' AS run_id
-       FROM frost_agent_tasks
-      WHERE owner = $1 AND repository_context->'nativeAgent'->>'conversationId' = $2
-        AND repository_context->'nativeAgent'->>'binding' = 'native-chat-turn-v1'
-      ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`,
+    `SELECT t.id, COALESCE(t.repository_context->'nativeAgent'->>'talkTranscript', t.objective) AS objective,
+            t.result_summary, t.status, t.created_at, t.correlation_id,
+            (t.repository_context->'nativeAgent'->'talkRecovery'->>'nativeConversationId' = $2) AS talk_turn,
+            t.repository_context->'nativeAgent'->>'runId' AS run_id,
+            (SELECT e.metadata->>'text' FROM frost_agent_events e
+              WHERE e.task_id = t.id AND e.event_type = 'task.answer_delta'
+                AND e.metadata->>'holding' = 'true'
+              ORDER BY e.id DESC LIMIT 1) AS holding_text
+       FROM frost_agent_tasks t
+      WHERE t.owner = $1 AND t.repository_context->'nativeAgent'->>'conversationId' = $2
+        AND (t.repository_context->'nativeAgent'->>'binding' = 'native-chat-turn-v1'
+          OR (t.parent_task_id IS NULL AND t.runtime_id = 'openclaw' AND t.agent_id = 'frost'
+            AND t.repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+            AND t.repository_context->'nativeAgent'->>'executionMode' = 'background'
+            AND t.repository_context->'nativeAgent'->'envelope'->>'experience' = 'chat'
+            AND t.repository_context->'nativeAgent'->'talkRecovery'->>'nativeConversationId' = $2
+            AND t.repository_context->'nativeAgent'->'talkRecovery'->>'turnId' = t.correlation_id::text
+            AND jsonb_typeof(t.repository_context->'nativeAgent'->'talkTranscript') = 'string'
+            AND char_length(btrim(t.repository_context->'nativeAgent'->>'talkTranscript')) BETWEEN 1 AND 8000
+            AND NOT (t.repository_context->'nativeAgent' ? 'capabilityScope')))
+      ORDER BY t.created_at DESC, t.id DESC LIMIT $3 OFFSET $4`,
     [owner, conversationId, limit + 1, offset]);
   const hasMore = result.rows.length > limit;
   const messages = result.rows.slice(0, limit).reverse().flatMap(task => [
     { role: 'user', content: task.objective, id: task.id + ':user' },
-    ...(['completed', 'failed', 'cancelled'].includes(task.status) && task.result_summary
-      ? [{ role: 'assistant', content: task.result_summary, id: task.id + ':assistant',
-        metadata: { nativeRootResponse: true, taskId: task.id, nativeRunId: task.run_id,
-          nativeConversationId: conversationId, runtimeId: 'openclaw', agentId: 'frost' } }] : []),
+    ...(['completed', 'failed', 'cancelled'].includes(task.status)
+      ? [{ role: 'assistant', content: task.result_summary || '⚠', id: task.id + ':assistant',
+        metadata: { nativeRootResponse: true, taskId: task.id, turnId: task.correlation_id, nativeRunId: task.run_id,
+          nativeConversationId: conversationId, runtimeId: 'openclaw', agentId: 'frost' } }]
+      : !['completed', 'failed', 'cancelled'].includes(task.status)
+        ? [{ role: 'assistant', content: task.holding_text || '…',
+          metadata: { ...(task.talk_turn ? { talkPending: true } : { nativePendingRoot: true }),
+            taskId: task.id, turnId: task.correlation_id,
+            nativeRunId: task.run_id, nativeConversationId: conversationId } }] : []),
   ]);
   return { messages, hasMore, nextOffset: hasMore ? offset + limit : null };
 }
@@ -521,7 +542,7 @@ const agentFabricService = createAgentFabric({
     const conversation = await createChatHistoryRepository(dal.getPool()).getMetadata(owner, id);
     if (!conversation) return null;
     const history = await readChatDialogue(owner, id, { limit: 6 });
-    return { ...conversation, dialogue: history.messages };
+    return { ...conversation, dialogue: history.messages.filter(message => !message.metadata?.nativePendingRoot) };
   },
   resolveQuickModel: (owner, id, targetAgentId) => targetAgentId
     ? nativeConversations.configuredAgentModel(owner, id, targetAgentId)
@@ -10830,11 +10851,12 @@ initData().then(async () => {
             error.responseLanguage = responseLanguage;
             throw error;
           }
-          const turnRoute = classifyTurn(text);
-          const greeting = turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
+          const turnRoute = turn.recoveringTextTask
+            ? { route: 'recovery', reason: 'recovery' } : classifyTurn(text);
+          const greeting = !turn.recoveringTextTask && turn.messages?.length === 1 && turn.messages[0]?.role === 'user'
             ? greetingTemplate(turn.messages[0].content, responseLanguage) : null;
           const fastPathStartedAt = performance.now();
-          let fastReply = greeting ? { text: greeting }
+          let fastReply = turn.recoveringTextTask ? null : greeting ? { text: greeting }
             : await handleFastPath(turnRoute, text,
               { signal: turn.signal, language: responseLanguage, waitForRefresh: true });
           if (!greeting && turnRoute.reason === 'calendar-read' && fastReply?.text) {
@@ -10847,7 +10869,7 @@ initData().then(async () => {
                 ? fastReply.cacheStatus : 'unknown',
             }));
           }
-          const homeIntent = !turn.taskId && !fastReply?.text ? parseIntent(text) : null;
+          const homeIntent = !turn.recoveringTextTask && !turn.taskId && !fastReply?.text ? parseIntent(text) : null;
           if (homeIntent?.kind !== 'calendar' && homeIntent?.action === 'state') {
             fastReply = await householdFastPath(text, { signal: turn.signal, language: responseLanguage, readOnly: true });
           }
@@ -10883,6 +10905,18 @@ initData().then(async () => {
                 return { ok: false, reason: 'talk_owner_unavailable', code: 'talk_owner_unavailable',
                   text: responseLanguageUnavailable(responseLanguage), responseLanguage };
               }
+              if (turn.talkRecovery !== undefined && !validTalkTurn(turn.talkRecovery)) {
+                return { ok: false, reason: 'talk_turn_identity_invalid' };
+              }
+              if (turn.recoveringTextTask && turn.talkRecovery) {
+                const candidate = await agentFabricRepository.getTaskByCorrelation(talkOwner, turn.talkRecovery.turnId);
+                if (!matchesTalkTurn(candidate, talkOwner, turn.talkRecovery)
+                    || turn.taskId && turn.taskId !== candidate.id) {
+                  return { ok: false, reason: 'talk_task_unavailable' };
+                }
+                turn.taskId = candidate.id;
+                if (typeof turn.onTaskAdmitted === 'function') turn.onTaskAdmitted(candidate.id);
+              }
               if (!turn.taskId && fastReply?.text) {
                 if (!turn.signal?.aborted) {
                   dialogue.push({ role: 'assistant', content: fastReply.text });
@@ -10901,7 +10935,7 @@ initData().then(async () => {
                       responseLanguage: recoveryLanguage };
                   }
                   return { ok: false, reason: current.error_code || 'talk_task_failed',
-                    code: current.error_code || 'talk_task_failed', taskId: turn.taskId,
+                    code: current.error_code || 'talk_task_failed', taskId: turn.taskId, terminalStatus: current.status,
                     text: typeof responseLanguageUnavailable === 'function'
                       ? responseLanguageUnavailable(recoveryLanguage) : '⚠',
                     responseLanguage: recoveryLanguage };
@@ -10911,6 +10945,7 @@ initData().then(async () => {
                   return { ok: true, text: holding, taskId: turn.taskId,
                     backgroundContinuation: (async () => {
                       for (let attempt = 0; attempt < 480; attempt += 1) {
+                        if (turn.signal?.aborted) return { ok: false, reason: 'talk_observer_detached' };
                         const terminal = await agentFabricService.readTask(turn.taskId, talkOwner);
                         if (terminal && ['completed', 'failed', 'cancelled'].includes(terminal.status)) {
                           if (terminal.status === 'completed' && typeof terminal.result_summary === 'string'
@@ -10919,7 +10954,7 @@ initData().then(async () => {
                               responseLanguage: recoveryLanguage };
                           }
                           return { ok: false, reason: terminal.error_code || 'talk_task_failed',
-                            code: terminal.error_code || 'talk_task_failed', taskId: turn.taskId,
+                            code: terminal.error_code || 'talk_task_failed', taskId: turn.taskId, terminalStatus: terminal.status,
                             text: typeof responseLanguageUnavailable === 'function'
                               ? responseLanguageUnavailable(recoveryLanguage) : '⚠',
                             responseLanguage: recoveryLanguage };
@@ -10938,9 +10973,20 @@ initData().then(async () => {
                     ? responseLanguageUnavailable(responseLanguage) : '⚠',
                   responseLanguage };
               }
-              const conversation = await nativeConversations.create(talkOwner, {
-                experience: 'chat', agentId: 'frost', creationId: crypto.randomUUID(),
-              });
+              let conversation;
+              if (turn.talkRecovery?.nativeConversationId) {
+                const bound = await nativeConversations.get(talkOwner, turn.talkRecovery.nativeConversationId);
+                if (!bound || bound.id !== turn.talkRecovery.nativeConversationId
+                    || bound.agentId !== 'frost' || bound.experience !== 'chat') {
+                  return { ok: false, reason: 'talk_conversation_unavailable' };
+                }
+                conversation = { conversationId: bound.id };
+              } else {
+                conversation = await nativeConversations.create(talkOwner, {
+                experience: 'chat', agentId: 'frost',
+                creationId: turn.talkRecovery?.conversationId || crypto.randomUUID(),
+                });
+              }
               const taskResult = await agentFabricService.createTask({
                 mode: 'native-task',
                 runtimeId: 'openclaw',
@@ -10949,7 +10995,9 @@ initData().then(async () => {
                 objective: text,
                 ...(responseLanguage ? { [TRUSTED_TURN_LANGUAGE]: responseLanguage } : {}),
                 conversationId: conversation.conversationId,
-                turnId: crypto.randomUUID(),
+                turnId: turn.talkRecovery?.turnId || crypto.randomUUID(),
+                ...(turn.talkRecovery ? { talkRecovery: turn.talkRecovery } : {}),
+                ...(turn.talkRecovery?.nativeConversationId ? { talkTranscript: text } : {}),
               }, talkOwner);
               if (!taskResult.ok || !taskResult.task?.id) {
                 return { ok: false, reason: 'talk_task_unavailable',
@@ -10959,8 +11007,10 @@ initData().then(async () => {
                   responseLanguage };
               }
               const taskId = taskResult.task.id;
+              if (typeof turn.onTaskAdmitted === 'function') turn.onTaskAdmitted(taskId);
               const backgroundContinuation = (async () => {
                   for (let attempt = 0; attempt < 480; attempt += 1) {
+                    if (turn.signal?.aborted) return { ok: false, reason: 'talk_observer_detached' };
                     const terminal = await agentFabricService.readTask(taskId, talkOwner);
                     if (terminal && ['completed', 'failed', 'cancelled'].includes(terminal.status)) {
                       if (terminal.status === 'completed' && typeof terminal.result_summary === 'string'
@@ -10968,7 +11018,7 @@ initData().then(async () => {
                         return { ok: true, text: terminal.result_summary, taskId, responseLanguage };
                       }
                       return { ok: false, reason: terminal.error_code || 'talk_task_failed',
-                        code: terminal.error_code || 'talk_task_failed', taskId,
+                        code: terminal.error_code || 'talk_task_failed', taskId, terminalStatus: terminal.status,
                         text: typeof responseLanguageUnavailable === 'function'
                           ? responseLanguageUnavailable(responseLanguage) : '⚠',
                         responseLanguage };
@@ -11043,6 +11093,13 @@ initData().then(async () => {
             dialogue.splice(0, Math.max(0, dialogue.length - 12));
             return { ok: false, text: responseLanguageUnavailable(responseLanguage), responseLanguage };
           }
+        },
+        cancelAgentTurn: async (taskId, identity) => {
+          const owner = String(req.session?.username || clientIp || 'talk-owner');
+          const task = validTalkTurn(identity)
+            ? await agentFabricRepository.getTaskByCorrelation(owner, identity.turnId) : null;
+          if (!matchesTalkTurn(task, owner, identity) || task.id !== taskId) return { ok: false };
+          return agentFabricService.cancelTask(taskId, owner);
         },
         synthesize: async (text, options = {}) => xttsSynthesisQueue(async () => {
           const response = await fetch(`${getCoquiTtsUrl().replace(/\/+$/, '')}/tts_to_audio/`, {

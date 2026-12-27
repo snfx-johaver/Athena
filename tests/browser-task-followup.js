@@ -911,6 +911,7 @@ async function check(label, fn) {
             Promise, encodeURIComponent, nativeConversationMode: native,
             nativeConversationReadOnly: false, visionPreviousModel: null,
             activeClientTurn: { clearHolding() { events.push('holding'); } },
+            retireChatTurnView() { events.push('retire'); },
             historyClearing: phase === 'clearing', historyClearGeneration: 0,
             browserConversationGeneration: 1, historyStatus: {},
             nativeBrowserView: { close() {
@@ -934,8 +935,8 @@ async function check(label, fn) {
           vm.runInNewContext(`${source}\nthis.open = openConversation;`, context);
           context.open(phase === 'missing-id' ? '' : 'thread-2');
           assert.strictEqual(reads.length, phase === 'switch' ? 1 : 0);
-          assert.deepStrictEqual(events, phase === 'switch' ? ['holding', 'speech', 'close', 'fetch'] : [],
-            'Guarded switches clear holding, cancel speech and close browsing before reading history');
+          assert.deepStrictEqual(events, phase === 'switch' ? ['retire', 'holding', 'speech', 'close', 'fetch'] : [],
+            'Guarded switches retire recovery, clear holding, cancel speech and close browsing before reading history');
           assert.strictEqual(context.browserConversationGeneration, phase === 'switch' ? 2 : 1,
             'Switching invalidates older browser writes before starting the history read');
           if (reads.length) assert.deepStrictEqual(reads[0],
@@ -947,6 +948,7 @@ async function check(label, fn) {
     for (const protection of [
       'if (!id) return Promise.resolve();',
       'if (historyClearing) return Promise.resolve();',
+      'retireChatTurnView();',
       'if (activeClientTurn && activeClientTurn.clearHolding) activeClientTurn.clearHolding();',
       'window.Frost?.voiceController?.stopNativeSpeech?.();',
       'if (nativeConversationMode) nativeConversationReadOnly = true;',
@@ -969,7 +971,7 @@ async function check(label, fn) {
       assert.throws(() => checkSwitch(lines.join('\n')), assert.AssertionError,
         'Reordering ' + first + ' and ' + second + ' must fail');
     }
-    assert.match(app, /newConversationBtn\.addEventListener\('click', function\(\) \{\s*(?:if \(nativeConversationMode\) \{[^}]*\}\s*)?if \(historyClearing\) return;\s*nativeComposer\.reset\(\);\s*browserConversationGeneration \+= 1;/);
+    assert.match(app, /newConversationBtn\.addEventListener\('click', function\(\) \{\s*(?:if \(nativeConversationMode\) \{[^}]*\}\s*)?if \(historyClearing\) return;\s*retireChatTurnView\(\);\s*nativeComposer\.reset\(\);\s*browserConversationGeneration \+= 1;/);
   });
 
   await check('pending browser admission and follow-up acknowledgements or errors stay out of a new conversation', async () => {

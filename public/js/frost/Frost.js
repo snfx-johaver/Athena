@@ -28,7 +28,7 @@ import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { createApprovalReceiptView } from './approvalReceiptView.js?v=3';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=14';
-import { VoiceController } from './VoiceController.js?v=414';
+import { VoiceController } from './VoiceController.js?v=415';
 import { createEchoMonitor } from './echoMonitor.js?v=410';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=23';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
@@ -5902,7 +5902,7 @@ async function setupVoice() {
       if (window.SNFXPublishRequestPath) window.SNFXPublishRequestPath(route, text, 'voice');
     },
 
-    onTranscript: (text) => {
+    onTranscript: (text, options) => {
       if (!text || text === '[BLANK_AUDIO]') {
         return; // Realtime pipeline handles silence via VAD
       }
@@ -5918,7 +5918,7 @@ async function setupVoice() {
           detail: { text },
         }));
       }
-      if (window._frostPersistChatMessage) {
+      if (!options?.durableTalk && window._frostPersistChatMessage) {
         window._frostPersistChatMessage('user', text, {
           surface: 'talk',
           provider: VOICE_CONFIG.OPENCLAW_BROWSER_TALK ? 'openclaw' : 'voice',
@@ -5929,6 +5929,10 @@ async function setupVoice() {
     onResponseStart: (response) => {
       if (window._frostHistoryClearGeneration
           && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
+      if (response?.talkRecovery?.turnId) {
+        const pending = panel.querySelector(`[data-talk-pending-turn="${response.talkRecovery.turnId}"]`);
+        if (pending) pending.remove();
+      }
       resetAssistantDelta();
       _currentExecutionMetadata = window._frostReadExecutionVisibility
         ? window._frostReadExecutionVisibility(response) : null;
@@ -5946,11 +5950,18 @@ async function setupVoice() {
       appendDeltaToChat(panel, textDelta);
     },
 
-    onResponseComplete: (text) => {
+    onResponseComplete: (text, options) => {
       if (window._frostHistoryClearGeneration
           && voiceHistoryClearGeneration !== window._frostHistoryClearGeneration()) return;
+      if (options?.durableTalk) {
+        const messages = panel.querySelector('.frost-messages');
+        const content = _currentAssistantMsg?.querySelector('.frost-msg-content');
+        if (!messages || !content || !messages.contains(_currentAssistantMsg) || content.textContent !== text) {
+          return false;
+        }
+      }
       if (window.SNFXUpdateRequestPath) window.SNFXUpdateRequestPath('completed');
-      if (window._frostPersistChatMessage) {
+      if (!options?.durableTalk && window._frostPersistChatMessage) {
         window._frostPersistChatMessage('assistant', text, {
           historyClearGeneration: voiceHistoryClearGeneration,
           surface: 'talk',
@@ -5958,6 +5969,7 @@ async function setupVoice() {
           ...(_currentExecutionMetadata || {}),
         });
       }
+      return true;
     },
 
     onInterrupted: (event) => {
@@ -6633,6 +6645,13 @@ async function setupVoice() {
   window.Frost = { voiceController, config: VOICE_CONFIG, startVoice, armVoice, muteVoice,
     registerCodeWorkspace: surfaceEls?.registerCodeWorkspace,
     registerCameraWidget: surfaceEls?.registerCameraWidget };
+  if (VOICE_CONFIG.OPENCLAW_BROWSER_TALK) {
+    const history = window._frostTalkHistorySnapshot?.();
+    if (history) voiceController.reconcileTalkHistory(history.id, history.messages).catch(error => {
+      console.error('[Frost] Talk recovery failed:', error);
+      voiceController.onError('⚠');
+    });
+  }
   const clearSignedOutSurface = event => {
     if (event.detail?.authenticated) return;
     document.removeEventListener('snfx-auth', clearSignedOutSurface);

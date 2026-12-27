@@ -410,6 +410,10 @@ function memoryRepository() {
     }, 'alice');
     assert.equal(created.ok, true);
     const deltas = [];
+    const globalDeltas = [];
+    service.events.on('*', event => {
+      if (event.event_type === 'task.answer_delta') globalDeltas.push(event);
+    });
     service.events.on(created.task.id, event => {
       if (event.event_type === 'task.answer_delta') {
         deltas.push(event.metadata);
@@ -419,6 +423,11 @@ function memoryRepository() {
     const execution = executeWithTiming(created.task.id);
     await holding;
     assert.equal((await service.readTask(created.task.id, 'alice')).status, 'running');
+    const storedHolding = repository.events.find(event => event.task_id === created.task.id
+      && event.event_type === 'task.answer_delta' && event.metadata.holding === true);
+    assert(storedHolding, 'the original task retains its holding event for replay');
+    assert.equal(storedHolding.metadata.runtimeRunId, created.task.repository_context.nativeAgent.runId);
+    assert.equal(globalDeltas.length, 0, 'private holding text is never published on the global event channel');
     assert.equal(lookups, 1);
     finish({ text: 'Today: 1 event.' });
     await execution;
@@ -454,6 +463,9 @@ function memoryRepository() {
     }
     assert.equal(JSON.stringify(calendarTelemetry).includes('What is on my calendar today?'), false);
     assert.equal(JSON.stringify(calendarTelemetry).includes('Today: 1 event.'), false);
+    assert.equal(repository.events.filter(event => event.task_id === created.task.id
+      && event.event_type === 'task.answer_delta' && !event.metadata.holding).length, 0,
+    'model and final answer deltas remain transient');
     try {
       const weather = await service.createTask({
         mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
@@ -1090,6 +1102,102 @@ function memoryRepository() {
       assert.equal(calls, 1, 'a claimed native turn cannot be submitted twice, even after a status-only reset');
       assert.ok(repository.events.some(event => event.event_type === 'task.reconciliation_required'));
       assert.equal(repository.events.some(event => event.event_type === 'task.completed'), false);
+    }
+  });
+
+  await check('Talk recovery identities bind background tasks to owner and originating turn', async () => {
+    const crypto = require('crypto');
+    const { matchesTalkTurn } = require('../lib/talkTurnIdentity');
+    const repository = memoryRepository();
+    const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
+      readConversation: async () => ({ mode: 'agent' }),
+      adapters: new Map([['openclaw', { capabilities: {}, admitNativeTurn: async () => ({ ok: true }) }]]) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    const identity = { conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+    const input = { mode: 'native-task', runtimeId: 'openclaw', experience: 'chat',
+      objective: 'Explain the task', conversationId: crypto.randomUUID(), turnId: identity.turnId,
+      talkRecovery: identity };
+    const created = await service.createTask(input, 'alice');
+    assert.equal(created.ok, true);
+    const saved = await repository.getTask(created.task.id, 'alice');
+    assert.equal(matchesTalkTurn(saved, 'alice', identity), true);
+    assert.equal(matchesTalkTurn(saved, 'bob', identity), false);
+    assert.equal(matchesTalkTurn(saved, 'alice', { ...identity, conversationId: crypto.randomUUID() }), false);
+    assert.equal((await service.createTask({ ...input, talkRecovery: { ...identity, turnId: crypto.randomUUID() } },
+      'alice')).ok, false);
+    assert.equal((await service.createTask({ ...input, talkRecovery: { ...identity,
+      conversationId: crypto.randomUUID() } }, 'alice')).status, 409);
+
+    const { nativeAgentContext, matchesNativeAgentRequest } = require('../lib/nativeAgentMode');
+    const nativeConversationId = crypto.randomUUID();
+    const boundIdentity = { ...identity, nativeConversationId };
+    const boundInput = { ...input, conversationId: nativeConversationId, talkRecovery: boundIdentity,
+      talkTranscript: 'Explain the task' };
+    const bound = async (owner, id) => owner === 'alice' && id === nativeConversationId ? {
+      mode: 'agent', native_agent_id: 'frost', native_session_key: 'agent:frost:fixture',
+      native_session_id: 'fixture-session',
+    } : null;
+    const context = await nativeAgentContext(boundInput, 'alice', bound);
+    assert.equal(context.context.nativeAgent.talkTranscript, 'Explain the task');
+    assert.equal(context.context.nativeAgent.talkRecovery.nativeConversationId, nativeConversationId);
+    assert.equal((await nativeAgentContext(boundInput, 'bob', bound)).status, 404);
+    assert.equal((await nativeAgentContext({ ...boundInput, conversationId: crypto.randomUUID() },
+      'alice', async () => ({ mode: 'agent', native_agent_id: 'frost',
+        native_session_key: 'agent:frost:other', native_session_id: 'other' }))).status, 400);
+    assert.equal((await nativeAgentContext({ ...boundInput, talkTranscript: '' }, 'alice', bound)).status, 400);
+    assert.equal(matchesNativeAgentRequest({ repository_context: context.context }, {
+      nativeAgent: { ...context.context.nativeAgent, talkTranscript: 'Different request' },
+    }), false, 'duplicate admission cannot change the projected Talk transcript');
+  });
+
+  await check('stock continuation capture is atomic and never falls back after a state race or error', async () => {
+    const crypto = require('crypto');
+    for (const scenario of ['captured', 'cancelled', 'error']) {
+      const repository = memoryRepository();
+      let captures = 0, successWrites = 0, submissions = 0;
+      const finishRun = repository.finishRun.bind(repository);
+      repository.finishRun = async (...args) => { successWrites++; return finishRun(...args); };
+      repository.settleNativeConversation = async (taskId, runId, outcome) => {
+        captures++;
+        const task = repository.tasks.get(taskId);
+        assert.equal(runId, task.repository_context.nativeAgent.runId);
+        assert.equal(outcome.text, 'Completed answer.');
+        if (scenario === 'cancelled') { task.status = 'cancellation_requested'; return null; }
+        if (scenario === 'error') throw new Error('fixture capture failed');
+        const run = [...repository.runs.values()].find(item => item.task_id === taskId);
+        run.status = 'completed';
+        task.status = 'completed';
+        task.result_summary = outcome.text;
+        return task;
+      };
+      const service = createAgentFabric({
+        env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+        logger: { error() {} },
+        readConversation: async () => ({ mode: 'agent' }),
+        adapters: new Map([['openclaw', {
+          capabilities: {}, admitNativeTurn: async () => ({ ok: true }),
+          startNativeTurn: async task => {
+            submissions++;
+            return { ok: true, protocol: 'openclaw-chat-v1', text: 'Completed answer.',
+              nativeSubmission: { state: 'terminal', runId: task.repository_context.nativeAgent.runId },
+              nativeOutcome: { evidenceSource: 'stock-requester-completion', text: 'Completed answer.' } };
+          },
+        }]]),
+      });
+      service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+      const task = (await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        objective: 'Delegate a plan', conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() }, 'alice')).task;
+      await service.executeTask(task.id);
+      assert.equal(captures, 1, scenario);
+      assert.equal(successWrites, 0, scenario);
+      assert.equal(repository.tasks.get(task.id).status,
+        scenario === 'captured' ? 'completed' : scenario === 'cancelled' ? 'cancellation_requested' : 'running');
+      assert.equal(repository.events.filter(event => event.event_type === 'task.completed').length,
+        scenario === 'captured' ? 1 : 0);
+      assert.equal(repository.events.some(event =>
+        event.event_type === 'task.native_projection' && event.metadata.nativeOutcome), false);
+      await service.executeTask(task.id);
+      assert.equal(submissions, 1, scenario);
     }
   });
 

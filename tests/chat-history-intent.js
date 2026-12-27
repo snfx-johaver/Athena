@@ -24,7 +24,7 @@ function fixture(source = app, startup = false) {
   const requests = [], effects = [], storage = new Map();
   const c = {
     Promise, Error, String, Set, encodeURIComponent, console,
-    nativeConversationMode: false, activeClientTurn: null,
+    nativeConversationMode: false, activeClientTurn: null, chatTurnLookups: new Map(),
     visionPreviousModel: null,
     experience: 'chat', experienceStore: { setSession() {} },
     conversationApi: () => '/api/frost/conversations',
@@ -59,7 +59,7 @@ function fixture(source = app, startup = false) {
   c.fetch = fetch;
   c.window = { SNFXChatHistoryState: state, snfxCsrfFetch: fetch };
   c.activeConversationStore.write('old');
-  const functions = ['rememberExperienceSession', 'refreshConversationList', 'openConversation', 'ensureConversation', 'persistDurableMessage']
+  const functions = ['rememberExperienceSession', 'refreshConversationList', 'retireChatTurnView', 'openConversation', 'ensureConversation', 'persistDurableMessage']
     .map(name => extract(source, new RegExp('^      function ' + name + '\\([^]*?^      \\}', 'm')));
   functions.push(extract(source, /^      newConversationBtn\.addEventListener\('click', function\(\) \{[^]*?^      \}\);/m));
   if (startup) functions.push(extract(source, /^      var historyRestoreGeneration[^]*?^      \}\);/m));
@@ -68,6 +68,16 @@ function fixture(source = app, startup = false) {
 }
 
 async function controls(source = app) {
+  {
+    const { c } = fixture(source);
+    let detached = 0, stopped = 0;
+    c.activeClientTurn = { detachForNavigation() { detached++; } };
+    c.chatTurnLookups.set('pending', { stop() { stopped++; } });
+    c.newChat();
+    assert.equal(detached, 1, 'navigation detaches the existing task without cancelling it');
+    assert.equal(stopped, 1, 'old admission polling stops when the conversation changes');
+    assert.equal(c.chatTurnLookups.size, 0, 'old lookups cannot block the new conversation');
+  }
   for (const failure of [false, true]) {
     const { c, requests, effects } = fixture(source);
     const opening = c.openConversation('old');

@@ -168,6 +168,7 @@ async function testClearAndCancelControls() {
       nativeBrowserView: null,
       activeClientTurn: { speech: { stop() { effects.push('stop-speech'); } } },
       historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
+      retireChatTurnView() {},
       historyWriteChain: new Promise(resolve => { releaseWrites = resolve; }),
       pendingConversationCreates: new Set([new Promise(resolve => { releaseCreation = resolve; })]),
       clearConversationsBtn: {}, newConversationBtn: {},
@@ -405,7 +406,7 @@ async function testClearAndCancelControls() {
   await testLateDirectResponses(app);
   await testAgentWidgetCancellation();
   await testVoiceAgentLifetime(app);
-  const earlyVoiceCompletion = app.replace('return voiceTaskCompletion;', 'return null;');
+  const earlyVoiceCompletion = app.replace('? voiceTaskCompletion : taskPromise;', '? Promise.resolve(null) : taskPromise;');
   assert.notStrictEqual(earlyVoiceCompletion, app, 'Early-completion mutation must change the actual source');
   await assert.rejects(testVoiceAgentLifetime(earlyVoiceCompletion),
     /Voice abort owner must remain pending after task acceptance/);
@@ -416,14 +417,15 @@ async function testClearAndCancelControls() {
 
 async function testVoiceAgentLifetime(app) {
   const source = app.match(/^      function doOpenclawTurn\([^]*?^      \}/m)[0];
-  for (const outcome of ['completed', 'failed', 'cancelled', 'interrupted', 'creation-failed', 'text', 'native']) {
+  for (const outcome of ['completed', 'failed', 'cancelled', 'interrupted', 'creation-failed', 'text', 'native', 'reattached', 'unknown-admission']) {
     const calls = [];
     let savedMessages = 0;
     let recovery;
     let interrupted;
     const task = { id: 'owned-task', status: 'queued', agent_id: 'main', runtime_id: 'openclaw',
       repository_context: { nativeAgent: { origin: 'openclaw-native-v1' } } };
-    const node = () => ({ appendChild() {}, replaceChildren() {}, append() {},
+    const node = () => ({ appendChild() {}, replaceChildren() {}, append() {}, addEventListener() {},
+      updateTask() {},
       innerHTML: '', textContent: '' });
     const context = {
       assistantText: require('../public/js/frost/persona').displayText,
@@ -434,9 +436,10 @@ async function testVoiceAgentLifetime(app) {
       selectedOpenclawModel: '', experience: 'chat',
       openclawModelError: '', openclawModelEntries: [],
       codeModelError: '', codeModelEntries: [],
-      nativeConversationReadOnly: false, nativeModelWriteError: false, currentNativeAgentId: 'main', nativeAgents: [],
-      openclawConfigured: true, chatInFlight: false, isStreaming: false,
+      nativeConversationReadOnly: outcome === 'reattached', nativeModelWriteError: false, currentNativeAgentId: 'main', nativeAgents: [],
+      openclawConfigured: outcome !== 'reattached', chatInFlight: false, isStreaming: false,
       historyWriteChain: Promise.resolve(), chatHistory: [], lifecycleProjector: null,
+      chatTurnRegistry: { save() {}, remove() {} },
       sendBtn: {}, document: { createElement: node }, appendMessage: node,
       showTyping() {}, hideTyping() {}, appendExecutionVisibility() {},
       agentTaskVisibility: () => ({ agentId: 'main' }), delegatedAgentLabel: () => 'Frost',
@@ -459,11 +462,14 @@ async function testVoiceAgentLifetime(app) {
         snfxCsrfToken: () => 'csrf',
         async snfxCsrfFetch(url, init) {
           calls.push({ url, init });
+          if (outcome === 'unknown-admission') throw new Error('Connection lost after submission');
           return { ok: outcome !== 'creation-failed',
             json: async () => ({ task: url.endsWith('/cancel')
               ? { ...task, status: 'cancelled' } : task, error: 'Creation denied' }) };
         },
-        SNFXAgentTaskRecovery: { create(options) {
+        SNFXAgentTaskRecovery: { createChatTurnLookup(options) {
+          return { start() { options.onFound(task); }, stop() {} };
+        }, create(options) {
           recovery = options;
           return { start() { return this; }, reconcile() {} };
         } },
@@ -471,13 +477,26 @@ async function testVoiceAgentLifetime(app) {
     };
     vm.runInNewContext(`${source}\nthis.run = doOpenclawTurn;`, context);
     let settled = false;
-    const pending = context.run('Public read-only fixture', outcome === 'text' ? 'text' : 'voice',
-      'openclaw', undefined).then(() => { settled = true; });
+    const pending = context.run('Public read-only fixture', ['text', 'reattached', 'unknown-admission'].includes(outcome) ? 'text' : 'voice',
+      'openclaw', undefined, outcome === 'reattached'
+        ? { recoveredTask: task, acknowledgementElement: node() } : undefined).then(() => { settled = true; });
     await new Promise(resolve => setImmediate(resolve));
-    if (outcome === 'creation-failed' || outcome === 'text') {
+    if (['creation-failed', 'text', 'reattached', 'unknown-admission'].includes(outcome)) {
       assert.strictEqual(settled, true, 'Creation failure and text dispatch must not acquire a voice lifetime');
       if (outcome === 'creation-failed') assert.strictEqual(context.chatInFlight, false);
-      else recovery.onTerminal({ ...task, status: 'completed' });
+      else {
+        if (outcome === 'reattached') {
+          recovery.onSnapshot({ ...task, native_pending_approvals: [{
+            nativeOwner: true, summary: 'Owner approval required', actions: ['approve', 'deny'],
+          }] });
+          assert.equal(calls.length, 0, 'restoring approval controls cannot approve or dispatch an effect');
+        }
+        recovery.onTerminal({ ...task, status: 'completed' });
+        if (outcome === 'reattached') assert.equal(calls.length, 0,
+          'reattaching the original task must not submit or cancel an action');
+        if (outcome === 'unknown-admission') assert.equal(calls.length, 1,
+          'unknown admission must recover the original task without resubmitting');
+      }
     } else {
       assert.strictEqual(settled, false, 'Voice abort owner must remain pending after task acceptance');
       if (outcome === 'interrupted') {
@@ -539,10 +558,11 @@ async function testAgentWidgetCancellation() {
 function testLateRouting(app) {
   const source = app.match(/^      function sendMessage\(\) \{[^]*?^      \}/m)[0];
   for (const mode of ['agent', 'direct']) {
-    for (const blocked of ['none', 'clearing', 'streaming']) {
+    for (const blocked of ['none', 'clearing', 'streaming', 'unconfirmed']) {
       const dispatches = [];
       const context = {
         historyClearing: blocked === 'clearing', isStreaming: blocked === 'streaming',
+        chatTurnLookups: { size: blocked === 'unconfirmed' ? 1 : 0 },
         inputEl: { value: 'Look up information', style: {} }, sendBtn: {},
         interactionMode: mode, chatHistory: [], experience: 'chat',
         nativeComposer: { prepare: () => [] }, beginHandoffChatSubmission: () => () => {},
@@ -558,14 +578,15 @@ function testLateRouting(app) {
 }
 function testLateVoiceResponses() {
   const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
-  const source = frost.slice(frost.indexOf('    onTranscript: (text) => {'),
-    frost.indexOf('    onError: (msg) => {', frost.indexOf('    onTranscript: (text) => {')));
+  const source = frost.slice(frost.indexOf('    onTranscript: (text, options) => {'),
+    frost.indexOf('    onError: (msg) => {', frost.indexOf('    onTranscript: (text, options) => {')));
   assert.ok(source.includes('onResponseComplete:'));
   const effects = [];
   let generation = 0;
   const context = {
-    voiceHistoryClearGeneration: 0, panel: {}, VOICE_CONFIG: {},
+    voiceHistoryClearGeneration: 0, panel: { querySelector: () => ({ contains: () => true }) }, VOICE_CONFIG: {},
     _currentExecutionMetadata: null,
+    _currentAssistantMsg: { querySelector: () => ({ textContent: 'A recovered result' }) },
     parseWidgetCommand: () => true,
     appendMessageToChat: () => effects.push('message'),
     appendDeltaToChat: () => effects.push('delta'),
@@ -588,6 +609,12 @@ function testLateVoiceResponses() {
   callbacks.onResponseComplete('New completion');
   assert.deepStrictEqual(effects, ['message', 'persist', 'delta', 'persist'],
     'A new Talk turn after clearing must retain normal rendering and persistence');
+  effects.length = 0;
+  callbacks.onTranscript('A durable Talk request', { durableTalk: true });
+  callbacks.onResponse('A recovered result');
+  callbacks.onResponseComplete('A recovered result', { durableTalk: true });
+  assert.deepStrictEqual(effects, ['message', 'delta'],
+    'Durable Talk turns must not be written to whichever Chat conversation is selected');
   generation = null;
   callbacks.onTranscript('Voice arrived during deletion');
   effects.length = 0;
@@ -782,6 +809,72 @@ async function testNativeRootRecovery() {
   }
   try {
     await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8'));
+    {
+      const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8')
+        .match(/^async function readChatDialogue\([^]*?^\}/m)[0];
+      const scope = { dal: { getPool: () => pool } };
+      vm.runInNewContext(`${source}\nthis.read = readChatDialogue;`, scope);
+      const conversation = await repository.create('alice', { mode: 'agent' });
+      const id = crypto.randomUUID(), turnId = crypto.randomUUID(), runId = crypto.randomUUID();
+      await db.query(`INSERT INTO frost_agent_tasks
+        (id, owner, title, objective, runtime_id, agent_id, correlation_id, repository_context, status)
+        VALUES ($1, 'alice', 'Chat', 'Private question', 'openclaw', 'frost', $2, $3::jsonb, 'running')`,
+      [id, turnId, JSON.stringify({ nativeAgent: { origin: 'openclaw-native-v1',
+        binding: 'native-chat-turn-v1', conversationId: conversation.id, runId } })]);
+      await db.query(`INSERT INTO frost_agent_events (task_id, event_type, safe_summary, metadata)
+        VALUES ($1, 'task.answer_delta', '', $2::jsonb)`,
+      [id, JSON.stringify({ holding: true, text: 'Still working.', runtimeRunId: runId })]);
+      const pending = await scope.read('alice', conversation.id);
+      assert.equal(pending.messages.length, 2);
+      assert.equal(pending.messages[1].content, 'Still working.');
+      assert.equal(pending.messages[1].metadata.turnId, turnId);
+      assert.equal(pending.messages[1].metadata.nativePendingRoot, true);
+      assert.equal((await scope.read('bob', conversation.id)).messages.length, 0);
+      const fabricRepo = require('../migrate/agentFabricRepository').createAgentFabricRepository(pool);
+      assert.equal((await fabricRepo.getChatTurnByCorrelation('alice', conversation.id, turnId)).objective, 'Private question');
+      assert.equal(await fabricRepo.getChatTurnByCorrelation('bob', conversation.id, turnId), null);
+      assert.equal(await fabricRepo.getChatTurnByCorrelation('alice', crypto.randomUUID(), turnId), null);
+      await db.query("UPDATE frost_agent_tasks SET status='completed', result_summary='Final answer' WHERE id=$1", [id]);
+      const done = await scope.read('alice', conversation.id);
+      assert.equal(done.messages[1].content, 'Final answer');
+      assert.equal(done.messages[1].metadata.turnId, turnId);
+      assert.equal(done.messages[1].metadata.nativePendingRoot, undefined);
+      const nativeConversation = await repository.bindNative('alice', {
+        agentId: 'frost', key: 'agent:frost:fixture-talk', sessionId: crypto.randomUUID(), title: 'Talk',
+      });
+      assert(nativeConversation.native_session_key, 'the real native-conversation path has a bound session');
+      const talkId = crypto.randomUUID(), talkTurn = crypto.randomUUID();
+      const talkContext = { nativeAgent: { origin: 'openclaw-native-v1', executionMode: 'background',
+        conversationId: nativeConversation.id, runId: crypto.randomUUID(), envelope: { experience: 'chat' },
+        talkTranscript: 'My current request',
+        talkRecovery: { conversationId: crypto.randomUUID(), nativeConversationId: nativeConversation.id,
+          turnId: talkTurn } } };
+      await db.query(`INSERT INTO frost_agent_tasks
+        (id, owner, title, objective, runtime_id, agent_id, correlation_id, repository_context, status, result_summary)
+        VALUES ($1, 'alice', 'Talk', 'Previous owner turn: private history\\nCurrent owner turn: My current request',
+          'openclaw', 'frost', $2, $3::jsonb, 'completed', 'Final Talk answer')`,
+      [talkId, talkTurn, JSON.stringify(talkContext)]);
+      assert.deepEqual(await repository.recoverNativeAnswers('alice', nativeConversation.id), [],
+        'bound native conversations do not use the legacy message recovery path');
+      const afterCrash = await scope.read('alice', nativeConversation.id);
+      assert.equal(afterCrash.messages.length, 2, 'the task ledger restores the turn after a client crash');
+      assert.equal(afterCrash.messages[0].content, 'My current request');
+      assert.equal(afterCrash.messages[1].content, 'Final Talk answer');
+      assert.equal(afterCrash.messages[1].metadata.taskId, talkId);
+      assert.equal((await scope.read('bob', nativeConversation.id)).messages.length, 0);
+      assert.equal((await scope.read('alice', crypto.randomUUID())).messages.length, 0);
+      await db.query("UPDATE frost_agent_tasks SET status='running', result_summary=NULL WHERE id=$1", [talkId]);
+      const pendingTalk = await scope.read('alice', nativeConversation.id);
+      assert.equal(pendingTalk.messages[1].metadata.talkPending, true);
+      assert.equal(pendingTalk.messages[1].metadata.nativePendingRoot, undefined,
+        'Talk recovery must not use the foreground-only Chat lookup');
+      await db.query(`UPDATE frost_agent_tasks SET repository_context = $2::jsonb WHERE id = $1`,
+        [talkId, JSON.stringify({ nativeAgent: { ...talkContext.nativeAgent, talkRecovery: {
+          ...talkContext.nativeAgent.talkRecovery, nativeConversationId: crypto.randomUUID(),
+        } } })]);
+      assert.equal((await scope.read('alice', nativeConversation.id)).messages.length, 0,
+        'foreign-conversation task evidence is never projected');
+    }
     const template = await fixture({ template: true, answer: 'Hallo!' });
     const recoveredTemplate = await repository.get('alice', template.conversation.id);
     assert.equal(recoveredTemplate.messages[0].content, 'Hallo!');
@@ -874,6 +967,66 @@ async function testNativeRootRecovery() {
         terminalReceipt: { runId: 'exact-admitted-successor' },
         terminalReply: { disposition: 'visible', text: answer } }), null);
     assert.equal((await repository.get('alice', continuationTask.conversation.id)).messages.length, 1);
+
+    const stockTask = await fixture({ missingEvent: true });
+    const stockSession = 'agent:frost:fixture';
+    await db.query(`UPDATE frost_agent_tasks SET status='running', error_code='native_continuation_unavailable',
+      repository_context = repository_context || $2::jsonb WHERE id=$1`,
+    [stockTask.id, JSON.stringify({ nativeAgent: { origin: 'openclaw-native-v1',
+      transport: 'openclaw-chat-v1', binding: 'native-chat-turn-v1', conversationId: stockTask.conversation.id,
+      runId: stockTask.runId, sessionKey: stockSession } })]);
+    await db.query("UPDATE frost_agent_runs SET status='running', completed_at=NULL WHERE task_id=$1", [stockTask.id]);
+    const stockProof = {
+      status: 'continuation_observed', evidenceSource: 'stock-requester-completion',
+      runId: stockTask.runId, sessionKey: stockSession, sessionId: 'physical',
+      continuationRunId: 'successor-b', text: answer,
+      receipt: { runId: 'successor-b', sessionId: 'physical', terminalDisposition: 'visible' },
+      terminalReply: { disposition: 'visible', text: answer },
+      delegation: { status: 'settled', attribution: 'native-completion', children: [
+        { runId: 'child-a', sessionKey: 'child-session-a', requesterRunId: stockTask.runId,
+          continuationRunId: 'successor-a', outcome: 'completed' },
+        { runId: 'child-b', sessionKey: 'child-session-b', requesterRunId: 'successor-a',
+          continuationRunId: 'successor-b', outcome: 'completed' },
+      ] },
+    };
+    const forged = structuredClone(stockProof);
+    forged.delegation.children[1].requesterRunId = 'foreign';
+    await assert.rejects(fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, forged), /exact finalized/);
+    const wrongSession = { ...stockProof, sessionKey: 'foreign' };
+    assert.equal(await fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, wrongSession), null);
+    await db.query("UPDATE frost_agent_tasks SET status='cancellation_requested' WHERE id=$1", [stockTask.id]);
+    assert.equal(await fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, stockProof), null,
+      'a concurrent stop cannot be overwritten by a completed stock answer');
+    await db.query("UPDATE frost_agent_tasks SET status='running' WHERE id=$1", [stockTask.id]);
+    const captured = await fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, stockProof);
+    assert.equal(captured.status, 'completed');
+    assert.equal(captured.result_summary, answer);
+    const storedEvidence = await db.query(`SELECT e.metadata->'nativeOutcome' AS outcome, r.status
+      FROM frost_agent_events e JOIN frost_agent_runs r ON r.task_id=e.task_id
+      WHERE e.task_id=$1 AND e.event_type='task.native_projection'`, [stockTask.id]);
+    assert.equal(storedEvidence.rows.length, 1);
+    assert.deepEqual(storedEvidence.rows[0].outcome, stockProof);
+    assert.equal(storedEvidence.rows[0].status, 'completed');
+    const recoveredStock = await createChatHistoryRepository(pool).get('alice', stockTask.conversation.id);
+    assert.equal(recoveredStock.messages.length, 1);
+    assert.equal(recoveredStock.messages[0].id, stockTask.id);
+    assert.equal(recoveredStock.messages[0].content, answer);
+    assert.equal(recoveredStock.messages[0].metadata.nativeRunId, stockTask.runId);
+    assert.equal(await fabricRepository.settleNativeConversation(stockTask.id, stockTask.runId, stockProof), null);
+
+    const talkTask = await fixture({ background: true });
+    const talkIdentity = { conversationId: crypto.randomUUID(), turnId: talkTask.turnId };
+    await db.query(`UPDATE frost_agent_tasks SET agent_id = 'frost', repository_context = jsonb_set(repository_context,
+      '{nativeAgent}', repository_context->'nativeAgent' || $2::jsonb) WHERE id = $1`,
+    [talkTask.id, JSON.stringify({ talkRecovery: talkIdentity, envelope: { experience: 'chat' } })]);
+    const restartedFabric = createAgentFabricRepository(pool);
+    const { matchesTalkTurn } = require('../lib/talkTurnIdentity');
+    const restoredTalk = await restartedFabric.getTaskByCorrelation('alice', talkIdentity.turnId);
+    assert.equal(restoredTalk.id, talkTask.id);
+    assert.equal(matchesTalkTurn(restoredTalk, 'alice', talkIdentity), true);
+    assert.equal(await restartedFabric.getTaskByCorrelation('bob', talkIdentity.turnId), null);
+    assert.equal(matchesTalkTurn(restoredTalk, 'alice',
+      { ...talkIdentity, conversationId: crypto.randomUUID() }), false);
 
     for (const changes of [
       { status: 'failed' }, { answer: '' }, { eventRunId: crypto.randomUUID() }, { submission: 'submission_unknown' },

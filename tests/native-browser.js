@@ -1177,7 +1177,7 @@ test('shipped native text and voice send every turn, including browser-shaped on
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     experience: 'agent', interactionMode: 'agent', backgroundTasksEnabled: true,
     historyClearGeneration: 0, browserConversationGeneration: 1,
-    historyClearing: false, isStreaming: false, chatHistory: [],
+    historyClearing: false, isStreaming: false, chatTurnLookups: new Map(), chatHistory: [],
     sendBtn: { disabled: false }, inputEl: { value: '', style: {} },
     nativeComposer: { prepare: () => attachments, report: message => { throw new Error(message); } },
     appendMessage() {}, persistDurableMessage() {},

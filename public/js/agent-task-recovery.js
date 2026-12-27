@@ -36,6 +36,68 @@
   const CONTINUATION_RECONCILE_MS = 30000;
   const BROWSER_TASK_POLL_MS = 1500;
   const BROWSER_TASK_BACKGROUND_POLL_MS = 15000;
+  const CHAT_TURN_KEY = 'snfx-native-chat-turn:';
+  const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+  function createChatTurnRegistry(storage) {
+    function key(conversationId, turnId) {
+      if (!UUID.test(conversationId || '') || !UUID.test(turnId || '')) {
+        throw new Error('Invalid Chat turn identity');
+      }
+      return CHAT_TURN_KEY + conversationId + ':' + turnId;
+    }
+    return {
+      save(conversationId, turnId) {
+        storage.setItem(key(conversationId, turnId), '1');
+      },
+      remove(conversationId, turnId) {
+        storage.removeItem(key(conversationId, turnId));
+      },
+      list(conversationId) {
+        if (!UUID.test(conversationId || '')) throw new Error('Invalid Chat conversation');
+        const prefix = CHAT_TURN_KEY + conversationId + ':';
+        const turns = [];
+        for (let i = 0; i < storage.length; i++) {
+          const entry = storage.key(i);
+          if (entry && entry.startsWith(prefix) && UUID.test(entry.slice(prefix.length))) {
+            turns.push(entry.slice(prefix.length));
+          }
+        }
+        return turns;
+      },
+    };
+  }
+
+  function createChatTurnLookup(options) {
+    if (!UUID.test(options.conversationId || '') || !UUID.test(options.turnId || '')) {
+      throw new Error('Invalid Chat turn identity');
+    }
+    const poller = createPoller({
+      schedule: options.schedule,
+      cancelSchedule: options.cancelSchedule,
+      visibility: options.visibility,
+      activeDelayMs: options.activeDelayMs,
+      backgroundDelayMs: options.backgroundDelayMs,
+      onError: options.onError,
+      async poll() {
+        const url = '/api/frost/tasks/chat-turn?conversationId=' + encodeURIComponent(options.conversationId)
+          + '&turnId=' + encodeURIComponent(options.turnId);
+        const response = await options.fetch(url, { cache: 'no-store', credentials: 'same-origin' });
+        if (response.status === 404) return true;
+        if (!response.ok) throw new Error('Chat turn lookup returned HTTP ' + response.status);
+        const task = (await response.json())?.task;
+        const native = task?.repository_context?.nativeAgent;
+        if (!task?.id || typeof task.objective !== 'string' || task.correlation_id !== options.turnId
+            || native?.origin !== 'openclaw-native-v1' || native.binding !== 'native-chat-turn-v1'
+            || native.conversationId !== options.conversationId) {
+          throw new Error('Chat turn lookup returned a mismatched task');
+        }
+        if (options.isCurrent && !options.isCurrent()) return false;
+        return await options.onFound(task) === false;
+      },
+    });
+    return poller;
+  }
 
   function retryAfterMs(response, now = Date.now()) {
     const header = response.headers?.get('Retry-After')?.trim();
@@ -542,6 +604,8 @@
 
   return {
     create,
+    createChatTurnRegistry,
+    createChatTurnLookup,
     createPoller,
     createAgentModelChoicePoller,
     createHandoffReportPoller,

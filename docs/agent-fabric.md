@@ -314,9 +314,53 @@ Recovered answers retain the root completion timestamp for history ordering
 and are labelled as root responses, not proof of child/task settlement.
 Failed or ambiguous roots cannot supply an answer through this path.
 
-### Yielded roots and durable continuations
+For native Chat text roots, the private holding event is persisted on the
+original task and replayed to that task's owner. Conversation history exposes
+pending roots with their exact task and turn identities; reopening attaches the
+existing task UI and its approval controls. Before submitting a turn, the
+browser stores only its conversation and turn IDs locally. If admission is
+unconfirmed, it reads the owner- and conversation-bound task by that turn ID;
+absence is not proof of non-admission, and recovery never resends the turn.
+Model deltas remain transient. A completed task or successful stream write is
+not proof that a client rendered the answer.
 
-The additive native capability `agents.durable_continuation.v1` supplies
+Identified browser Talk WebSocket text and audio inputs reserve a
+conversation/turn identity bound to the selected, owned native Frost Chat
+before submission. Long turns use an owner-bound background task; on reconnect
+the browser reads that exact identity even if its task admission frame was
+lost. The task is never resubmitted. An explicit interruption requests
+cancellation after admission, while disconnect only detaches the observer.
+Recovery renders text and does not replay audio or automatically restart the
+microphone. Missing task evidence, including a lost local fast-path answer,
+remains unknown; the stored reservation blocks another Talk turn until an
+exact terminal result is observed. A Gateway restart before stock receipt
+capture can also leave it unknown. The native Chat history projects the exact
+owned Talk task's transcript and terminal result from the task ledger, so
+reopening that Chat can restore a completed result even if the browser closed
+before rendering. Results are not rendered into a different selected Chat.
+Local fast-path answers have no durable task history and remain unknown if
+lost before rendering. Legacy reservations without a native Chat binding
+cannot be safely projected into a selected Chat. Browser crash/reload behavior
+is covered by offline controls only; real device playback and live reconnect
+remain unverified. The selected native HTTP voice route in Frost Chat separately
+reserves its conversation and turn before admission and reattaches to the exact
+task without resubmission. Navigation detaches it without cancelling the task,
+and recovery renders text without replaying speech. Lost local identity, missing
+task evidence and Gateway receipt loss remain unknown; HTTP voice recovery has
+only synthetic offline controls, not live device qualification. Agent and Code
+experience voice turns are not covered by this Chat recovery path. A terminal
+event is not a receipt for physical playback.
+
+### Yielded roots and continuation evidence
+
+Stock Gateway 2026.12.5 can expose a correlated child-completion history and
+an in-memory requester terminal receipt. When the exact session, child graph,
+successor and visible reply all match, ATHENA atomically captures the evidence
+with the original task and run. The receipt is not durable across Gateway
+restart; expiry or a crash before capture leaves the result unknown and never
+replays the turn. See [stock continuation](openclaw-gateway.md#original-turn-continuation-stock-2026125).
+
+The separate, non-stock additive capability `agents.durable_continuation.v1` supplies
 `agent.wait(originalRunId).continuation`; it does not change the original
 run's cached yield into a different run's terminal outcome. SNFX pins the
 requester's physical session UUID and lifecycle revision after acceptance.
@@ -329,8 +373,8 @@ The receipt's bounded, contiguous lineage binds every yielded batch to its
 admitted successor; graph reconciliation matches those exact requester/child
 run edges, including later delegation waves and their failures. Missing batch
 members, cycles and conflicting edges remain unavailable.
-History, a run-name prefix, child delivery and the latest assistant message
-are never continuation evidence.
+For that non-stock contract, history, a run-name prefix, child delivery and
+the latest assistant message are not a substitute for its receipt.
 
 Pending receipts are polled with backoff inside the existing turn budget,
 without another dispatch. Missing, expired, invalid or rotated bindings leave
@@ -349,7 +393,7 @@ admission, or retain the exact admitted owner's terminal outcome and timestamp
 after the cancellation request. An owner that completed before stopping is
 reported as completed-before-stop evidence, never relabelled as aborted.
 
-This consumer contract requires coordinated native producer qualification;
+This non-stock consumer contract requires coordinated native producer qualification;
 its presence in this repository is not a claim of production deployment or
 successful live acceptance.
 
@@ -1081,15 +1125,16 @@ Authenticated Frost conversations are stored per session username in
 and message write includes the owner in its database predicate. The browser
 shows those conversations in an expandable Chats drawer at the left edge of
 the Frost interface. A thread remains active across panel recreation and page
-reload, and every subsequent Direct, Agent or Talk turn appends to that thread
-until the user explicitly chooses **New chat** or selects another saved chat.
+reload, and subsequent Direct and Agent turns append to that thread until the
+user explicitly chooses **New chat** or selects another saved chat. Identified
+OpenClaw Talk background turns are projected into their originating native Chat.
 The stored active ID is accepted only when it appears in the current
 authenticated owner's list. Opening a chat restores its durable user/assistant
 messages plus its Direct/Agent mode and provider/runtime selection.
 Reconnecting banners, typing indicators, partial transcripts and other
 provisional state are never stored.
 
-Direct completions, terminal Agent task summaries and OpenClaw Talk
+Direct completions, terminal Agent task summaries and legacy Talk
 transcript/assistant text use the same history contract. Existing Agent Fabric
 tasks are not backfilled into invented dialogue; they remain discoverable in
 the Command Centre Agent Tasks widget.

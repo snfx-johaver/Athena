@@ -466,7 +466,7 @@ async function main() {
     retireRead = true;
     await assert.rejects(widgets.refreshWidget('agent-nexus', () => conversationCurrent), /retired/);
   } finally { widgets.stop(); }
-  const transcriptStart = frost.indexOf('    onTranscript: (text) => {');
+  const transcriptStart = frost.indexOf('    onTranscript: (text, options) => {');
   const transcriptEnd = frost.indexOf('\n\n    onResponseStart:', transcriptStart);
   assert.ok(transcriptStart > 0 && transcriptEnd > transcriptStart);
   const transcript = frost.slice(transcriptStart + '    onTranscript: '.length, transcriptEnd).trim().replace(/,$/, '');

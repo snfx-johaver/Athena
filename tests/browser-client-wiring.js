@@ -184,7 +184,7 @@ check('typed chat is exactly one native turn and never routes to browser, search
   ]) {
     const calls = [];
     vm.runInNewContext(`${send}\nsendMessage();`, {
-      historyClearGeneration: 0, historyClearing: false,
+      historyClearGeneration: 0, historyClearing: false, chatTurnLookups: new Map(),
       inputEl: { value: text, style: {} }, isStreaming: false,
       experience: 'agent', nativeComposer: { prepare: () => [] },
       appendMessage() {}, chatHistory: [], persistDurableMessage() {},
