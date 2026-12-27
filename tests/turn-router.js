@@ -87,6 +87,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   });
   await assert.rejects(() => invalidPhraser('Office is on.', 'en'), /read-phrasing-invalid/);
   const requests = [];
+  const readLogs = [];
   const account = { id: 'fixture', provider: 'microsoft', capabilities: ['mail', 'calendar', 'todo'] };
   let nextLink = false;
   let phraseFailure = false;
@@ -101,7 +102,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
       if (phraseFailure) throw new Error('fixture phrase failure');
       return value;
     },
-    logger: { warn() {} },
+    logger: { warn(category, message, metadata) { readLogs.push({ category, message, metadata }); } },
     fetchImpl: async (target, init) => {
       const url = new URL(target);
       requests.push({ url, method: init.method, redirect: init.redirect });
@@ -135,9 +136,52 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   nextLink = false;
   phraseFailure = true;
   assert.match((await read('Are the lights on in my office?')).text, /read stage is unavailable/);
+  assert.deepEqual(readLogs.at(-1).metadata, {
+    reason: 'household-state', stage: 'local-inference-phrasing', errorClass: 'read-phrasing-error',
+  });
   phraseFailure = false;
   assert.ok(requests.every(request => request.method === 'GET'
     && !request.url.pathname.includes('ha_call_service')));
+
+  const providerLogs = [];
+  const failedProviderRead = createFrostReadOnly({
+    accounts: { list: async () => [account],
+      withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+    phrase: async value => value,
+    logger: { warn(category, message, metadata) { providerLogs.push({ category, message, metadata }); } },
+    fetchImpl: async () => new Response('private-provider-body', { status: 403 }),
+  });
+  assert.match((await failedProviderRead(classifyTurn('Any unread email from today?'),
+    'Any unread email from today?', { language: 'en' })).text, /read stage is unavailable/);
+  assert.deepEqual(providerLogs.at(-1).metadata, {
+    reason: 'mail-read', stage: 'microsoft-mail-messages',
+    errorClass: 'provider-http-error', providerStatus: 403,
+  });
+  assert.doesNotMatch(JSON.stringify(providerLogs), /private-provider-body/);
+
+  const inferenceFailureLogs = [];
+  const unavailablePhraser = createReadPhraser({
+    connection: () => ({ baseUrl: 'http://127.0.0.1:8080' }),
+    model: () => 'fixture',
+    fetchInference: async () => new Response('', { status: 503 }),
+  });
+  const failedInferenceRead = createFrostReadOnly({
+    homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+      mapping: { badges: [{ entity: 'light.office', name: 'Office' }] } }),
+    phrase: unavailablePhraser,
+    logger: { warn(category, message, metadata) {
+      inferenceFailureLogs.push({ category, message, metadata });
+    } },
+    fetchImpl: async () => new Response(JSON.stringify({ entity_id: 'light.office',
+      state: 'on', attributes: {} }), { status: 200 }),
+  });
+  assert.match((await failedInferenceRead(classifyTurn('Are the lights on in my office?'),
+    'Are the lights on in my office?', { language: 'en' })).text, /read stage is unavailable/);
+  assert.deepEqual(inferenceFailureLogs.at(-1).metadata, {
+    reason: 'household-state', stage: 'local-inference-phrasing',
+    errorClass: 'read-phrasing-unavailable', providerStatus: 503,
+  });
 
   const server = fs.readFileSync(require.resolve('../server'), 'utf8');
   const start = server.indexOf("app.post('/api/ai/chat'");
