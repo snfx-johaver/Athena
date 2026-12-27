@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
-const { classifyTurn, normalize, createFastPathHandler } = require('../lib/turnRouter');
+const { classifyTurn, normalize, createFastPathHandler, READ_REASONS } = require('../lib/turnRouter');
 const { createClockFastPath } = require('../lib/frostClock');
 
 assert.match(normalize(' Frost, uh WHAT’S THE WEATHER, please! '), /^what.s the weather$/);
@@ -24,6 +24,11 @@ assert.equal(classifyTurn('Wat voor weer wordt het morgen?').reason, 'weather');
 assert.equal(classifyTurn('What time is it and what is the weather?').reason, 'weather');
 assert.equal(classifyTurn('Unread email today').reason, 'mail-read');
 assert.equal(classifyTurn('My to do list').reason, 'todo-read');
+for (const text of ['Summarise my day', 'Summarize my day', 'Vat mijn dag samen']) {
+  assert.equal(classifyTurn(text).reason, 'day-summary', text);
+  assert.equal(classifyTurn(text).route, 'fast-path', text);
+}
+assert(READ_REASONS.has('day-summary'));
 assert.equal(classifyTurn('What’s on my calendar tomorrow?').route, 'fast-path');
 assert.equal(classifyTurn("What's my next event?").reason, 'calendar-read');
 assert.equal(classifyTurn("What's my next appointment?").reason, 'calendar-read');
@@ -79,6 +84,10 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.deepEqual(modelBody.tools, []);
   assert.equal(modelBody.tool_choice, 'none');
   assert.equal(modelBody.id_slot, 0);
+  assert.equal(await phraser('Calendar: one event.', 'en', undefined, 'summary'), 'Office is on.');
+  assert.match(modelBody.messages[0].content, /Summarize the supplied read results/);
+  assert.deepEqual(modelBody.tools, []);
+  assert.equal(modelBody.tool_choice, 'none');
   const invalidPhraser = createReadPhraser({
     connection: () => ({ baseUrl: 'http://127.0.0.1:8080' }), model: () => 'fixture',
     fetchInference: async () => new Response(JSON.stringify({
@@ -88,17 +97,28 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   await assert.rejects(() => invalidPhraser('Office is on.', 'en'), /read-phrasing-invalid/);
   const requests = [];
   const readLogs = [];
+  const phraseCalls = [];
   const account = { id: 'fixture', provider: 'microsoft', capabilities: ['mail', 'calendar', 'todo'] };
+  const otherProviderAccounts = [
+    { id: 'google-fixture', provider: 'google', capabilities: ['mail', 'calendar'] },
+    { id: 'apple-fixture', provider: 'apple', capabilities: ['calendar'] },
+  ];
+  const todoListId = 'list+1==';
   let nextLink = false;
   let phraseFailure = false;
   const reader = createFrostReadOnly({
-    accounts: { list: async () => [account], withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    accounts: { list: async () => [...otherProviderAccounts, account],
+      withAccount: async (id, _cap, fn) => {
+        assert.equal(id, account.id);
+        return fn({ ...account, accessToken: 'fixture' });
+      } },
     homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
       mapping: { badges: [{ entity: 'light.office', name: 'Office' }] } }),
     settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
     now: () => new Date('2026-09-30T12:00:00Z'),
     weatherFastPath: async () => ({ text: 'Weather fixture.\nSource: https://open-meteo.com/' }),
-    phrase: async value => {
+    phrase: async (value, language, _signal, purpose) => {
+      phraseCalls.push({ value, language, purpose });
       if (phraseFailure) throw new Error('fixture phrase failure');
       return value;
     },
@@ -114,8 +134,10 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
       else if (url.pathname.endsWith('/calendars')) payload = { value: [{ id: 'calendar1' }, { id: 'calendar2' }] };
       else if (url.pathname.endsWith('/calendars/calendar1/calendarView')) payload = { value: [{ subject: 'Fixture', isCancelled: false }] };
       else if (url.pathname.endsWith('/calendars/calendar2/calendarView')) payload = { value: [{ subject: 'Other', isCancelled: false }] };
-      else if (url.pathname.endsWith('/todo/lists')) payload = { value: [{ id: 'list1' }] };
-      else if (url.pathname.endsWith('/todo/lists/list1/tasks')) payload = { value: [{ title: 'Fixture', status: 'notStarted' }] };
+      else if (url.pathname.endsWith('/todo/lists')) payload = { value: [{ id: todoListId }] };
+      else if (url.pathname.endsWith(`/todo/lists/${encodeURIComponent(todoListId)}/tasks`)) {
+        payload = { value: [{ title: 'Fixture', status: 'notStarted' }] };
+      }
       else throw new Error('unexpected URL');
       if (nextLink) payload['@odata.nextLink'] = 'https://graph.microsoft.com/next';
       return new Response(JSON.stringify(payload), { status: 200 });
@@ -127,6 +149,18 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal((await read('Any unread email from today?')).text, 'You have 1 unread email from today in your inbox.');
   assert.equal((await read("What's on my calendar today?")).text, 'Today on your calendar: Fixture; Other.');
   assert.equal((await read("What's on my To Do list?")).text, 'Your open tasks: Fixture.');
+  for (const [text, language] of [['Summarise my day', 'en'], ['Vat mijn dag samen', 'nl']]) {
+    const summary = await read(text, language);
+    assert.deepEqual(JSON.parse(summary.text), {
+      calendar: language === 'nl' ? 'Vandaag in je agenda: Fixture; Other.'
+        : 'Today on your calendar: Fixture; Other.',
+      mail: language === 'nl' ? 'Je hebt 1 ongelezen e-mail van vandaag in je inbox.'
+        : 'You have 1 unread email from today in your inbox.',
+      todo: language === 'nl' ? 'Je open taken: Fixture.' : 'Your open tasks: Fixture.',
+    });
+    assert.equal(phraseCalls.at(-1).language, language);
+    assert.equal(phraseCalls.at(-1).purpose, 'summary');
+  }
   assert.match((await read("What's the weather tomorrow?")).text, /Source: https:\/\/open-meteo\.com\/$/);
   const beforeUnsupported = requests.length;
   assert.match((await read('What meetings are on my calendar next week?')).text, /calendar.*unavailable/);
@@ -142,6 +176,71 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   phraseFailure = false;
   assert.ok(requests.every(request => request.method === 'GET'
     && !request.url.pathname.includes('ha_call_service')));
+
+  const invalidTodoLogs = [];
+  const invalidTodoReader = createFrostReadOnly({
+    accounts: { list: async () => [account],
+      withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+    phrase: async value => value,
+    logger: { warn(category, message, metadata) { invalidTodoLogs.push({ category, message, metadata }); } },
+    fetchImpl: async target => {
+      assert(new URL(target).pathname.endsWith('/todo/lists'));
+      return new Response(JSON.stringify({ value: [{ id: 'list/fixture' }] }), { status: 200 });
+    },
+  });
+  const invalidTodo = await invalidTodoReader(classifyTurn("What's on my To Do list?"),
+    "What's on my To Do list?", { language: 'en' });
+  assert.match(invalidTodo.text, /cannot check the To Do list/i);
+  assert.deepEqual(invalidTodoLogs.at(-1).metadata, {
+    reason: 'todo-read', stage: 'microsoft-todo-lists', errorClass: 'invalid-todo-list-id',
+  });
+
+  const lightReads = [];
+  const multipleLightReader = createFrostReadOnly({
+    homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+      mapping: { badges: [
+        { entity: 'light.office_desk', name: 'Desk lamp' },
+        { entity: 'light.office_ceiling', name: 'Ceiling lamp' },
+      ] } }),
+    phrase: async value => value,
+    fetchImpl: async (target, init) => {
+      const url = new URL(target);
+      lightReads.push({ path: url.pathname, method: init.method });
+      const entity = url.pathname.endsWith('light.office_desk') ? 'light.office_desk' : 'light.office_ceiling';
+      return new Response(JSON.stringify({ entity_id: entity, state: entity === 'light.office_desk' ? 'on' : 'off',
+        attributes: {} }), { status: 200 });
+    },
+  });
+  const multipleLights = await multipleLightReader(classifyTurn('Zijn de lampen aan in mijn kantoor?'),
+    'Zijn de lampen aan in mijn kantoor?', { language: 'nl' });
+  assert.equal(multipleLights.text, 'Lampen in kantoor: Desk lamp staat aan; Ceiling lamp staat uit.');
+  assert.deepEqual(lightReads, [
+    { path: '/api/states/light.office_desk', method: 'GET' },
+    { path: '/api/states/light.office_ceiling', method: 'GET' },
+  ]);
+
+  const failedSummaryLogs = [];
+  let summaryPhraseCalls = 0;
+  const failedSummaryReader = createFrostReadOnly({
+    accounts: { list: async () => [account],
+      withAccount: async (_id, _capability, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+    phrase: async value => { summaryPhraseCalls++; return value; },
+    logger: { warn(category, message, metadata) {
+      failedSummaryLogs.push({ category, message, metadata });
+    } },
+    fetchImpl: async () => new Response('private-provider-body', { status: 403 }),
+  });
+  const failedSummary = await failedSummaryReader(classifyTurn('Summarise my day'),
+    'Summarise my day', { language: 'en' });
+  assert.match(failedSummary.text, /cannot summarize your day/);
+  assert.equal(summaryPhraseCalls, 0);
+  assert.deepEqual(failedSummaryLogs.at(-1).metadata, {
+    reason: 'day-summary', stage: 'day-summary-calendar-microsoft-calendar-list',
+    errorClass: 'provider-http-error', providerStatus: 403,
+  });
+  assert.doesNotMatch(JSON.stringify(failedSummaryLogs), /private-provider-body/);
 
   const providerLogs = [];
   const failedProviderRead = createFrostReadOnly({
@@ -242,7 +341,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   nextLink = false;
   for (const text of ['Are the lights on in my office?', 'Are the lights on in my offkce?',
     'Any unread email from today?', "What's on my calendar today?", "What's on my To Do list?",
-    "What's the weather tomorrow?"]) {
+    "What's the weather tomorrow?", 'Summarise my day', 'Vat mijn dag samen']) {
     const response = await chatTurn(text);
     assert.equal(response.visibility.routingReason, classifyTurn(text).reason, text);
     assert.match(response.output, /"terminalOutcome":"success"/, text);
