@@ -63,11 +63,27 @@ permissions:
 
 jobs:
   regression:
+    runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
-    uses: ./.github/workflows/regression.yml
-    with:
-      exact_sha: ${{ github.sha }}
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.15.1'
+      - name: Reuse passing exact-source Regression evidence
+        env:
+          GH_API_URL: ${{ github.api_url }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: node scripts/release-regression-evidence.cjs
 
   release:
     needs: regression
@@ -210,7 +226,10 @@ jobs:
           echo "$NOTES" > .release-notes.md
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Build and sign registry-free release archives
+      # This is the release smoke check: the packager starts each image with
+      # networking disabled, verifies its embedded version and archive identity,
+      # then validates the signed manifest. Full Regression is reused above.
+      - name: Smoke-test images and sign registry-free release archives
         env:
           ATHENA_RELEASE_SIGNING_KEY: ${{ secrets.ATHENA_RELEASE_SIGNING_KEY }}
         run: node scripts/package-release.cjs .release-notes.md release-output

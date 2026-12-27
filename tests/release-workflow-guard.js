@@ -42,6 +42,7 @@ const vm = require('vm');
 const os = require('os');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const { selectReleaseRegressionEvidence } = require('../scripts/release-regression-evidence.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const WF = path.join(ROOT, '.github', 'workflows', 'release.yml');
@@ -169,17 +170,24 @@ ok(v.ok && v.cancel === false,
 // it: this guard should go red when its own premise changes.
 const steps = (doc && doc.jobs && doc.jobs.release && doc.jobs.release.steps) || [];
 ok(doc.jobs.release.needs === 'regression',
-  'release requires successful full Regression before any write-capable step');
-ok(doc.jobs.regression?.uses === './.github/workflows/regression.yml',
-  'the dependency executes the canonical full Regression workflow');
+  'release requires passing Regression evidence before any write-capable step');
+ok(doc.jobs.regression?.['runs-on'] === 'ubuntu-latest'
+  && doc.jobs.regression?.steps?.some(step =>
+    step.run === 'node scripts/release-regression-evidence.cjs'),
+  'the dependency verifies reusable exact-source Regression evidence');
 ok(doc.jobs.regression?.if === undefined,
-  'the required full Regression cannot be conditionally skipped');
+  'the required Regression evidence cannot be conditionally skipped');
 ok(typeof doc.jobs.release.if === 'string' && !/\b(?:always|failure|cancelled)\s*\(/i.test(doc.jobs.release.if),
-  'release preserves the implicit success gate instead of bypassing a failed or cancelled Regression');
-ok(doc.jobs.regression?.permissions?.contents === 'read',
-  'Regression does not inherit release write authority');
+  'release preserves the implicit success gate instead of bypassing missing or failed evidence');
+ok(doc.jobs.regression?.permissions?.contents === 'read'
+  && doc.jobs.regression?.permissions?.actions === 'read'
+  && doc.jobs.regression?.permissions?.['pull-requests'] === 'read',
+  'evidence lookup has only read permissions');
 ok(steps.find(step => step.uses?.startsWith('actions/checkout@'))?.with?.ref === '${{ github.sha }}',
-  'release builds the same immutable event revision that Regression validates');
+  'release builds the same immutable event revision whose evidence was verified');
+ok(steps.find(step => step.run?.includes('node scripts/package-release.cjs'))?.name
+  === 'Smoke-test images and sign registry-free release archives',
+  'release performs only the package-level image and manifest smoke checks after evidence reuse');
 const pushStep = steps.find(s => s && typeof s.run === 'string' && s.run.includes('git push'));
 ok(Boolean(pushStep), 'the release job still pushes with git');
 ok(Boolean(pushStep) && /--follow-tags/.test(pushStep.run),
@@ -435,6 +443,80 @@ ok(pairOk('release-${{ github.ref }}', ['main', 'release/*']) === false,
   'MUST-FAIL: ref-keyed group with two branches no longer serialises');
 ok(pairOk('release-fixed', ['main', 'release/*']) === true,
   'CONTROL: a constant group serialises across branches, so the rule is about the KEY');
+
+const sourceSha = 'a'.repeat(40);
+const testedSha = 'b'.repeat(40);
+const treeSha = 'c'.repeat(40);
+const mergedAt = '2026-12-27T15:05:37Z';
+const mergedPr = {
+  number: 997,
+  merged_at: mergedAt,
+  merge_commit_sha: sourceSha,
+  base: { ref: 'main' },
+  head: { sha: testedSha },
+};
+const greenPrRun = {
+  id: 52125189252,
+  workflowFile: 'ci.yml',
+  event: 'pull_request',
+  head_sha: testedSha,
+  status: 'completed',
+  conclusion: 'success',
+  created_at: '2026-12-27T15:00:00Z',
+  updated_at: '2026-12-27T15:04:00Z',
+  jobs: [
+    { name: 'lint-and-test', status: 'completed', conclusion: 'success' },
+    { name: 'hosted-regression / full-regression', status: 'completed', conclusion: 'success' },
+  ],
+};
+const validEvidenceInput = {
+  sourceSha,
+  sourceTreeSha: treeSha,
+  pullRequests: [mergedPr],
+  headTreeShas: { [testedSha]: treeSha },
+  runs: [greenPrRun],
+};
+const reusedPrEvidence = selectReleaseRegressionEvidence(validEvidenceInput);
+ok(reusedPrEvidence?.kind === 'merged-pr-tree-match'
+  && reusedPrEvidence.runId === greenPrRun.id
+  && reusedPrEvidence.prNumber === mergedPr.number,
+  'CONTROL: green pre-merge checks for an identical merged PR tree are reusable');
+ok(selectReleaseRegressionEvidence({
+  ...validEvidenceInput,
+  headTreeShas: { [testedSha]: 'd'.repeat(40) },
+}) === null, 'MUST-FAIL: a changed merged source tree cannot reuse PR Regression');
+ok(selectReleaseRegressionEvidence({
+  ...validEvidenceInput,
+  runs: [{ ...greenPrRun, jobs: [greenPrRun.jobs[1]] }],
+}) === null, 'MUST-FAIL: Regression without green lint on the same run is insufficient');
+ok(selectReleaseRegressionEvidence({
+  ...validEvidenceInput,
+  runs: [{ ...greenPrRun, updated_at: '2026-12-27T15:06:00Z' }],
+}) === null, 'MUST-FAIL: post-merge checks do not prove pre-merge qualification');
+const exactSourceEvidence = selectReleaseRegressionEvidence({
+  sourceSha,
+  exactSourceRuns: [{
+    id: 42,
+    workflowFile: 'regression.yml',
+    head_sha: sourceSha,
+    status: 'completed',
+    conclusion: 'success',
+    jobs: [{ name: 'full-regression', status: 'completed', conclusion: 'success' }],
+  }],
+});
+ok(exactSourceEvidence?.kind === 'exact-source-regression',
+  'CONTROL: a passing Regression on the exact source SHA is reusable');
+ok(selectReleaseRegressionEvidence({
+  sourceSha,
+  exactSourceRuns: [{
+    id: 43,
+    workflowFile: 'regression.yml',
+    head_sha: testedSha,
+    status: 'completed',
+    conclusion: 'success',
+    jobs: [{ name: 'full-regression', status: 'completed', conclusion: 'success' }],
+  }],
+}) === null, 'MUST-FAIL: a successful run for a different SHA is not evidence');
 
 console.log(`\npassed ${pass}   failed ${fail}\n`);
 process.exit(fail === 0 ? 0 : 1);
