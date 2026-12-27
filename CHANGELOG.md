@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.146.0](https://github.com/snfx-johaver/Athena/compare/v5.145.7...v5.146.0) (2026-12-27)
+
+
+### Added
+
+* add restricted owner Calendar widget receipts ([#982](https://github.com/snfx-johaver/Athena/issues/982)) ([0557c3a](https://github.com/snfx-johaver/Athena/commit/0557c3a40a31e4286f90d944eafb649e63717e27))
+
 ## [5.145.7](https://github.com/snfx-johaver/Athena/compare/v5.145.6...v5.145.7) (2026-12-27)
 
 
