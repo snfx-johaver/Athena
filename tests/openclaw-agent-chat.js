@@ -5290,7 +5290,7 @@ async function httpTurnFixture(options = {}) {
         assert.strictEqual(error.status, 424);
         if (reason.endsWith('_timeout')) {
           const expected = reason === 'model_timeout' ? /OpenClaw timed out/
-            : reason === 'tool_timeout' ? /tool did not respond/ : /Speech synthesis did not respond/;
+            : reason === 'tool_timeout' ? /tool did not respond/ : /Result synthesis did not respond/;
           assert.match(chatFailureMessage(error.status, error.reason, error.provider), expected);
         }
         return true;

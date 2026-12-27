@@ -107,8 +107,8 @@ async function weatherReply(config, entityId, language, fetchImpl, instant) {
     { maximumFractionDigits: 1 }).format(temperature);
   const scale = unit === "\u00b0C" ? "Celsius" : "Fahrenheit";
   return language === "nl"
-    ? `Het is ${conditions[state.state][index]} en ${degrees} graden ${scale}.`
-    : `It is ${conditions[state.state][index]} and ${degrees} degrees ${scale}.`;
+    ? `Het is ${conditions[state.state][index]} en ${degrees} graden ${scale}.\nSource: Home Assistant`
+    : `It is ${conditions[state.state][index]} and ${degrees} degrees ${scale}.\nSource: Home Assistant`;
 }
 
 export function registerIngressReplies(api, { now = () => new Date(), fetchImpl = globalThis.fetch, loadForecast } = {}) {
