@@ -30,7 +30,7 @@ function checkNodePins(workflows) {
       }
     }
   }
-  assert.equal(count, 4, 'All four Node setup steps must be checked');
+  assert.equal(count, 5, 'All five Node setup steps must be checked');
 }
 
 function checkSlowCoverage(scripts) {
@@ -108,9 +108,20 @@ function checkWorkflow(ci, regression, release) {
     '${{ github.event.pull_request.head.sha }}');
   assert.equal(release.concurrency['cancel-in-progress'], false);
   assert.equal(release.jobs.release.needs, 'regression');
-  assert.equal(release.jobs.regression.uses, './.github/workflows/regression.yml');
-  assert.equal(release.jobs.regression.with.exact_sha, '${{ github.sha }}');
-  assert.equal(release.jobs.regression.permissions.contents, 'read');
+  assert.equal(release.jobs.regression['runs-on'], 'ubuntu-latest');
+  assert.equal(release.jobs.regression.uses, undefined);
+  assert.deepEqual(release.jobs.regression.permissions,
+    { actions: 'read', contents: 'read', 'pull-requests': 'read' });
+  const evidenceStep = release.jobs.regression.steps.find(step =>
+    step.name === 'Reuse passing exact-source Regression evidence');
+  assert.equal(evidenceStep.run, 'node scripts/release-regression-evidence.cjs');
+  assert.equal(evidenceStep.env.SOURCE_SHA, '${{ github.sha }}');
+  assert.equal(evidenceStep.env.SOURCE_REPOSITORY, '${{ github.repository }}');
+  assert.equal(evidenceStep.env.GH_API_URL, '${{ github.api_url }}');
+  assert.equal(evidenceStep.env.GITHUB_TOKEN, '${{ secrets.GITHUB_TOKEN }}');
+  const packageSmoke = release.jobs.release.steps.find(step =>
+    step.run?.includes('node scripts/package-release.cjs'));
+  assert.equal(packageSmoke.name, 'Smoke-test images and sign registry-free release archives');
   assert.equal(release.jobs.release.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref,
     '${{ github.sha }}');
   assert.equal(Object.hasOwn(release.on, 'workflow_run'), false);
