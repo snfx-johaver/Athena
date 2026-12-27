@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.145.5](https://github.com/snfx-johaver/Athena/compare/v5.145.4...v5.145.5) (2026-12-27)
+
+
+### Fixed
+
+* isolate Frost read turns from write tools ([#992](https://github.com/snfx-johaver/Athena/issues/992)) ([b6b0e67](https://github.com/snfx-johaver/Athena/commit/b6b0e67a8f84aab887214dbf4f506c9168b65946))
+
 ## [5.145.4](https://github.com/snfx-johaver/Athena/compare/v5.145.3...v5.145.4) (2026-12-27)
 
 
