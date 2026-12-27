@@ -1,0 +1,40 @@
+# Measurement traps
+
+Rows 1–25 are operational examples, not a complete catalogue. Judge each
+measurement from the actual command, output and relevant control.
+
+| # | instrument | what it returned | why it lied |
+|---|---|---|---|
+| 1 | PowerShell `.Replace()` | the original string | no match, so a silent no-op reads as "already correct" |
+| 2 | `node --test <file>` | clean exit | resolved the module instead of running it |
+| 3 | `npm test \| Select-String '✗'` | `EXIT=0` | the exit code came from the *filter*, not npm. **Assign the command's status before you pipe.** |
+| 4 | `git diff` with an empty revision | `none — docs-only CONFIRMED` | the `fatal:` sat three lines above the conclusion |
+| 5 | `ssh "…; echo X=$?"` | `X=True` | PowerShell expanded `$?` locally; bash never emits `True` |
+| 6 | `tar -tzf … \| grep -c '^data/'` | `0` | entries are `./`-prefixed; reads as "backup omits the content" |
+| 7 | `Select-String 'FAIL'` on a test log | 90 matching lines | `-match` / `Select-String` are **case-insensitive by default**, so `FAIL` matches `failed 0` and every test *named* "fails". Use `-cmatch` / `-CaseSensitive`. |
+| 8 | `node --check bad.js \| Select-Object -First 1` | `EXIT=0` on a file with a syntax error | `Select-Object` short-circuits the pipeline; the exit code is the *selector's* |
+| 9 | `document.styleSheets[…].cssRules` filtered for a selector | `[]` | the browser **blocked the read**. An invalid measurement, not a negative result — indistinguishable from "the rule is absent" without a control |
+| 10 | `grep 'transform: none' file` | `True` | the only match was **inside a comment explaining why `transform: none` is not used**. The string was present; the defect was not |
+| 11 | line numbers quoted from a colleague's message | four cited defect sites | three of the four were wrong in this tree. Correct facts, stale coordinates. **A number is a measurement or it is a rumour.** |
+| 12 | `curl http://127.0.0.1:3000/… \|\| echo UNREACHABLE` | `UNREACHABLE` | the container was healthy; 3000 is the *inside* port. `\|\| echo X` collapses every cause into one word. **If an error branch can fire for more than one reason, its message is not evidence.** |
+| 13 | `grep -c "…"` inside an SSH here-doc with escaped quotes | *blank* | the pattern was split into filenames, grep errored, and the count was never produced. Printed next to `<- MUST be 0`, an empty string looks exactly like a zero |
+| 14 | `getComputedStyle` read synchronously after setting `data-state` | every state's dot `rgb(102,102,102)` | a **transitioning** property returns its in-flight value |
+| 15 | `Uptime` row used as a freshness control across 36 seconds | `3m` before, `3m` after | uptime renders in **whole minutes**. The control was **incapable of failing** |
+| 16 | `POST /login` → `200`, taken as "logged in" | `200` | the route served the SPA's HTML to a POST. No session was ever established |
+| 17 | `if (git cat-file -e <path>)` in PowerShell | always false | `-e` signals by **exit code** and prints nothing; `if()` tests stdout. It cannot return true for any input |
+| 18 | `git merge-base --is-ancestor <head> main` | a correct answer to the wrong question | a **squash** merge keeps no ancestry. Verify merged *content*: `git rev-parse <head>:<path>` vs `origin/main:<path>` |
+| 19 | `String.length` (JS) / `String.Length` (.NET) on file text | a plausible number | it counts **UTF-16 code units** — neither bytes nor characters. Astral characters (emoji) count as 2 |
+| 20 | `git show <ref> > file` in PowerShell | a file one byte per line too large | `>` is `Out-File`; it converts LF to CRLF. Use `git show <ref> \| Set-Content -NoNewline` or `git cat-file -p` to a stream |
+| 21 | a search result, in either direction | a hit, or a miss | a hit may be a **quotation of the claim being dismantled**; a miss may be the claim **wrapped across a line break**. Both happened on the same tool and file in one night. **A search carries no information without a second look of a different shape.** |
+| 22 | the `npm run test:unit` log grepped for `✗` | lines containing `✗` while `EXIT=0` | the suite prints an ASCII cross for its own **planted-mutation controls**. A naive grep reads a healthy run as failing |
+| 23 | two sessions agreeing on a design | mutual confirmation | both reasoned from the same unchecked premise. **Agreement measures an argument's persuasiveness, not the world.** The page-size ceiling they spent several messages designing for `tests/soft-404.js` had been in the file since the commit that created it (`ab7cdd8:72`, today `:190`) |
+| 24 | an existence check whose search terms were taken from the artifact under test | accurate: the file is absent and the route unsanitized | the path and the route had been copied out of the branch being re-applied, so the search could only confirm **that branch's framing**. It answered "did *this implementation* land?" while being read as "is *the bug* fixed?" The fix had landed by a better route — at the client request boundary in `public/js/frost/speechText.js` — and was invisible to both terms. **Name the capability you are testing for, then choose terms the artifact did not supply**: here the symptom (emoji spoken aloud), not a path |
+| 25 | `git grep <pattern> -- <path>` with no revision | `server.js:616` for `hsts: false` | it silently read the **working tree** — a checkout parked on an unrelated branch with uncommitted changes — and named no revision in its output. `main` said 686, so a correct session was told it was wrong. Exit 0 and a plausible line number either way. **Pass a ref** (`git grep -n <pattern> <ref> -- <path>`), or read through the API, where there is no working tree to be wrong about |
+
+Two kinds, and they need different defences. A **broken instrument** — it did
+not do what was asked and reported success anyway (2, 3, 4, 5, 8, 9, 13, 17,
+20) — is defeated by a control that must fail. A **working instrument answering
+the wrong question** (1, 6, 7, 10, 11, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24,
+25) is not: a control passes happily while you measure the wrong thing. That
+one is only defeated by reading the actual match. The distinction above is a
+judgement about these examples, not a universal classification.
