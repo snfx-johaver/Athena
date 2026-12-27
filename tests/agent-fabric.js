@@ -370,10 +370,7 @@ function memoryRepository() {
       readConversation: async () => ({ mode: 'agent' }),
       adapters: createRuntimeAdapters({
         nativeAgentAdmission: async () => ({ ok: true }),
-        householdFastPath: async (_text, options) => {
-          assert.equal(options.readOnly, true);
-          return null;
-        },
+        readOnlyFastPath: async () => null,
         runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
       }),
     });
@@ -412,16 +409,18 @@ function memoryRepository() {
     const weatherCache = createWeatherSourceCache({ sourceKey: () => 'fixture', timeoutMs: 5000,
       load: () => { weatherCalls++; return new Promise(resolve => { weatherReady = resolve; }); },
       logger: { warn() {} } });
-    const adapters = createRuntimeAdapters({
-      nativeAgentAdmission: async () => ({ ok: true }),
-      calendarFastPath: createCalendarFastPath({
+    const calendarFastPath = createCalendarFastPath({
         sourceKey: () => 'fixture', waitMs: 10, refreshMs: 2000, logger: { warn() {} },
         lookup: () => { lookups++; return new Promise(resolve => { finish = resolve; }); },
-      }),
-      weatherFastPath: createWeatherFastPath({
+      });
+    const weatherFastPath = createWeatherFastPath({
         loadForecast: (signal, { onWaiting }) => weatherCache.readWhenReady(signal, onWaiting),
         timeoutMs: 5500, logger: { warn() {} },
-      }),
+      });
+    const adapters = createRuntimeAdapters({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: (route, text, options) => route.reason === 'calendar-read'
+        ? calendarFastPath(text, options) : weatherFastPath(text, options),
       runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
     });
     const service = createAgentFabric({ repository, adapters, readConversation: async () => ({ mode: 'agent' }) });

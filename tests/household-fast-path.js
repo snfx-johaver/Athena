@@ -84,16 +84,14 @@ function fake(entities, states = {}) {
 
   await check('native chat fails closed on household read misses without dispatching effects', async () => {
     const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+    const { createFrostReadOnly } = require('../lib/frostReadOnly');
     const { sessionKeyFor } = require('../lib/openclawAgent');
     const f = fake([], {});
-    const household = createHouseholdFastPath(f.options);
     let modelCalls = 0;
     const adapter = createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
-      householdFastPath: (text, options) => {
-        assert.equal(options.readOnly, true);
-        return household(text, options);
-      },
+      householdFastPath: () => { throw new Error('legacy household client used'); },
+      readOnlyFastPath: async () => null,
       runConversation: async () => { modelCalls++; return { ok: true, text: 'The request is ready.' }; },
     });
     const task = { objective: '', repository_context: { nativeAgent: {
@@ -119,18 +117,27 @@ function fake(entities, states = {}) {
     assert.equal(modelCalls, 0);
     assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
 
-    const positive = fake([{ entity_id: 'light.office', friendly_name: 'Office Light' }], {
-      'light.office': { entity_id: 'light.office', state: 'on' },
+    const requests = [];
+    const positive = createFrostReadOnly({
+      homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+        mapping: { badges: [{ entity: 'light.office', name: 'Office Light' }] } }),
+      phrase: async value => value,
+      logger: { warn() {} },
+      fetchImpl: async (url, options) => {
+        requests.push({ url: String(url), method: options.method });
+        return new Response(JSON.stringify({ entity_id: 'light.office', state: 'on' }), { status: 200 });
+      },
     });
     const hit = await createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
-      householdFastPath: createHouseholdFastPath(positive.options),
+      readOnlyFastPath: positive,
       runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
     }).startNativeTurn({ ...task, objective: 'Are the lights on in my office?' });
     assert.equal(hit.text, 'Office Light is on.');
     assert.equal(hit.answerSource, 'household-fast-path');
     assert.equal(hit.nativeSubmission.state, 'not_submitted');
-    assert.ok(!positive.calls.some(([name]) => name === 'ha_call_service'));
+    assert.deepEqual(requests.map(request => request.method), ['GET']);
+    assert.match(requests[0].url, /\/api\/states\/light\.office$/);
     assert.equal(modelCalls, 0);
 
     const missing = await createOpenClawRuntimeAdapter({
@@ -141,10 +148,30 @@ function fake(entities, states = {}) {
     assert.match(missing.text, /read stage is unavailable/);
     assert.equal(modelCalls, 0);
 
+    for (const variant of [
+      { native: { attachments: [{ id: 'fixture' }] } },
+      { native: { chatHandoff: { id: 'fixture' } } },
+      { native: { executionMode: 'background' } },
+      { native: { envelope: { experience: 'code' } } },
+      { parent_task_id: 'fixture' },
+    ]) {
+      const guardedTask = { ...task, objective: 'Are the lights on in my office?',
+        ...(variant.parent_task_id ? { parent_task_id: variant.parent_task_id } : {}),
+        repository_context: { nativeAgent: { ...task.repository_context.nativeAgent, ...variant.native } } };
+      const guarded = await createOpenClawRuntimeAdapter({
+        nativeAgentAdmission: async () => ({ ok: true }),
+        readOnlyFastPath: async () => { throw Error('guarded task reached read integration'); },
+        runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
+      }).startNativeTurn(guardedTask);
+      assert.match(guarded.text, /read stage is unavailable/);
+      assert.equal(guarded.nativeSubmission.state, 'not_submitted');
+    }
+    assert.equal(modelCalls, 0);
+
     const controller = new AbortController();
     const cancelled = await createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
-      householdFastPath: async () => { controller.abort(); return null; },
+      readOnlyFastPath: async () => { controller.abort(); return null; },
       runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
     }).startNativeTurn({ ...task, objective: 'Are the lights on in my office?' }, { signal: controller.signal });
     assert.equal(cancelled.code, 'client_gone');
@@ -523,7 +550,7 @@ function fake(entities, states = {}) {
     }) });
     const calendarFastPath = createCalendarFastPath({ lookup, sourceKey: () => 'native',
       now: () => stamp, waitMs: 1500, logger: { warn() {} } });
-    const handle = createFastPathHandler({ calendarFastPath });
+    const handle = createFastPathHandler({ readOnlyFastPath: (_route, text, options) => calendarFastPath(text, options) });
     for (const [prompt, expected] of [
       ['What is on my calendar today?', /^Today: 6 events\./],
       ['What is on my agenda today?', /^Today: 6 events\./],
@@ -547,15 +574,13 @@ function fake(entities, states = {}) {
       'Do I have any events today and send an email?',
       'Are my events today conflicting?', 'Wat staat er vandaag in mijn agenda en waarom?',
     ]) {
-      assert.equal(classifyTurn(prompt).route, 'frost', prompt);
+      assert.equal(classifyTurn(prompt).route,
+        /^(?:add|verplaats)/i.test(prompt) ? 'frost' : 'fast-path', prompt);
       assert.equal(await calendarFastPath(prompt), null, prompt);
     }
     assert.equal(calls.length, 48);
     const server = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
-    const wiring = server.slice(server.indexOf('const calendarFastPath ='), server.indexOf('const weatherSourceCache ='));
-    assert.match(wiring, /lookup: createNativeCalendarLookup/);
-    assert.match(wiring, /waitMs: 1500/);
-    assert.doesNotMatch(wiring, /resolveHouseholdMcp|lookup: householdFastPath/);
+    assert.doesNotMatch(server, /createNativeCalendarLookup|createHouseholdFastPath/);
   });
 
   await check('bounded calendar waits distinguish pending, empty and failed sources without leaking errors', async () => {
@@ -591,7 +616,8 @@ function fake(entities, states = {}) {
       lookup: () => { lookupCalls++; return new Promise(resolve => { finish = resolve; }); },
     });
     const adapter = createOpenClawRuntimeAdapter({
-      nativeAgentAdmission: async () => ({ ok: true }), calendarFastPath,
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: (_route, text, options) => calendarFastPath(text, options),
       runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected model answer' }; },
     });
     const task = { objective: 'What is on my calendar today?', repository_context: { nativeAgent: {

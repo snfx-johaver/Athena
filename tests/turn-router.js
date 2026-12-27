@@ -21,6 +21,9 @@ assert.equal(classifyTurn('Are the lights on in my office?').reason, 'household-
 assert.equal(classifyTurn('Zijn de lampen aan in mijn kantoor?').reason, 'household-state');
 assert.equal(classifyTurn('Are the lights on in my offkce?').reason, 'household-state');
 assert.equal(classifyTurn('Wat voor weer wordt het morgen?').reason, 'weather');
+assert.equal(classifyTurn('What time is it and what is the weather?').reason, 'weather');
+assert.equal(classifyTurn('Unread email today').reason, 'mail-read');
+assert.equal(classifyTurn('My to do list').reason, 'todo-read');
 assert.equal(classifyTurn('What’s on my calendar tomorrow?').route, 'fast-path');
 assert.equal(classifyTurn("What's my next event?").reason, 'calendar-read');
 assert.equal(classifyTurn("What's my next appointment?").reason, 'calendar-read');
@@ -34,6 +37,7 @@ assert.equal(classifyTurn('Tell me a short joke').agentId, 'frost');
 assert.equal(classifyTurn('Why is the sky blue, in two sentences?').agentId, 'frost');
 assert.equal(classifyTurn('Turn off the office light').agentId, 'frost');
 assert.equal(classifyTurn('Send an email to Joris').agentId, 'frost');
+assert.equal(classifyTurn('Add a task to my to do list').agentId, 'frost');
 assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'frost');
 
 (async () => {
@@ -42,16 +46,13 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     now: () => new Date('2026-09-30T22:00:00Z'),
   });
   const handle = createFastPathHandler({ clockFastPath });
-  let observedReadOnly = false;
+  let observedLegacy = false;
   const safeHome = createFastPathHandler({
-    householdFastPath: async (_text, options) => {
-      observedReadOnly = options.readOnly === true;
-      return null;
-    },
+    householdFastPath: async () => { observedLegacy = true; return { text: 'Unsafe fallback' }; },
   });
   const failedHome = await safeHome(classifyTurn('Are the lights on in my office?'),
     'Are the lights on in my office?', { language: 'en', readOnly: false });
-  assert.equal(observedReadOnly, true);
+  assert.equal(observedLegacy, false);
   assert.match(failedHome.text, /read stage is unavailable/);
   for (const [text, expected] of [
     ['What time is it?', 'It is 00:00 (Europe/Amsterdam).'],
@@ -61,7 +62,82 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     assert.equal((await handle(classifyTurn(text), text)).text, expected);
   }
   const compound = 'What time is it and turn off the lights?';
-  assert.equal(await handle(classifyTurn(compound), compound), null);
+  assert.match((await handle(classifyTurn(compound), compound, { language: 'en' })).text, /read stage is unavailable/);
+
+  const { createFrostReadOnly, createReadPhraser } = require('../lib/frostReadOnly');
+  let modelBody;
+  const phraser = createReadPhraser({
+    connection: () => ({ baseUrl: 'http://127.0.0.1:8080', apiKey: '' }),
+    model: () => 'fixture',
+    fetchInference: async (_base, path, request) => {
+      assert.equal(path, '/chat/completions');
+      modelBody = JSON.parse(request.body);
+      return new Response(JSON.stringify({ model: 'fixture', choices: [{ finish_reason: 'stop', message: { content: 'Office is on.' } }] }));
+    },
+  });
+  assert.equal(await phraser('Office is on.', 'en'), 'Office is on.');
+  assert.deepEqual(modelBody.tools, []);
+  assert.equal(modelBody.tool_choice, 'none');
+  assert.equal(modelBody.id_slot, 0);
+  const invalidPhraser = createReadPhraser({
+    connection: () => ({ baseUrl: 'http://127.0.0.1:8080' }), model: () => 'fixture',
+    fetchInference: async () => new Response(JSON.stringify({
+      model: 'fixture', choices: [{ finish_reason: 'stop', message: { content: 'Done', tool_calls: [{}] } }],
+    })),
+  });
+  await assert.rejects(() => invalidPhraser('Office is on.', 'en'), /read-phrasing-invalid/);
+  const requests = [];
+  const account = { id: 'fixture', provider: 'microsoft', capabilities: ['mail', 'calendar', 'todo'] };
+  let nextLink = false;
+  let phraseFailure = false;
+  const reader = createFrostReadOnly({
+    accounts: { list: async () => [account], withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+      mapping: { badges: [{ entity: 'light.office', name: 'Office' }] } }),
+    settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+    now: () => new Date('2026-09-30T12:00:00Z'),
+    weatherFastPath: async () => ({ text: 'Weather fixture.\nSource: https://open-meteo.com/' }),
+    phrase: async value => {
+      if (phraseFailure) throw new Error('fixture phrase failure');
+      return value;
+    },
+    logger: { warn() {} },
+    fetchImpl: async (target, init) => {
+      const url = new URL(target);
+      requests.push({ url, method: init.method, redirect: init.redirect });
+      assert.equal(init.method, 'GET');
+      assert.equal(init.redirect, 'error');
+      let payload;
+      if (url.pathname === '/api/states/light.office') payload = { entity_id: 'light.office', state: 'on', attributes: {} };
+      else if (url.pathname.endsWith('/mailFolders/inbox/messages')) payload = { value: [{ id: '1' }] };
+      else if (url.pathname.endsWith('/calendars')) payload = { value: [{ id: 'calendar1' }, { id: 'calendar2' }] };
+      else if (url.pathname.endsWith('/calendars/calendar1/calendarView')) payload = { value: [{ subject: 'Fixture', isCancelled: false }] };
+      else if (url.pathname.endsWith('/calendars/calendar2/calendarView')) payload = { value: [{ subject: 'Other', isCancelled: false }] };
+      else if (url.pathname.endsWith('/todo/lists')) payload = { value: [{ id: 'list1' }] };
+      else if (url.pathname.endsWith('/todo/lists/list1/tasks')) payload = { value: [{ title: 'Fixture', status: 'notStarted' }] };
+      else throw new Error('unexpected URL');
+      if (nextLink) payload['@odata.nextLink'] = 'https://graph.microsoft.com/next';
+      return new Response(JSON.stringify(payload), { status: 200 });
+    },
+  });
+  const read = (text, language = 'en') => reader(classifyTurn(text), text, { language });
+  assert.equal((await read('Are the lights on in my office?')).text, 'Office is on.');
+  assert.equal((await read('Zijn de lampen aan in mijn kantoor?', 'nl')).text, 'Office staat aan.');
+  assert.equal((await read('Any unread email from today?')).text, 'You have 1 unread email from today in your inbox.');
+  assert.equal((await read("What's on my calendar today?")).text, 'Today on your calendar: Fixture; Other.');
+  assert.equal((await read("What's on my To Do list?")).text, 'Your open tasks: Fixture.');
+  assert.match((await read("What's the weather tomorrow?")).text, /Source: https:\/\/open-meteo\.com\/$/);
+  const beforeUnsupported = requests.length;
+  assert.match((await read('What meetings are on my calendar next week?')).text, /calendar.*unavailable/);
+  assert.equal(requests.length, beforeUnsupported);
+  nextLink = true;
+  assert.match((await read('Any unread email from today?')).text, /unavailable/);
+  nextLink = false;
+  phraseFailure = true;
+  assert.match((await read('Are the lights on in my office?')).text, /read stage is unavailable/);
+  phraseFailure = false;
+  assert.ok(requests.every(request => request.method === 'GET'
+    && !request.url.pathname.includes('ha_call_service')));
 
   const server = fs.readFileSync(require.resolve('../server'), 'utf8');
   const start = server.indexOf("app.post('/api/ai/chat'");
@@ -75,7 +151,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     createClockFastPath: ({ settings }) => createClockFastPath({
       settings, now: () => new Date('2026-09-30T22:00:00Z'),
     }),
-    createFastPathHandler, calendarFastPath() {}, weatherFastPath() {}, householdFastPath() {},
+    createFastPathHandler, calendarFastPath() {}, weatherFastPath() {}, householdFastPath() {}, readOnlyFastPath: reader,
     readJSON: () => settings,
   });
   let chat;
@@ -119,12 +195,21 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     assert.match(response.output, /"terminalOutcome":"success"/);
     assert.equal(nativeCalls, 0, text);
   }
-  assert.match((await chatTurn(compound)).output, /The requested action is complete/);
-  assert.equal(nativeCalls, 1, 'a combined request remains on the agent path');
+  nextLink = false;
+  for (const text of ['Are the lights on in my office?', 'Are the lights on in my offkce?',
+    'Any unread email from today?', "What's on my calendar today?", "What's on my To Do list?",
+    "What's the weather tomorrow?"]) {
+    const response = await chatTurn(text);
+    assert.equal(response.visibility.routingReason, classifyTurn(text).reason, text);
+    assert.match(response.output, /"terminalOutcome":"success"/, text);
+    assert.equal(nativeCalls, 0, text);
+  }
+  assert.match((await chatTurn(compound)).output, /read stage is unavailable/);
+  assert.equal(nativeCalls, 0, 'a combined read and write request never reaches Frost');
   settings = { siteTimeZone: 'Invalid/Zone' };
   const invalidClock = await chatTurn('What time is it?');
   assert.equal(invalidClock.statusCode, 503);
   assert.equal(invalidClock.body.error, 'The fast response is unavailable.');
-  assert.equal(nativeCalls, 1, 'invalid clock settings do not dispatch a native turn');
+  assert.equal(nativeCalls, 0, 'invalid clock settings do not dispatch a native turn');
   console.log('turn-router: PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });

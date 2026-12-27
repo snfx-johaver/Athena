@@ -4462,10 +4462,11 @@ async function httpTurnFixture(options = {}) {
     const weatherCache = createWeatherSourceCache({
       sourceKey: () => 'fixture', load: () => weatherPending, logger,
     });
+    const weatherFastPath = createWeatherFastPath({ loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
+      ? weatherCache.readWhenReady(signal, onWaiting) : weatherCache.read(), logger });
     const handleFastPath = createFastPathHandler({
-      calendarFastPath,
-      weatherFastPath: createWeatherFastPath({ loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
-        ? weatherCache.readWhenReady(signal, onWaiting) : weatherCache.read(), logger }),
+      readOnlyFastPath: (route, text, options) => (route.reason === 'calendar-read'
+        ? calendarFastPath(text, options) : weatherFastPath(text, options)),
     });
     try {
       const coldCalendar = httpTurnFixture({ prompt: "What's on my calendar tomorrow?", handleFastPath });
@@ -4509,11 +4510,13 @@ async function httpTurnFixture(options = {}) {
     const weatherCache = createWeatherSourceCache({ sourceKey: () => 'fixture', logger,
       load: () => delay('weather', { enabled: true, location: 'Fixture', current: { temperatureC: 20,
         condition: 'Clear', apparentC: 20, humidityPercent: 50, windKmh: 5 } }) });
+    const calendarFastPath = createCalendarFastPath({ sourceKey: () => 'fixture', logger, waitMs: 1500,
+      lookup: () => delay('calendar', { text: 'Tomorrow: 1 event.' }) });
+    const weatherFastPath = createWeatherFastPath({ logger,
+      loadForecast: (signal, { onWaiting }) => weatherCache.readWhenReady(signal, onWaiting) });
     const handleFastPath = createFastPathHandler({
-      calendarFastPath: createCalendarFastPath({ sourceKey: () => 'fixture', logger, waitMs: 1500,
-        lookup: () => delay('calendar', { text: 'Tomorrow: 1 event.' }) }),
-      weatherFastPath: createWeatherFastPath({ logger,
-        loadForecast: (signal, { onWaiting }) => weatherCache.readWhenReady(signal, onWaiting) }),
+      readOnlyFastPath: (route, text, options) => (route.reason === 'calendar-read'
+        ? calendarFastPath(text, options) : weatherFastPath(text, options)),
     });
     try {
       const cases = [["What's on my calendar tomorrow?", /Tomorrow: 1 event/, 'calendar'],
@@ -5048,12 +5051,14 @@ async function httpTurnFixture(options = {}) {
     let calls = 0;
     let searchCalls = 0;
     let weatherCalls = 0;
+    const weatherFastPath = async text => { weatherCalls++; return text === 'weather now' ? { text: 'Weather unavailable.' } : null; };
     const adapter = createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
       keeperChatContext: require('../lib/keeperChatContext').createKeeperChatContext({
         search: async () => { searchCalls++; return { engine: 'pgvector', retrieval: 'semantic', results: rows }; },
       }),
-      weatherFastPath: async text => { weatherCalls++; return text === 'weather now' ? { text: 'Weather unavailable.' } : null; },
+      weatherFastPath,
+      readOnlyFastPath: (_route, text, options) => weatherFastPath(text, options),
       runConversation: async options => {
         calls++;
         const objective = options.messages.at(-1).content;
@@ -5154,20 +5159,21 @@ async function httpTurnFixture(options = {}) {
     const { createWeatherFastPath } = require('../lib/weather');
     const { createClockFastPath } = require('../lib/frostClock');
     let models = 0;
-    let household = false;
     const householdCalls = [];
+    const weatherFastPath = createWeatherFastPath({
+      loadForecast: async () => ({ enabled: true, location: 'Home', timezone: 'Europe/Amsterdam',
+        days: [{ date: '2026-10-01', precipitationPercent: 70 }] }),
+      now: () => new Date('2026-09-30T20:00:00Z'), logger: { warn() {} },
+    });
     const adapter = createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
       householdFastPath: async text => {
         householdCalls.push(text);
-        return household && text === 'Gaat het morgen regenen?'
-          ? { text: 'Household', kind: 'test', action: 'read', ms: 0 } : null;
+        return null;
       },
-      weatherFastPath: createWeatherFastPath({
-        loadForecast: async () => ({ enabled: true, location: 'Home', timezone: 'Europe/Amsterdam',
-          days: [{ date: '2026-10-01', precipitationPercent: 70 }] }),
-        now: () => new Date('2026-09-30T20:00:00Z'), logger: { warn() {} },
-      }),
+      weatherFastPath,
+      readOnlyFastPath: (route, text, options) => route.reason === 'weather'
+        ? weatherFastPath(text, options) : null,
       clockFastPath: createClockFastPath({
         settings: () => ({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' }),
         now: () => new Date('2026-09-30T22:00:00Z'),
@@ -5201,21 +5207,20 @@ async function httpTurnFixture(options = {}) {
       /70%/);
     assert.strictEqual((await adapter.startNativeTurn({ ...voice, objective: 'Hoe laat is het?' })).answerSource,
       'clock-fast-path');
-    household = true;
-    assert.strictEqual((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, 'Household');
+    assert.match((await adapter.startNativeTurn({ ...task, objective: 'Gaat het morgen regenen?' })).text, /70%/);
     assert.strictEqual(models, 0);
     const householdCallsBeforeCalendar = householdCalls.length;
     for (const objective of ["What's on my calendar tomorrow?", 'Wat staat er morgen in mijn agenda?']) {
       const response = (await adapter.startNativeTurn({ ...task, objective })).text;
-      assert.match(response, objective.startsWith('Wat ') ? /Het native antwoord/ : /The native test response/);
+      assert.match(response, objective.startsWith('Wat ') ? /uitleesstap.*niet beschikbaar/ : /read stage is unavailable/);
     }
     assert.strictEqual(householdCalls.length, householdCallsBeforeCalendar,
-      'calendar reads bypass the household integration and enter Frost Mind');
-    assert.strictEqual(models, 2);
+      'calendar reads bypass the household integration');
+    assert.strictEqual(models, 0);
     const write = 'Add a meeting to my calendar tomorrow';
     assert.match((await adapter.startNativeTurn({ ...task, objective: write })).text, /The native test response/);
-    assert.strictEqual(householdCalls.at(-1), write, 'calendar writes retain the existing fast-path check');
-    assert.strictEqual(models, 3);
+    assert.equal(householdCalls.length, 0, 'calendar writes do not reach the read-only integration');
+    assert.strictEqual(models, 1);
   });
 
   await check('Keeper retrieval exceeding the overall deadline answers I don\'t know without a model turn', async () => {

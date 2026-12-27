@@ -372,7 +372,7 @@ const {
   responseLanguageUnavailable,
   validateResponseLanguage,
 } = require('./lib/responseLanguage');
-const { createCalendarFastPath, createNativeCalendarLookup, createHouseholdFastPath, validateHouseholdSetting, parseIntent } = require('./lib/householdFastPath');
+const { validateHouseholdSetting } = require('./lib/householdFastPath');
 const { unifiRouteDecision, runUnifiTurn } = require('./lib/unifiOpenclaw');
 const { createAgentFabric } = require('./lib/agentFabric');
 const { createAgentRouter, createNativeTaskRouter } = require('./lib/agentRouter');
@@ -491,29 +491,6 @@ const nativeConversations = createNativeConversations({
     scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native conversations',
   }),
 });
-const resolveHouseholdMcp = () => resolveHomeAssistantTelemetryConfig({
-  settings: normalizeSettingsStore(readJSON('settings.json')).settings,
-  env: process.env, decrypt, resolveMcpServers,
-});
-const householdFastPath = createHouseholdFastPath({
-  resolveMcp: resolveHouseholdMcp,
-  listTools: (...args) => listMcpToolsCached(...args),
-  callTool: (...args) => callMcpTool(...args),
-  areaAliases: () => readJSON('settings.json')?.householdAreaAliases,
-  deviceAliases: () => readJSON('settings.json')?.householdDeviceAliases,
-  temperatureEntities: () => readJSON('settings.json')?.householdTemperatureEntities,
-});
-const calendarFastPath = createCalendarFastPath({
-  lookup: createNativeCalendarLookup({
-    enabled: () => frostEnabledWidgetIds().includes('calendar'),
-    connect: () => connectGateway({
-      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena calendar',
-    }),
-  }),
-  sourceKey: () => JSON.stringify([getGatewayEnv(), frostEnabledWidgetIds().includes('calendar')]),
-  waitMs: 1500, logger,
-});
 const weatherSourceCache = createWeatherSourceCache({
   sourceKey: () => {
     const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
@@ -528,8 +505,30 @@ const weatherFastPath = createWeatherFastPath({
     ? weatherSourceCache.readWhenReady(signal, onWaiting) : weatherSourceCache.read(),
   timeoutMs: 9000, logger,
 });
+const readOnlyFastPath = require('./lib/frostReadOnly').createFrostReadOnly({
+  accounts: () => communicationAccounts,
+  settings: () => readJSON('settings.json'),
+  homeConfig: () => {
+    const stored = readJSON('settings.json');
+    const config = normalizeSettingsStore(stored).settings;
+    return { url: config.frostWidgets?.homeAssistantUrl || config.integrations?.homeAssistantUrl
+        || process.env.HOME_ASSISTANT_URL || '',
+    token: process.env.HOME_ASSISTANT_TOKEN || '', mapping: config.frostWidgets?.homeAssistantMapping || {},
+    temperatureEntities: stored?.householdTemperatureEntities };
+  },
+  weatherFastPath,
+  phrase: require('./lib/frostReadOnly').createReadPhraser({
+    connection: () => {
+      const integrations = normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {};
+      return { baseUrl: applicationEndpoint(integrations), apiKey: applicationKey(integrations) };
+    },
+    model: () => configuredModel('local',
+      normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {}),
+  }),
+  logger,
+});
 const clockFastPath = createClockFastPath({ settings: () => readJSON('settings.json') });
-const handleFastPath = createFastPathHandler({ calendarFastPath, weatherFastPath, clockFastPath, householdFastPath });
+const handleFastPath = createFastPathHandler({ clockFastPath, readOnlyFastPath });
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   backgroundTasksEnabled: () => isBackgroundTasksEnabled(readJSON('settings.json'), process.env),
@@ -556,9 +555,8 @@ const agentFabricService = createAgentFabric({
     nativeAgentAdmission: createNativeAgentAdmission({
       dataDir: DATA_DIR, clientVersion: pkg.version, env: process.env,
     }),
-    householdFastPath,
-    calendarFastPath,
     weatherFastPath,
+    readOnlyFastPath,
     clockFastPath,
     keeperChatContext: query => keeperChatContext
       ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
@@ -10869,10 +10867,6 @@ initData().then(async () => {
                 ? fastReply.cacheStatus : 'unknown',
             }));
           }
-          const homeIntent = !turn.recoveringTextTask && !turn.taskId && !fastReply?.text ? parseIntent(text) : null;
-          if (homeIntent?.kind !== 'calendar' && homeIntent?.action === 'state') {
-            fastReply = await householdFastPath(text, { signal: turn.signal, language: responseLanguage, readOnly: true });
-          }
           const routedAgentId = fastReply?.text ? 'fast-path' : 'frost';
           console.log('[Frost] realtime turn route', JSON.stringify({
             route: fastReply?.text ? 'fast-path' : turnRoute.route,
@@ -10883,8 +10877,7 @@ initData().then(async () => {
             clock: 'server', unit: 'ms', appVersion: pkg.version, turn: routeTimingTurnId,
             event: 'turn_route_stage', ingress: 'talk',
             requestToRouteMs: Math.max(0, Date.now() - routeTimingStartedAt),
-            category: homeIntent?.action === 'state' && fastReply?.text ? 'home-state'
-              : turnRoute.reason === 'calendar-read' ? 'calendar'
+            category: turnRoute.reason === 'calendar-read' ? 'calendar'
               : turnRoute.reason === 'clock' ? 'clock'
               : turnRoute.reason === 'weather' ? 'weather'
               : turnRoute.reason === 'keeper-recall' ? 'keeper'

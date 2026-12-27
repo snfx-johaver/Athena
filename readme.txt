@@ -1805,6 +1805,7 @@ snfx-online/
     productModuleDeployment.js Fixed module recipe requests and deployment receipts
     marketData.js             Bounded cached market quotes with timestamps and explicit failures
     frostClock.js             Authoritative per-request time context and exact clock answers
+    frostReadOnly.js          Fixed read-only source requests and tool-free local phrasing
     weather.js                Bounded Open-Meteo forecast lookup and Frost weather settings
     linkedinFormatter.js      LinkedIn post formatting
     linkedInUrl.js            One LinkedIn URL rule for all three writers + URN->URL
