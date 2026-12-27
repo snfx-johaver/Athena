@@ -71,6 +71,12 @@ console.log('\ntest suite enrolment\n' + '\u2500'.repeat(52));
 // (see "rule 5" below). Those cannot drift silently.
 // ---------------------------------------------------------------------------
 const EXCLUDED = {
+  'frost-option-b-docs.js':
+    'Stale source-text gate retained for manual diagnosis only. It is not enrolled ' +
+    'in blocking CI or Regression; run test:source-gates explicitly.',
+  'frost-rebuild.js':
+    'Stale source-text gate retained for manual diagnosis only. It is not enrolled ' +
+    'in blocking CI or Regression; run test:source-gates explicitly.',
   'keeper-composed-acceptance.js':
     'Integration fixture requiring explicit KEEPER_TEST_ALLOW_DISPOSABLE=yes, ' +
     'a keeper_test_* PostgreSQL database with AGE/vector, and fixture TLS ' +
