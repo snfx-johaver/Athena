@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.145.3](https://github.com/snfx-johaver/Athena/compare/v5.145.2...v5.145.3) (2026-12-27)
+
+
+### Documentation
+
+* **agents:** owner decisions 27-12-2026, lean mode. ([46b87a6](https://github.com/snfx-johaver/Athena/commit/46b87a651501a66d6ecdf1d58ce3f26e3da61430))
+
 ## [5.145.2](https://github.com/snfx-johaver/Athena/compare/v5.145.1...v5.145.2) (2026-12-27)
 
 
