@@ -136,8 +136,9 @@ async function main() {
     fetch: async () => ({ ok: true, json: async () => ({ trace: { steps: [], status: 'available' } }) }),
   });
   failed.updateLive({ id: 2, metadata: { code: 'tool_failed', tool: 'read' } });
-  assert.equal(failed.open, true, 'tool failures expand activity');
+  assert.equal(Boolean(failed.open), false, 'tool failures do not expand activity');
   failed.finishLive('failed');
+  assert.equal(Boolean(failed.open), false, 'failed outcomes do not expand activity');
   assert.equal(failed.children[0].textContent, 'OpenClaw activity · failed');
   await tick();
   delete global.window;

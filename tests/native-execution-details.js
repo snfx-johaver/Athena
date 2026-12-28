@@ -125,7 +125,7 @@ async function main() {
     return { ok: true, json: async () => ({ trace }) };
   } };
   const details = append(node, metadata, options);
-  assert.equal(details.open, undefined, 'Details start collapsed');
+  assert.equal(Boolean(details.open), false, 'Details start collapsed');
   assert.equal(requests, 0, 'Rendering/reloading a reply cannot delay it with a history read');
   append(node, metadata, options);
   assert.equal(node.children.length, 1);
@@ -160,6 +160,13 @@ async function main() {
   });
   const progress = (id, code, runtimeRunId = runId) => ({ id, safe_summary: 'PRIVATE_REASONING',
     metadata: { code, tool: 'network_read', runtimeRunId } });
+  const failureEvents = append(new Node('div'), { ...metadata, nativeRunId: runId }, {
+    document: doc, live: true,
+  });
+  for (const [index, code] of ['tool_failed', 'tool_unavailable', 'approval_required', 'blocked'].entries()) {
+    failureEvents.updateLive(progress(index + 2, code));
+    assert.equal(Boolean(failureEvents.open), false, `${code} does not expand activity`);
+  }
   live.updateLive(progress(1, 'tool_started', 'foreign-run'));
   live.updateLive({ id: 'invalid', metadata: { code: 'native_milestone', milestone: 'constructor' } });
   assert.equal(live.children[1].children[4].children.length, 0, 'Foreign-run updates are ignored');
@@ -224,6 +231,31 @@ async function main() {
   assert.equal(pending.length, 1, 'Completion during an in-flight read triggers exactly one final history read');
   pending.shift()({ ok: true, json: async () => ({ trace }) });
   await flush();
+
+  const failedTrace = { ...trace, steps: trace.steps.map(step => ({ ...step, status: 'failed' })) };
+  const closePending = [];
+  const closing = append(new Node('div'), metadata, {
+    document: doc, live: true,
+    setTimeout() { throw new Error('Closed activity must not schedule background reads'); },
+    clearTimeout() {},
+    fetch: () => new Promise(resolve => closePending.push(resolve)),
+  });
+  closing.open = true;
+  closing.listeners.toggle();
+  closing.open = false;
+  closing.listeners.toggle();
+  closePending.shift()({ ok: true, json: async () => ({ trace: failedTrace }) });
+  await flush();
+  assert.equal(Boolean(closing.open), false,
+    'A failed trace resolving after the owner closes activity does not reopen it');
+
+  const failedOutcome = append(new Node('div'), metadata, { document: doc, live: true });
+  failedOutcome.finishLive('failed');
+  assert.equal(Boolean(failedOutcome.open), false, 'A failed final outcome stays collapsed');
+  const manualFailure = append(new Node('div'), metadata, { document: doc, live: true });
+  manualFailure.open = true;
+  manualFailure.finishLive('failed');
+  assert.equal(manualFailure.open, true, 'A manually expanded panel stays open after failure');
 
   let time = 0;
   let activityReads = 0;
