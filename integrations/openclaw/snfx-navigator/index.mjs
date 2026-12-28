@@ -24,7 +24,7 @@ export default definePluginEntry({
       if (response?.ok !== true) throw new Error('native-navigator-session-unavailable');
       return response.payload;
     };
-    async function run(input, identity, signal, assertCurrent, describeSession) {
+    async function run(input, identity, signal, assertCurrent, describeSession, verifyBinding) {
       assertCurrent();
       const values = setup.read();
       const provider = providers.createGoogleProvider({
@@ -48,17 +48,25 @@ export default definePluginEntry({
         }
       }
       await checkSession();
-      const engine = journeys.createJourneyEngine({ provider, ...store.bind({ agentId, sessionKey, sessionId }),
+      const boundStore = store.bind({ agentId, sessionKey, sessionId });
+      const engine = journeys.createJourneyEngine({ provider, ...boundStore,
+        ...(verifyBinding ? { async write(...args) { await verifyBinding(); return boundStore.write(...args); } } : {}),
         symbolicPlaces: config.symbolicPlaces || {}, savedPlaces: values.savedPlaces });
       const result = await engine.execute(input, { sessionId, sessionKey, signal, assertCurrent, requireRevision: true });
       await checkSession();
+      if (verifyBinding) await verifyBinding();
       assertCurrent();
       if (setup.status().revision !== setup.status(values).revision) throw new Error('navigator-settings-conflict');
       return result;
     }
-    api.registerTool({ contextVersion: 2, create: context => ({
+    api.registerTool({ contextVersion: 2, create: context => {
+      const prepared = new WeakMap(), finalized = new WeakMap();
+      return ({
       name: 'frost_navigator',
+      catalogMode: 'direct-only',
       description: 'Manipulate the existing Frost Navigator widget and journey in this native conversation. '
+        + 'For route requests open Navigator with presentation_present_widget when available, then plan the journey with this tool; '
+        + 'do not substitute web directions or claim a route without a successful Navigator result. '
         + 'Always snapshot first. For EVERY non-snapshot call, set expectedRevision to the latest snapshot/result state.revision. '
         + 'Use operation calculate-route, never plan_route. On journey-conflict take ONE fresh snapshot and retry once; '
         + 'if it conflicts again, stop and explain the conflict. Never try other UUIDs. '
@@ -112,6 +120,31 @@ export default definePluginEntry({
           } } },
       }, allOf: [{ if: { properties: { operation: { not: { const: 'snapshot' } } } },
         then: { required: ['expectedRevision'] } }] },
+      prepareBeforeToolCallParams(params, { toolCallId, hookContext, signal } = {}) {
+        if (context?.agentId !== 'frost') return params;
+        signal?.throwIfAborted();
+        if (!toolCallId || !context.sessionId || !context.sessionKey
+            || typeof context.assertInvocationCurrent !== 'function'
+            || hookContext?.agentId !== context.agentId || hookContext.sessionKey !== context.sessionKey
+            || hookContext.sessionId !== context.sessionId || !hookContext.runId
+            || context.runId !== undefined && context.runId !== hookContext.runId) {
+          throw new Error('widget-session-invocation-required');
+        }
+        context.assertInvocationCurrent();
+        const value = structuredClone(params);
+        prepared.set(value, { params: JSON.stringify(value), toolCallId, signal, runId: hookContext.runId });
+        return value;
+      },
+      finalizeBeforeToolCallParams(params, original) {
+        if (context?.agentId !== 'frost') return params;
+        const binding = prepared.get(original);
+        prepared.delete(original);
+        if (!binding || JSON.stringify(params) !== binding.params) throw new Error('widget-session-invocation-changed');
+        context.assertInvocationCurrent();
+        const value = structuredClone(params);
+        finalized.set(value, binding);
+        return value;
+      },
       async execute(_id, input, signal) {
         const assertCurrent = () => {
           signal?.throwIfAborted();
@@ -121,7 +154,70 @@ export default definePluginEntry({
         };
         try {
           if (input.currentLocation !== undefined) providers.fail('browser-location-required', 'Select Use my location in Navigator. Tools cannot fabricate browser location consent.');
-          const result = journeys.projectToolReceipt(await run(input, context, signal, assertCurrent));
+          let identity = context, verifyBinding;
+          if (context?.agentId === 'frost') {
+            const binding = finalized.get(input);
+            finalized.delete(input);
+            if (!binding || binding.toolCallId !== _id || JSON.stringify(input) !== binding.params) {
+              throw new Error('widget-session-invocation-required');
+            }
+            const endpoint = String(api.config?.plugins?.entries?.['snfx-board-publisher']?.config?.endpoint
+              || process.env.SNFX_BOARD_INGEST_URL || '').trim();
+            const token = String(process.env.SNFX_FROST_ACTION_TOKEN || '').trim();
+            const source = { agentId: context.agentId, sessionKey: context.sessionKey,
+              sessionId: context.sessionId, runId: binding.runId };
+            const resolveBinding = async () => {
+              assertCurrent();
+              binding.signal?.throwIfAborted();
+              if (!endpoint || token.length < 32) providers.fail('widget-session-unavailable',
+                'The current conversation widget session could not be verified.', 503);
+              let url;
+              try { url = new URL(endpoint); }
+              catch { providers.fail('widget-session-unavailable', 'The current conversation widget session could not be verified.', 503); }
+              if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
+                  || url.search || url.hash || !/\/api\/frost\/boards\/?$/.test(url.pathname)) {
+                providers.fail('widget-session-unavailable', 'The current conversation widget session could not be verified.', 503);
+              }
+              url.pathname = url.pathname.replace(/\/boards\/?$/, '/native-tasks/widget-session');
+              const signals = [signal, binding.signal, AbortSignal.timeout(10000)].filter(Boolean);
+              let response;
+              try {
+                response = await fetch(url, { method: 'POST', redirect: 'error',
+                  headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+                  body: JSON.stringify(source), signal: AbortSignal.any(signals) });
+              } catch (error) {
+                assertCurrent();
+                binding.signal?.throwIfAborted();
+                api.logger.warn('Widget session binding transport failed: ' + (error.code || 'unavailable'));
+                providers.fail('widget-session-unavailable', 'The current conversation widget session could not be verified.', 503);
+              }
+              assertCurrent();
+              binding.signal?.throwIfAborted();
+              if (!response.ok) providers.fail('widget-session-unavailable',
+                'The current conversation widget session could not be verified.', 409);
+              let value;
+              try { value = await response.json(); }
+              catch { providers.fail('widget-session-unavailable', 'The current conversation widget session could not be verified.', 502); }
+              assertCurrent();
+              binding.signal?.throwIfAborted();
+              if (value?.version !== 1 || value.identity?.agentId !== 'frost'
+                  || typeof value.identity.sessionKey !== 'string'
+                  || !value.identity.sessionKey.startsWith('agent:frost:')
+                  || typeof value.identity.sessionId !== 'string' || !value.identity.sessionId) {
+                providers.fail('widget-session-unavailable', 'The current conversation widget session could not be verified.', 502);
+              }
+              return value.identity;
+            };
+            identity = await resolveBinding();
+            verifyBinding = async () => {
+              const current = await resolveBinding();
+              if (current.agentId !== identity.agentId || current.sessionKey !== identity.sessionKey
+                  || current.sessionId !== identity.sessionId) {
+                providers.fail('widget-session-unavailable', 'The current conversation widget session changed.', 409);
+              }
+            };
+          }
+          const result = journeys.projectToolReceipt(await run(input, identity, signal, assertCurrent, undefined, verifyBinding));
           return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
         } catch (error) {
           if (!(error instanceof providers.NavigatorError)) throw error;
@@ -131,7 +227,8 @@ export default definePluginEntry({
           return { isError: true, structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
         }
       },
-    }) }, { optional: true, names: ['frost_navigator'] });
+    });
+    } }, { optional: true, names: ['frost_navigator'] });
     api.registerGatewayMethod('snfx.navigator.mapConfiguration', async options => {
       const { params, client, signal, hasCurrentClientAuthority, respond } = options;
       const assertCurrent = () => {

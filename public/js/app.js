@@ -12939,17 +12939,16 @@
           toolTimers.clear();
         }
         var nativeVoiceSpokenText = '';
-        var nativeTerminalBody = null;
         var nativeVoiceRender = null;
         var nativeSpeech = nativeTurn && !recoveredTask && !backgroundMode && window.Frost?.voiceController?.createNativeSpeech
           && (surface === 'voice' || window.Frost.voiceController.outputMuted !== true)
           ? window.Frost.voiceController.createNativeSpeech({
             voiceInput: surface === 'voice', timing: voiceTiming,
             onReveal: function(chunk) {
-              if (!nativeSpeech || !ownsConversation() || turn.interrupted || turn.generation !== clientTurnGeneration) return;
+              if (!nativeSpeech || nativeTaskFinished || !ownsConversation()
+                  || turn.interrupted || turn.generation !== clientTurnGeneration) return;
               nativeVoiceSpokenText += chunk;
-              if (nativeTerminalBody) nativeTerminalBody.textContent = nativeVoiceSpokenText;
-              else if (nativeVoiceRender) nativeVoiceRender();
+              if (nativeVoiceRender) nativeVoiceRender();
             },
           }) : null;
         var settleVoiceTask;
@@ -12966,12 +12965,6 @@
           playback = playback.catch(function(error) {
             console.error('[Frost] Native speech failed:', error);
             window.Frost.voiceController.onError('Voice response could not be played. Read the answer in chat.');
-          });
-          playback = playback.then(function() {
-            if (nativeTerminalBody && result?.status === 'completed' && ownsConversation()
-                && !turn.interrupted && turn.generation === clientTurnGeneration) {
-              nativeTerminalBody.innerHTML = formatMarkdown(result.result_summary || 'No reply was returned.', 'assistant');
-            }
           });
           if (!settleVoiceTask) return;
           var settle = settleVoiceTask;
@@ -13508,6 +13501,7 @@
             taskMessage.appendChild(cancelControl);
           }
           var nativeAnswerText = '';
+          var nativeHoldingText = '';
           var nativeAnswerPreview = null;
           var nativeAnswerLastSequence = -1;
           var nativeAnswerStreamGap = false;
@@ -13515,7 +13509,8 @@
           var nativeAnswerSpeechReady = false;
           var nativeModelDeltaObserved = false;
           function renderNativeAnswerPreview() {
-            var visibleText = nativeSpeech ? nativeVoiceSpokenText : nativeAnswerText;
+            var visibleText = nativeSpeech ? nativeVoiceSpokenText || nativeHoldingText
+              : nativeAnswerText || nativeHoldingText;
             if (!visibleText && !nativeAnswerTruncated) return;
             if (!nativeAnswerPreview) {
               nativeAnswerPreview = document.createElement('div');
@@ -13529,6 +13524,7 @@
           nativeVoiceRender = renderNativeAnswerPreview;
           function clearNativeAnswerPreview(disableStream) {
             nativeAnswerText = '';
+            nativeHoldingText = '';
             nativeAnswerPreview = null;
             nativeAnswerLastSequence = -1;
             nativeAnswerTruncated = false;
@@ -13557,6 +13553,12 @@
               nativeModelDeltaObserved = true;
               nativeSpeech?.modelDelta?.(metadata.correlationId);
             }
+            if (metadata.holding === true) {
+              nativeHoldingText = metadata.text;
+              renderNativeAnswerPreview();
+              return;
+            }
+            nativeHoldingText = '';
             if (metadata.replace) {
               nativeAnswerSpeechReady = true;
               nativeAnswerText = metadata.text.slice(0, 32000);
@@ -13925,8 +13927,7 @@
                 if (presentation && presentation.taskId === task.id
                     && presentation.runId === task.repository_context?.nativeAgent?.runId
                     && presentation.requestId === task.correlation_id) {
-                  window.dispatchEvent(new CustomEvent('frost:native-presentation', { detail:
-                    presentation.type === 'widget.present' ? presentation : {
+                  window.dispatchEvent(new CustomEvent('frost:native-presentation', { detail: {
                       presentation: presentation,
                       isCurrent: function() {
                         return !turn.interrupted && ownsConversation() && turn.generation === clientTurnGeneration;
@@ -14033,13 +14034,7 @@
                   : '**' + agentLabel + ' ' + latest.status + '**'
                     + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
-                if (nativeTurn && nativeSpeech && latest.status === 'completed') {
-                  nativeTerminalBody = document.createElement('div');
-                  nativeTerminalBody.textContent = nativeVoiceSpokenText;
-                  taskMessage.replaceChildren(nativeTerminalBody);
-                } else {
-                  taskMessage.innerHTML = formatMarkdown(body, 'assistant');
-                }
+                taskMessage.innerHTML = formatMarkdown(body, 'assistant');
                 var templateReply = ['greeting-template-v1', 'clock-fast-path', 'weather-fast-path']
                   .includes(latest.repository_context?.answerSource);
                 if (nativeTurn && !templateReply) {

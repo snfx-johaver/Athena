@@ -2836,17 +2836,16 @@ async function setupVoice() {
       return { label, temporary: false };
     }
     async function applyNativeWidgetAction(action, isCurrent) {
+      if (typeof isCurrent !== 'function' || !isCurrent()) throw new Error('Widget conversation is no longer current');
       if (action.type === 'widget.present') {
         const result = presentWidgetAction(action);
         if (action.calendar) {
-          if (typeof isCurrent !== 'function' || !isCurrent()) throw new Error('Calendar conversation is no longer current');
           setWidgetMinimized(calendarWidget.element, false);
           calendarWidget.start();
           if (!calendarWidget.command(action.calendar)?.handled) throw new Error('Calendar display command is unavailable');
         }
         return result;
       }
-      if (typeof isCurrent !== 'function' || !isCurrent()) throw new Error('Widget conversation is no longer current');
       const id = activityWidgetId(action.widgetId, nativeActivityEnabled);
       const panel = widgetRegistry.get(id);
       if (!panel || panel.dataset.widgetReady === 'false') throw new Error(`Widget is unavailable: ${id}`);
@@ -5742,12 +5741,20 @@ async function setupVoice() {
       if (wakeTrace.runId) {
         console.info('[WAKE] open', JSON.stringify(wakeTrace));
       }
+      const fetchJson = (url, timeout = 4500) => sharedFetchWithDeadline(async (requestUrl, options) => {
+        const response = await fetch(requestUrl, options);
+        return { ok: response.ok, data: response.ok ? await response.json() : null };
+      }, url, { cache: 'no-store', credentials: 'same-origin' }, timeout);
+      const params = new URLSearchParams({ profile: profileId || '', hour: String(new Date().getHours()), mode: 'briefing' });
+      if (wakeTrace.runId) params.set('wakeRunId', wakeTrace.runId);
+      const greeting = await fetchJson('/api/instance/voice/greeting?' + params, 25000);
+      if (!greeting.ok || typeof greeting.data?.greeting !== 'string'
+        || !Array.isArray(greeting.data.items) || !greeting.data.items.every(item => typeof item === 'string')) {
+        throw new Error('Configured wake reply could not be loaded');
+      }
+      if (!current() || !greeting.data.greeting) return '';
       let items = [];
       try {
-        const fetchJson = (url, timeout = 4500) => sharedFetchWithDeadline(async (requestUrl, options) => {
-          const response = await fetch(requestUrl, options);
-          return { ok: response.ok, data: response.ok ? await response.json() : null };
-        }, url, { cache: 'no-store', credentials: 'same-origin' }, timeout);
         const response = await fetchJson('/api/instance/voice/communication-briefing', 25000);
         if (!response.ok || response.data?.source !== 'athena-wake-communication'
             || !Array.isArray(response.data.items) || !response.data.items.every(item => typeof item === 'string')) {
@@ -5757,7 +5764,9 @@ async function setupVoice() {
       } catch (error) {
         console.warn('[Frost] Communication wake brief unavailable:', error.message);
       }
-      const result = window.FrostWakeProfiles.composeHumanWakeBrief(window.FrostPersona?.userName() || '', items);
+      const intro = [greeting.data.greeting, greeting.data.warning].filter(Boolean).join(' ');
+      const result = window.FrostWakeProfiles.assembleWakeBrief(intro, greeting.data.items, items);
+      result.text = window.FrostWakeProfiles.normalizeWakeSpeech(result.text);
       if (wakeTrace.runId) console.info('[WAKE] assembled', JSON.stringify({ ...wakeTrace, itemCount: result.itemCount }));
       if (!current()) return '';
       if (result.text && panel) appendMessageToChat(panel, 'assistant', result.text);

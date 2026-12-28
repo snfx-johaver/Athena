@@ -274,7 +274,7 @@ async function fastPathCases() {
     "What’s the weather?", 'Wat voor weer is het vandaag?', 'Hoe is het weer nu?']) {
     const answer = (await run(phrase)).text;
     assert.ok(answer.includes('14 °C'), phrase);
-    assert.match(answer, /Source: https:\/\/open-meteo\.com\//, phrase);
+    assert.doesNotMatch(answer, /Source:|open-meteo/i, phrase);
   }
   assert.equal(await run('What is the weather in Tokyo?'), null);
   for (const phrase of ['Gaat het morgen regenen?', 'Will it rain tomorrow?', 'Is it going to rain tomorrow?']) {
@@ -287,7 +287,7 @@ async function fastPathCases() {
     const answer = (await run(phrase)).text;
     assert.match(answer, /9.*15 °C/, phrase);
     assert.match(answer, /30%/, phrase);
-    assert.match(answer, /Source: https:\/\/open-meteo\.com\//, phrase);
+    assert.doesNotMatch(answer, /Source:|open-meteo/i, phrase);
   }
   for (const phrase of ['Hoe is het weer buiten vandaag?', 'Hoeveel graden is het buiten nu?',
     'What is the wind now?', 'Is it raining now?']) {

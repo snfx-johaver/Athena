@@ -45,7 +45,7 @@
         "task.route": { "capability": "task.update", "approval": "prepare" },
         "result.summarize": { "capability": "draft.create", "approval": "observe" }
       },
-      "tools": { "openclaw": ["sessions_spawn", "sessions_list", "sessions_history", "sessions_send", "subagents", "ask_user", "keeper_semantic_search", "web_search", "weather", "time", "hearth_assist", "homeassistant__ha_get_state", "presentation_catalog", "presentation_present_widget", "pulse_boards_refresh", "browser"] },
+      "tools": { "openclaw": ["sessions_spawn", "sessions_list", "sessions_history", "sessions_send", "subagents", "ask_user", "keeper_semantic_search", "web_search", "weather", "time", "hearth_assist", "homeassistant__ha_get_state", "presentation_catalog", "presentation_present_widget", "frost_navigator", "pulse_boards_refresh", "browser"] },
       "skills": { "openclaw": ["execution-contract"] },
       "handoffs": [
         { "to": "grid", "when": "infrastructure, security or Frost quality" },

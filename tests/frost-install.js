@@ -56,7 +56,7 @@ try {
   });
   const experienced = configureFrostExperiences(config);
   for (const id of Object.keys(config.agents.entries)) {
-    const expected = AGENT_CONTRACTS[id].tools.openclaw;
+    const expected = [...new Set([...AGENT_CONTRACTS[id].tools.openclaw, 'skill_workshop'])];
     assert.deepEqual(config.agents.entries[id].tools.allow, expected, id);
     assert.deepEqual(experienced.agents.entries[id].tools.allow, expected, id);
   }
@@ -76,6 +76,7 @@ try {
   assert.deepEqual(config.agents.entries.frost.tools.fs, { workspaceOnly: true });
   assert(config.agents.entries.frost.tools.allow.includes('homeassistant__ha_get_state'));
   assert(config.agents.entries.frost.tools.allow.includes('presentation_present_widget'));
+  assert(config.agents.entries.frost.tools.allow.includes('frost_navigator'));
   assert(config.agents.entries.nexus.tools.allow.includes('frost_call'));
   assert(config.agents.entries.nexus.tools.allow.includes('nexus_call'));
   assert(config.agents.entries.nexus.tools.allow.includes('nexus_messaging_send'));
@@ -101,8 +102,9 @@ try {
   assert.equal(config.skills?.workshop, undefined, 'fresh installs do not use the retired Workshop key');
   assert.equal(config.meta.migrations.skillWorkshopPlugin, true, 'stock runtime must apply the plugin policy');
   assert.deepEqual(config.plugins.entries['skill-workshop'], {
-    enabled: false, config: { autonomous: { mode: 'off' } },
-  }, 'fresh installs disable Workshop until explicitly enabled');
+    enabled: true,
+    config: { autonomous: { mode: 'auto', channelNotices: true } },
+  }, 'fresh installs enable Workshop with ATHENA channel notices');
   const optInRoot = path.join(temp, 'fresh-workshop-opt-in');
   process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED = 'true';
   try {
@@ -112,7 +114,7 @@ try {
   }
   const optIn = json(path.join(optInRoot, 'native', 'state', 'openclaw.json'));
   assert.deepEqual(optIn.plugins.entries['skill-workshop'], {
-    enabled: true, config: { autonomous: { mode: 'auto' } },
+    enabled: true, config: { autonomous: { mode: 'auto', channelNotices: true } },
   });
   assert(optIn.agents.entries.frost.tools.allow.includes('skill_workshop'));
   assert.deepEqual(config.plugins.allow, ['browser', 'snfx-board-publisher', 'skill-workshop']);
@@ -293,12 +295,11 @@ End: confirm, say goodbye, report what was agreed & what's open.
   assert(!fs.existsSync(missingModel), 'invalid prerequisites fail before creating deployment state');
   for (const [name, frostModel] of [
     ['retired-voice-provider', 'llama-voice/qwen3.8-27b'],
-    ['retired-4b-model', 'llama/qwen3-4b-instruct-2507'],
   ]) {
     const rejectedRoot = path.join(temp, name);
     assert.throws(() => generateInstall({
       root: rejectedRoot, source: true, withFrost: true, frostModel,
-    }), /retired 4B voice model or provider/);
+    }), /retired voice provider/);
     assert(!fs.existsSync(rejectedRoot), `${frostModel} is rejected before install state is created`);
   }
   assert.throws(() => generateInstall({ root: path.join(repository, 'private-install-control'), source: true,

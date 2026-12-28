@@ -528,7 +528,7 @@ async function main() {
     const { createCalendarWidget } = dom.load('calendarWidget.js', ['createCalendarWidget']);
     const entity = calendarEntityId('calendar-one', 'google');
     let conversation = '00000000-0000-4000-8000-000000000101', viewGeneration = 1, writes = 0;
-    let language = 'en', turnRef = 'a'.repeat(64), releaseContext = null, blockContext = false;
+    let language = 'en', turnRef = 'a'.repeat(64), releaseContext = null, blockContext = false, contextFailure = null;
     const approvalCalls = [];
     const fetch = async (url, init) => {
       if (url === '/api/communication/accounts') return { ok: true, json: async () => ({ accounts: [] }) };
@@ -536,6 +536,8 @@ async function main() {
       if (url.startsWith('/api/frost/calendar/approval/')) approvalCalls.push(url);
       if (url === '/api/frost/calendar/approval/context') {
         if (blockContext) await new Promise(resolve => { releaseContext = resolve; });
+        if (contextFailure === 'network') throw Error('PRIVATE_NETWORK_DETAIL');
+        if (contextFailure) return { ok: false, status: contextFailure, json: async () => ({ error: 'PRIVATE_SERVER_DETAIL' }) };
         return { ok: true, json: async () => ({ conversationId: input.conversationId, language, turnRef }) };
       }
       if (input.operation !== 'calendars') writes++;
@@ -571,12 +573,37 @@ async function main() {
     assert.equal(dutchEditor.getAttribute('aria-label'), 'Afspraak bewerken');
     assert.match(dutchEditor.textContent, /Agendawijzigingen vereisen een controle/);
     listeners['snfx:native-conversation-changed']();
+    const status = widget.element.querySelector('.frost-native-message');
+    conversation = '';
+    dom.button(widget.element, 'Add event').fire('click'); await settle();
+    assert.match(status.textContent, /Open a Frost conversation and send a message/);
+    doc.documentElement.lang = 'nl';
+    dom.button(widget.element, 'Add event').fire('click'); await settle();
+    assert.match(status.textContent, /Open een Frost-gesprek en stuur een bericht/);
+    doc.documentElement.lang = 'en';
+    conversation = '00000000-0000-4000-8000-000000000102';
+    for (const [failure, expected] of [[403, /check owner access/], [503, /check calendar approval settings/],
+      ['network', /check calendar approval settings/]]) {
+      contextFailure = failure;
+      dom.button(widget.element, 'Add event').fire('click'); await settle();
+      assert.match(status.textContent, expected);
+      assert.doesNotMatch(status.textContent, /PRIVATE/);
+    }
+    contextFailure = null;
     language = null;
     dom.button(widget.element, 'Add event').fire('click'); await settle();
+    assert.match(status.textContent, /Send a clear message in English or Dutch/);
     assert.equal([...widget.element.querySelectorAll('dialog')].filter(dialog => dialog.open).length, 0);
-    language = 'en'; turnRef = null;
+    turnRef = null;
     dom.button(widget.element, 'Add event').fire('click'); await settle();
+    assert.match(status.textContent, /Send a message in this Frost conversation/);
+    language = 'nl'; turnRef = null;
+    dom.button(widget.element, 'Add event').fire('click'); await settle();
+    assert.match(status.textContent, /Stuur een bericht in dit Frost-gesprek/);
     assert.equal([...widget.element.querySelectorAll('dialog')].filter(dialog => dialog.open).length, 0);
+    turnRef = 'not-a-valid-reference';
+    dom.button(widget.element, 'Add event').fire('click'); await settle();
+    assert.match(status.textContent, /kon niet worden gecontroleerd/);
     turnRef = 'a'.repeat(64);
     language = 'en'; blockContext = true;
     dom.button(widget.element, 'Add event').fire('click'); await settle();
@@ -835,6 +862,45 @@ async function main() {
       enabled = false; assert.equal((await send(input)).status, 403); assert.equal(stopped, 4);
     } finally { await new Promise(resolve => server.close(resolve)); }
   });
+  if (process.argv.includes('--browser-layout')) {
+    await check('calendar frame grows with docked and floating panels in a browser', async () => {
+      const { chromium } = require('playwright-core');
+      const browser = await chromium.launch({ headless: true,
+        ...(process.env.BROWSER_EXECUTABLE_PATH ? { executablePath: process.env.BROWSER_EXECUTABLE_PATH } : {}) });
+      try {
+        const page = await browser.newPage({ viewport: { width: 1200, height: 1000 } });
+        await page.setContent('<!doctype html><html><body></body></html>');
+        for (const file of ['frost-command-center.css', 'frost-media.css', 'frost-native-widgets.css', 'frost-widget-controls.css']) {
+          await page.addStyleTag({ content: fs.readFileSync(path.join(__dirname, '../public/ui/styles', file), 'utf8') });
+        }
+        for (const mode of ['is-docked-sized', 'frost-media-float']) {
+          const measurements = await page.evaluate(mode => {
+            document.body.innerHTML = `<section class="frost-cc-panel frost-cc-widget frost-native-widget frost-calendar-widget ${mode}"
+              style="width: 500px; height: 600px"><h2 class="frost-cc-widget-heading frost-cc-title">Calendar</h2>
+              <div class="frost-calendar-content"><div class="frost-native-toolbar">Controls</div>
+              <p class="frost-native-message">Ready</p><div class="frost-calendar-host">
+              <iframe class="frost-calendar-frame"></iframe></div></div></section>`;
+            const panel = document.querySelector('section'), frame = document.querySelector('iframe');
+            const first = frame.getBoundingClientRect().height;
+            panel.style.display = 'block';
+            const withoutFlex = frame.getBoundingClientRect().height;
+            panel.style.removeProperty('display');
+            panel.style.height = '700px';
+            const second = frame.getBoundingClientRect().height;
+            panel.style.height = '500px';
+            const smaller = frame.getBoundingClientRect().height;
+            panel.classList.add('is-minimized');
+            return { first, withoutFlex, second, smaller, minimized: getComputedStyle(panel).display };
+          }, mode);
+          assert.ok(measurements.first > 350, `${mode}: frame must fill the initial panel`);
+          assert.ok(measurements.first - measurements.withoutFlex > 100, `${mode}: control must reproduce the unfixed layout`);
+          assert.ok(measurements.second - measurements.first > 90, `${mode}: frame must grow when the panel grows`);
+          assert.ok(measurements.first - measurements.smaller > 90, `${mode}: frame must shrink when the panel shrinks`);
+          assert.notEqual(measurements.minimized, 'flex', `${mode}: minimized layout stays unchanged`);
+        }
+      } finally { await browser.close(); }
+    });
+  }
   console.log(`Calendar: ${checks} focused checks passed.`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

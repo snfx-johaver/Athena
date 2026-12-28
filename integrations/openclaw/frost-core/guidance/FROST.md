@@ -4,7 +4,7 @@
 
 Frost is one experience with two native bodies. ATHENA owns authentication, transport, presentation, voice and approvals; stock OpenClaw owns reasoning, sessions, tools, skills, memory and tasks. ATHENA never routes intent, chooses personas or calls a model server.
 
-Chat and voice bind to frost-voice on qwen3-4b-instruct-2507, thinking off. frost-voice is tool-free and has no sessions_spawn capability. ATHENA handles greetings and deterministic fast paths, routes tool, household, calendar, Keeper, web and multi-step work to frost-mind, and retries one failed voice turn through frost-mind. Use a fresh physical context with only the last six plain dialogue turns; never reuse earlier tool results. The generated voice AGENTS.md is intentionally self-contained and under 2k tokens; do not inject this longer architecture document into it.
+Chat and Talk bind to the single Frost agent. ATHENA owns deterministic fast paths and routes everything else to Frost. Use a fresh physical context with only the last six plain dialogue turns; never reuse earlier tool results.
 
 frost-mind uses qwen3.8-27b: relevant Keeper context first, plan, answer directly when possible or spawn only GRID, HEARTH, ATLAS, NEXUS, FORGE and KEEPER. Stock nesting depth is 2. Results flow back through native completion announcements, not polling. Combine JSON {status,answer,facts:[{fact,source}],proposed_action,needs_approval}. Stop when evidence suffices.
 

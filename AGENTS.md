@@ -26,13 +26,17 @@ Short on purpose. Reference material lives in `docs/`.
 11. **Read-only verification:** This session verifies read-only paths itself against their authoritative sources, including lights against HA and calendar/day summary/mail/To Do against Graph. Do not hand those checks to the owner or report them unverified; fix an unavailable baseline read.
 14. **Outbound actions:** Calls and messages require a valid one-use owner receipt from Joris's own Chat/Talk turn, bound to the exact action, recipient and current conversation/session generation, and consumed before external I/O. Preserve existing destination, channel, account and source permissions. A child worker may send only if authorized by the existing `grant.callers` / `personalChats` boundary; spawned workers remain disabled unless a worker-authorization model and atomic root-generation fence are established. Audit each attempt with timestamp, persona, masked recipient, channel and outcome. Unknown outcomes are never automatically retried. Keep the 20-attempt rolling-hour outbound-message limit. Do not change credentials or external platform access controls.
 
+## Owner decisions 28-12-2026 (binding)
+15. **Workshop:** on. Skill Workshop replaces the 27-12-2026 Workshop hold.
+16. **4B model:** delete entirely. The owner approves the inventory.
+17. **Wider fast path:** greeting, time, weather, household, calendar, mail, To Do and Keeper recall use fixed app reads. The model phrases the result with zero tools.
+
 ## Authorisation
 - **GO (log one line):** code, PRs, merge on green, releases, installs, operator replacement, config/allowlists, Workshop mode, restarts, rollbacks, bookkeeping deletes, read-only calls and self-tests, smoke tests.
 - **GO WITH CHECKPOINT:** durable-data migrations/restores; the stock pre-install checkpoint counts.
 - **STOP AND ASK (`ask_user`):** deleting durable data without a checkpoint, contacting anyone but the owner without the valid receipt required by decision 14, spending, exposing credentials, physical action.
 - Calendar owner test only via the owner's tap: a "FROST TEST - delete me" event on the family calendar, no attendees, no recurrence.
 - Roll back only on unhealthy app/Gateway, broken Chat/Talk, or durable-data loss; otherwise fix forward.
-- Do not remove the local 4B model without owner approval of the inventory.
 
 ## Working rules
 - Work autonomously; try two different approaches before escalating.

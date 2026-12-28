@@ -1887,9 +1887,12 @@ snfx-online/
     browserTaskClient.js      Authenticated app-to-worker client and task ownership
     browserTaskUrl.js         Shared browser destination normalization and input errors
     widgetCatalog.js          Canonical widget catalogue and saved availability
+    widgetOpenIntent.js       Deterministic catalogue matching for explicit widget requests
+    widgetSessionBinding.js   Current owned conversation binding for isolated widget turns
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
     infrastructureDevices.js Configurable NAS and UniFi resource and update evidence
     widgetLayout.js           Account-owned widget layouts and revision-checked saves
+    widgetOpenIntent.js       Catalog-bound explicit widget-open intent matching
     controlWidgetModels.js    Evidence-backed dashboard projections and shared settings validation
     controlWidgets.js         Authenticated control-widget adapters, freshness and awareness persistence
     homeAssistantTelemetryConfig.js Shared direct/fallback MCP selection for read-only HA telemetry
@@ -2177,13 +2180,10 @@ snfx-online/
     frost-widget-calendar-policy.js Owner test Calendar policy and transactional lock controls
     frost-native-entry.js   Native chat and voice admission
     frost-calendar.js       Calendar reads, settings, native commands and selection lifecycle
-    frost-rebuild.js        Native guidance and staging
-    frost-option-b-docs.js  Frost Option B documentation guard
     frost-request-journey.js Native request journey projection
     frost-runtime-presentation.js Native widget presentation
      household-fast-path.js  Household fast path template and receipt controls
      frost-ingress-weather.js Native weather ingress admission
-     frost-v4-parity.js      Native v4 route and fast-path parity controls
      turn-router.js         Rule-based ATHENA ingress routing and normalized intent
     frost-visual-audio.js   Visual audio projection
     graph-explorer-ui.js    Stable six-perspective geometry and bounded visual evidence

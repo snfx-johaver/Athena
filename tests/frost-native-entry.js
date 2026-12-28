@@ -40,7 +40,7 @@ async function check(name, run) {
 
 function routeFixture({ enabled = true, admitted = true, handoffSource = false, modelQueue = false,
   defaultAgentId = 'main', conversationAgentId, targetPrimary = 'llama/qwen3.8:27b-q4_K_M',
-  holdTaskExecutions = false, handoffContextGate } = {}) {
+  holdTaskExecutions = false, handoffContextGate, widgetSessionBinding } = {}) {
   const tasks = new Map();
   const queued = [];
   const inputs = new Map();
@@ -237,20 +237,20 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
           native_session_id: `physical-${conversationAgentId}-session`,
         } : {}) } : { mode: 'agent' } : null;
   const router = createAgentRouter({ service, repository, readConversation, audit() {} });
-  const nativeRouter = createNativeTaskRouter({ service, repository, nativeConversations,
+  const nativeRouter = createNativeTaskRouter({ service, repository, nativeConversations, widgetSessionBinding,
     audit(...args) { nativeAudits.push(args); },
     requireToken: runtimeAuth,
     writeLimiter(_req, _res, next) { next(); } });
   return {
     tasks, queued, service, steering, dispatcher, executedModels, modelCalls, localModel, finishes, nativeAudits, taskReads,
-    native(body, authenticated = true, token = nativeActionToken) {
+    native(body, authenticated = true, token = nativeActionToken, route = '/') {
       return new Promise((resolve, reject) => {
         const res = {
           statusCode: 200, set() { return this; },
           status(code) { this.statusCode = code; return this; },
           json(payload) { resolve({ status: this.statusCode, ...payload }); },
         };
-        nativeRouter.handle({ method: 'POST', url: '/', body,
+        nativeRouter.handle({ method: 'POST', url: route, body,
           headers: authenticated ? { authorization: `Bearer ${token}` } : {} }, res,
         error => reject(error || new Error('Native task endpoint did not respond')));
       });
@@ -468,6 +468,19 @@ async function voiceTransportControl(source, native) {
 }
 
 (async () => {
+  await check('widget session resolver requires the current OpenClaw service credential', async () => {
+    let calls = 0;
+    const identity = { agentId: 'frost', sessionKey: 'agent:frost:owned', sessionId: 'owned' };
+    const fixture = routeFixture({ widgetSessionBinding: { async resolve() { calls++; return identity; } } });
+    const route = '/widget-session';
+    const denied = await fixture.native({}, true, scoutActionToken, route);
+    assert.equal(denied.status, 403);
+    assert.equal(calls, 0);
+    const accepted = await fixture.native({}, true, nativeActionToken, route);
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(accepted.identity, identity);
+    assert.equal(calls, 1);
+  });
   await check('bounded Chat report pages never ask queue questions and revisit late results despite new arrivals', async () => {
     const f = routeFixture({ handoffSource: true });
     const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -565,6 +578,17 @@ async function voiceTransportControl(source, native) {
     await invoke({ operation: 'steer', taskId: child.id, message: 'Keep it concise' }, 'steer-call');
     assert.equal(f.steering.length, 1, 'a persisted steering receipt is returned without resubmitting input');
     f.tasks.get(child.id).status = 'completed';
+    const longSummary = `Your open tasks: ${Array.from({ length: 126 }, (_, index) =>
+      `Open task ${String(index + 1).padStart(3, '0')} with detailed acceptance criteria and context`).join('; ')}.`;
+    for (const answerSource of ['day-summary-fast-path', 'todo-read-fast-path']) {
+      child.result_summary = longSummary;
+      child.repository_context.answerSource = answerSource;
+      const terminal = await f.native({ source: bodies[0].source, requestId: crypto.randomUUID(),
+        operation: 'status', taskId: child.id });
+      assert.equal(terminal.status, 200, JSON.stringify(terminal));
+      assert.equal(terminal.task.result_summary, longSummary,
+        `the native terminal status projection preserves complete ${answerSource} results`);
+    }
     await invoke({ operation: 'steer', taskId: child.id, message: 'Keep it concise' }, 'steer-call');
     assert.equal(f.steering.length, 1, 'a receipt remains retrievable after the steered task completes');
     assert.equal((await invoke({ operation: 'steer', taskId: child.id, message: 'Changed' }, 'steer-call')).isError, true);
@@ -700,17 +724,6 @@ async function voiceTransportControl(source, native) {
     const manifest = JSON.parse(read('integrations/openclaw/snfx-board-publisher/openclaw.plugin.json'));
     assert.doesNotMatch(publisher, /registerHandoffTool/);
     assert(!manifest.contracts.tools.includes('agent_handoff'));
-    const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
-    const config = configureV4({ agents: { defaults: {}, entries: {
-      main: { tools: { allow: ['agent_handoff'] } },
-    } }, models: { providers: {} } }, {
-      mindUrl: 'http://127.0.0.1:8081/v1', voiceUrl: 'http://127.0.0.1:8082/v1',
-      embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: 'test/frontier',
-      modelCatalogs: { forge: { models: [{ key: 'test/frontier', available: true }] } },
-    });
-    for (const entry of Object.values(config.agents.entries)) {
-      assert(!entry.tools.allow.includes('agent_handoff'));
-    }
   });
   for (const type of ['file', 'image']) {
     await check(`handoff explicitly rejects an accepted source ${type} instead of silently losing its attachment`, async () => {
@@ -1187,7 +1200,7 @@ async function voiceTransportControl(source, native) {
     callback('task.progress', browserResult);
     context.clientTurnGeneration--;
     assert.equal(browserRefreshes, 1, 'Only the current owned browser-tool result refreshes the window');
-    for (const type of ['widget.update', 'widget.clear']) {
+    for (const type of ['widget.present', 'widget.update', 'widget.clear']) {
       callback('task.presentation_requested', { metadata: { presentation: { ...action, type } } });
       const detail = dispatched.at(-1).detail;
       assert.equal(detail.presentation.type, type);

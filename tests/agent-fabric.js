@@ -528,7 +528,7 @@ function memoryRepository() {
       const finished = await service.readTask(weather.task.id, 'alice');
       assert.equal(finished.status, 'completed');
       assert.match(finished.result_summary, /Fixture.*20 °C/);
-      assert.ok(finished.result_summary.endsWith('Source: https://open-meteo.com/'));
+      assert.doesNotMatch(finished.result_summary, /Source:|open-meteo/i);
       assert.equal(finished.repository_context.answerSource, 'weather-fast-path');
       assert.deepEqual(weatherDeltas.map(event => [event.runtimeRunId, event.holding]),
         [[weather.task.repository_context.nativeAgent.runId, true],
@@ -542,7 +542,7 @@ function memoryRepository() {
       const dutchFinished = await service.readTask(dutchWeather.task.id, 'alice');
       assert.equal(dutchFinished.status, 'completed');
       assert.match(dutchFinished.result_summary, /^In Fixture is het 20 °C/);
-      assert.ok(dutchFinished.result_summary.endsWith('Source: https://open-meteo.com/'));
+      assert.doesNotMatch(dutchFinished.result_summary, /Source:|open-meteo/i);
       assert.equal(dutchFinished.repository_context.answerSource, 'weather-fast-path');
       assert.equal(weatherCalls, 1);
       assert.equal(modelCalls, 0);
@@ -1684,6 +1684,7 @@ function memoryRepository() {
     const path = require('node:path');
     const { PGlite } = require('@electric-sql/pglite');
     const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+    const { TRUSTED_TURN_LANGUAGE } = require('../lib/nativeAgentMode');
     const { createAgentRouter } = require('../lib/agentRouter');
     const { createRuntimeAdapters } = require('../lib/agentRuntimeAdapters');
     const { createClockFastPath } = require('../lib/frostClock');
@@ -1699,6 +1700,11 @@ function memoryRepository() {
       const history = createChatHistoryRepository(pool);
       const conversation = await history.create('alice', { mode: 'agent', provider: 'openclaw' });
       const timingSummaries = [];
+      const daySummaryTitles = Array.from({ length: 126 }, (_, index) =>
+        `Open task ${String(index + 1).padStart(3, '0')} with detailed acceptance criteria and context`);
+      let daySummaryText = `Calendar, mail and To Do fixture.\nYour open tasks: ${daySummaryTitles.join('; ')}.`;
+      let todoReadText = `Your open To Do tasks:\n${daySummaryTitles.join('\n')}`;
+      let dutchTodoReadText = `Je open taken:\n${daySummaryTitles.join('\n')}`;
       let modelCalls = 0;
       let reconciliations = 0;
       const adapters = createRuntimeAdapters({
@@ -1708,7 +1714,12 @@ function memoryRepository() {
           now: () => new Date('2026-09-30T22:00:00Z'),
         }),
         readOnlyFastPath: async (_route, objective) => ({ text: objective === 'Summarise my day'
-          ? 'Calendar, mail and To Do fixture.' : 'Dagsamenvatting onvolledig: todo ontbreekt.' }),
+          ? daySummaryText
+          : objective === "What's on my To Do list?"
+            ? todoReadText
+            : objective === 'Wat staat er op mijn takenlijst?'
+              ? dutchTodoReadText
+            : 'Dagsamenvatting onvolledig: todo ontbreekt.' }),
         runConversation: async () => { modelCalls++; return { ok: true, text: 'Unexpected model reply' }; },
       });
       adapters.get('openclaw').reconcileNativeTurn = async () => { reconciliations++; return { ok: false }; };
@@ -1776,24 +1787,92 @@ function memoryRepository() {
       assert.equal(recovered.messages[0].content, task.result_summary);
       assert.equal(recovered.messages[0].metadata.answerSource, 'clock-fast-path');
       assert.equal(recovered.messages[0].metadata.runtimeId, 'athena-template');
-      for (const [objective, expected] of [
-        ['Summarise my day', 'Calendar, mail and To Do fixture.'],
-        ['Vat mijn dag samen', 'Dagsamenvatting onvolledig: todo ontbreekt.'],
+      for (const [objective, expected, language] of [
+        ['Summarise my day', daySummaryText, 'en'],
+        ['Vat mijn dag samen', 'Dagsamenvatting onvolledig: todo ontbreekt.', 'nl'],
       ]) {
         const summary = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
-          objective, conversationId: conversation.id, turnId: crypto.randomUUID() }, 'alice');
+          objective, conversationId: conversation.id, turnId: crypto.randomUUID(),
+          [TRUSTED_TURN_LANGUAGE]: language }, 'alice');
         assert.equal(summary.ok, true);
         await service.executeTask(summary.task.id);
         const settled = await service.readTask(summary.task.id, 'alice');
         assert.equal(settled.status, 'completed');
         assert.equal(settled.result_summary, expected);
+        if (objective === 'Summarise my day') {
+          assert.ok(settled.result_summary.length > 4000);
+          assert.ok(daySummaryTitles.every(title => settled.result_summary.includes(title)));
+        }
         assert.equal(settled.repository_context.answerSource, 'day-summary-fast-path');
         const historyAfterSummary = await history.get('alice', conversation.id);
         assert.equal(historyAfterSummary.messages.at(-1).content, expected);
         assert.equal(historyAfterSummary.messages.at(-1).metadata.answerSource, 'day-summary-fast-path');
       }
+      const todoObjective = "What's on my To Do list?";
+      const todoTask = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: todoObjective, conversationId: conversation.id,
+        turnId: crypto.randomUUID() }, 'alice');
+      assert.equal(todoTask.ok, true);
+      await service.executeTask(todoTask.task.id);
+      const settledTodo = await service.readTask(todoTask.task.id, 'alice');
+      assert.equal(settledTodo.status, 'completed');
+      assert.equal(settledTodo.result_summary, todoReadText);
+      assert.ok(settledTodo.result_summary.length > 4000);
+      assert.ok(daySummaryTitles.every(title => settledTodo.result_summary.includes(title)));
+      assert.equal(settledTodo.repository_context.answerSource, 'todo-read-fast-path');
+      const historyAfterTodo = await history.get('alice', conversation.id);
+      assert.equal(historyAfterTodo.messages.at(-1).content, todoReadText);
+      assert.equal(historyAfterTodo.messages.at(-1).metadata.answerSource, 'todo-read-fast-path');
+      const dutchTodoObjective = 'Wat staat er op mijn takenlijst?';
+      const dutchTodoTask = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: dutchTodoObjective, conversationId: conversation.id,
+        turnId: crypto.randomUUID(), [TRUSTED_TURN_LANGUAGE]: 'nl' }, 'alice');
+      assert.equal(dutchTodoTask.ok, true);
+      await service.executeTask(dutchTodoTask.task.id);
+      const settledDutchTodo = await service.readTask(dutchTodoTask.task.id, 'alice');
+      assert.equal(settledDutchTodo.status, 'completed');
+      assert.equal(settledDutchTodo.result_summary, dutchTodoReadText);
+      assert.ok(settledDutchTodo.result_summary.length > 4000);
+      assert.ok(daySummaryTitles.every(title => settledDutchTodo.result_summary.includes(title)));
+      assert.equal(settledDutchTodo.repository_context.answerSource, 'todo-read-fast-path');
+      const historyAfterDutchTodo = await history.get('alice', conversation.id);
+      assert.equal(historyAfterDutchTodo.messages.at(-1).content, dutchTodoReadText);
+      assert.equal(historyAfterDutchTodo.messages.at(-1).metadata.answerSource, 'todo-read-fast-path');
+      todoReadText = 'x'.repeat(20001);
+      const oversizedTodo = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: todoObjective, conversationId: conversation.id,
+        turnId: crypto.randomUUID() }, 'alice');
+      assert.equal(oversizedTodo.ok, true);
+      await service.executeTask(oversizedTodo.task.id);
+      const rejectedTodo = await service.readTask(oversizedTodo.task.id, 'alice');
+      assert.equal(rejectedTodo.status, 'failed');
+      assert.equal(rejectedTodo.error_code, 'read_result_too_large');
+      assert.equal(rejectedTodo.repository_context.answerSource, 'todo-read-fast-path');
+      assert.match(rejectedTodo.result_summary, /To Do list incomplete/);
+      dutchTodoReadText = 'x'.repeat(20001);
+      const oversizedDutchTodo = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: dutchTodoObjective, conversationId: conversation.id,
+        turnId: crypto.randomUUID(), [TRUSTED_TURN_LANGUAGE]: 'nl' }, 'alice');
+      assert.equal(oversizedDutchTodo.ok, true);
+      await service.executeTask(oversizedDutchTodo.task.id);
+      const rejectedDutchTodo = await service.readTask(oversizedDutchTodo.task.id, 'alice');
+      assert.equal(rejectedDutchTodo.status, 'failed');
+      assert.equal(rejectedDutchTodo.error_code, 'read_result_too_large');
+      assert.equal(rejectedDutchTodo.repository_context.answerSource, 'todo-read-fast-path');
+      assert.match(rejectedDutchTodo.result_summary, /Takenlijst onvolledig/);
       assert.equal(modelCalls, 0);
       assert.equal(reconciliations, 0);
+      daySummaryText = 'x'.repeat(20001);
+      const oversizedSummary = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: 'Summarise my day', conversationId: conversation.id,
+        turnId: crypto.randomUUID() }, 'alice');
+      assert.equal(oversizedSummary.ok, true);
+      await service.executeTask(oversizedSummary.task.id);
+      const rejectedSummary = await service.readTask(oversizedSummary.task.id, 'alice');
+      assert.equal(rejectedSummary.status, 'failed');
+      assert.equal(rejectedSummary.error_code, 'read_result_too_large');
+      assert.equal(rejectedSummary.repository_context.answerSource, 'day-summary-fast-path');
+      assert.match(rejectedSummary.result_summary, /Day summary incomplete/);
       const adapter = adapters.get('openclaw');
       const realStart = adapter.startNativeTurn.bind(adapter);
       for (const mutate of [
@@ -1892,6 +1971,147 @@ function memoryRepository() {
     }
     assert.deepEqual(readReasons, cases.map(testCase => testCase.reason));
     assert.deepEqual(persistedAnswers, conversations.map(conversationId => ['alice', conversationId]));
+  });
+
+  await check('explicit read widget requests use bound presentation and never submit a model turn', async () => {
+    const crypto = require('crypto');
+    const repository = memoryRepository();
+    let enabled = ['weather', 'calendar', 'lights', 'microsoft-todo'];
+    let modelCalls = 0;
+    let readAvailable = true;
+    const reads = [];
+    const adapter = require('../lib/agentRuntimeAdapters').createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: async route => {
+        reads.push(route.reason);
+        return readAvailable ? { text: 'Read result.' } : null;
+      },
+      runConversation: async () => { modelCalls++; throw new Error('Unexpected model call'); },
+    });
+    const service = createAgentFabric({ env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async () => ({ mode: 'agent' }), readEnabledWidgets: () => enabled,
+      persistNativeAnswers: async () => {}, adapters: new Map([['openclaw', adapter]]) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    for (const [objective, widgetId, reason, surface] of [
+      ['Show the weather', 'weather', 'weather'], ['Open mijn agenda widget', 'calendar', 'calendar-read'],
+      ['Laat de lampen zien', 'lights', 'household-state', 'voice'],
+      ['Open my to do widget', 'microsoft-todo', 'todo-read', 'voice'],
+      ['Show my tasks', 'microsoft-todo', 'todo-read'],
+    ]) {
+      const turnId = crypto.randomUUID();
+      const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', surface: surface || 'text', objective, conversationId: crypto.randomUUID(), turnId }, 'alice');
+      assert.equal(created.ok, true, objective);
+      await service.executeTask(created.task.id);
+      const task = await service.readTask(created.task.id, 'alice');
+      assert.equal(task.result_summary, 'Read result.');
+      const event = repository.events.find(item => item.task_id === task.id && item.event_type === 'task.presentation_requested');
+      assert.ok(event, `${objective}: ${JSON.stringify(repository.events.filter(item => item.task_id === task.id))}`);
+      assert.equal(event.metadata.presentation.widgetId, widgetId);
+      assert.equal(event.metadata.presentation.requestId, turnId);
+      assert.equal(event.metadata.presentation.taskId, task.id);
+      assert.equal(event.metadata.presentation.runId, task.repository_context.nativeAgent.runId);
+      assert.equal(reads.at(-1), reason);
+    }
+    enabled = [];
+    const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+      experience: 'chat', objective: 'Show the weather', conversationId: crypto.randomUUID(),
+      turnId: crypto.randomUUID() }, 'alice');
+    await service.executeTask(created.task.id);
+    const task = await service.readTask(created.task.id, 'alice');
+    assert.match(task.result_summary, /Read result\. The Weather widget is unavailable\./);
+    assert.ok(repository.events.some(event => event.task_id === task.id && event.event_type === 'task.presentation_unavailable'));
+    assert.ok(!repository.events.some(event => event.task_id === task.id && event.event_type === 'task.presentation_requested'));
+    enabled = ['weather'];
+    const question = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+      experience: 'chat', surface: 'voice', objective: "What's the weather?",
+      conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() }, 'alice');
+    await service.executeTask(question.task.id);
+    assert.ok(!repository.events.some(event => event.task_id === question.task.id
+      && event.event_type.startsWith('task.presentation_')));
+    enabled = ['microsoft-todo'];
+    readAvailable = false;
+    const missing = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+      experience: 'chat', surface: 'voice', objective: 'Show my tasks',
+      conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() }, 'alice');
+    await service.executeTask(missing.task.id);
+    const missingTask = await service.readTask(missing.task.id, 'alice');
+    assert.match(missingTask.result_summary, /unavailable/i);
+    assert.ok(repository.events.some(event => event.task_id === missing.task.id
+      && event.event_type === 'task.presentation_requested'
+      && event.metadata.presentation.widgetId === 'microsoft-todo'));
+    assert.equal(modelCalls, 0);
+  });
+
+  await check('catalog widget opening stays bound and reports unknown, ambiguous or disabled targets', async () => {
+    const crypto = require('crypto');
+    const { CATALOG } = require('../lib/widgetCatalog');
+    const { widgetOpenIntent } = require('../lib/widgetOpenIntent');
+    const { normalize } = require('../lib/turnRouter');
+    const repository = memoryRepository();
+    let enabled = CATALOG.map(widget => widget.id);
+    let models = 0;
+    let clockReads = 0;
+    const adapter = require('../lib/agentRuntimeAdapters').createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: async () => ({ text: 'Fixed read result.' }),
+      clockFastPath: async () => { clockReads++; return { text: 'Clock read result.' }; },
+      runConversation: async () => { models++; throw new Error('Unexpected model call'); },
+    });
+    const service = createAgentFabric({ env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async () => ({ mode: 'agent' }), readEnabledWidgets: () => enabled,
+      persistNativeAnswers: async () => {}, adapters: new Map([['openclaw', adapter]]) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    async function run(objective, surface = 'text') {
+      const turnId = crypto.randomUUID();
+      const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', surface, objective, conversationId: crypto.randomUUID(), turnId }, 'alice');
+      assert.equal(created.ok, true, objective);
+      await service.executeTask(created.task.id);
+      const task = await service.readTask(created.task.id, 'alice');
+      const events = repository.events.filter(event => event.task_id === task.id);
+      return { task, events, turnId };
+    }
+    for (const widget of CATALOG) {
+      for (const name of new Set([widget.id, widget.title])) {
+        const objective = `Open ${name} widget`;
+        const intent = widgetOpenIntent(normalize(objective));
+        if (intent.kind === 'ambiguous') continue;
+        assert.equal(intent.widgetId, widget.id, objective);
+        const { task, events, turnId } = await run(objective, widget.id === 'spotify' ? 'voice' : 'text');
+        const event = events.find(item => item.event_type === 'task.presentation_requested');
+        assert.ok(event, objective);
+        assert.equal(event.metadata.presentation.widgetId, widget.id);
+        assert.equal(event.metadata.presentation.requestId, turnId);
+        assert.equal(event.metadata.presentation.taskId, task.id);
+        assert.equal(event.metadata.presentation.runId, task.repository_context.nativeAgent.runId);
+        assert.notEqual(task.status, 'failed', objective);
+      }
+    }
+    for (const [objective, message] of [
+      ['Open pulse widget', /ambiguous/i],
+      ['Open invented widget', /unavailable/i],
+      ['Toon de fictieve widget', /niet beschikbaar/i],
+    ]) {
+      const { task, events } = await run(objective);
+      assert.match(task.result_summary, message, objective);
+      assert.ok(!events.some(event => event.event_type === 'task.presentation_requested'));
+    }
+    const spotify = await run('Show Spotify');
+    assert.match(spotify.task.result_summary, /requested to open the Spotify widget/i);
+    const compound = await run('Show the weather widget and turn off the lights');
+    assert.equal(compound.task.result_summary, 'Fixed read result.');
+    assert.ok(!compound.events.some(event => event.event_type === 'task.presentation_requested'));
+    const clock = await run('Show current time widget');
+    assert.match(clock.task.result_summary, /Clock read result.*widget is unavailable/i);
+    assert.equal(clockReads, 1);
+    assert.ok(!clock.events.some(event => event.event_type === 'task.presentation_requested'));
+    enabled = [];
+    const disabled = await run('Open spotify widget', 'voice');
+    assert.match(disabled.task.result_summary, /Spotify widget is unavailable/i);
+    assert.ok(disabled.events.some(event => event.event_type === 'task.presentation_unavailable'));
+    assert.ok(!disabled.events.some(event => event.event_type === 'task.presentation_requested'));
+    assert.equal(models, 0);
   });
 
   await check('Keeper recall template persists as local evidence without a native submission', async () => {

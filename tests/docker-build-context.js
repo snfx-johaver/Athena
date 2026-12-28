@@ -675,6 +675,62 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   }
 }
 
+{
+  const { readSources, renderSources } = require('../scripts/generate-asset-versions.cjs');
+  const sources = readSources(path.join(ROOT, 'public'));
+  const rendered = renderSources(sources);
+  const version = (files, file, target) => {
+    const text = files.get(file);
+    const index = text?.indexOf(`${target}?v=`) ?? -1;
+    return index < 0 ? null : /^\d+/.exec(text.slice(index + target.length + 3))?.[0] || null;
+  };
+  const references = [
+    ['index.html', '/js/app.js'], ['frost/index.html', '/js/app.js'],
+    ['index.html', '/js/frost/Frost.js'], ['frost/index.html', '/js/frost/Frost.js'],
+    ['index.html', '/ui/styles/frost-native-widgets.css'], ['frost/index.html', '/ui/styles/frost-native-widgets.css'],
+    ['index.html', '/js/frost/wakeProfiles.js'], ['frost/index.html', '/js/frost/wakeProfiles.js'],
+    ['admin/index.html', '/js/frost/wakeProfiles.js'], ['admin/index.html', '/js/wake-configurator.js'],
+    ['js/app.js', '/js/communication/index.js'], ['js/communication/index.js', '../frost/calendarWidget.js'],
+    ['js/frost/Frost.js', './calendarWidget.js'], ['js/frost/Frost.js', './callsWidget.js'],
+    ['js/frost/Frost.js', './navigatorWidget.js'], ['js/frost/callsWidget.js', './pollBackoff.js'],
+    ['js/frost/navigatorWidget.js', './pollBackoff.js'],
+  ];
+  for (const [file, target] of references) {
+    const before = version(sources, file, target), after = version(rendered, file, target);
+    eq(Boolean(before && after && before !== after), true, `built ${file} delivers a fresh ${target} URL`);
+  }
+  const changed = new Map(sources);
+  changed.set('js/frost/calendarWidget.js', `${changed.get('js/frost/calendarWidget.js')}\n// changed fixture\n`);
+  const changedBuild = renderSources(changed);
+  eq(version(rendered, 'index.html', '/js/frost/Frost.js')
+    !== version(changedBuild, 'index.html', '/js/frost/Frost.js'), true,
+  'a changed nested asset also changes its entry-point URL');
+  eq(version(rendered, 'js/frost/Frost.js', './calendarWidget.js')
+    !== version(changedBuild, 'js/frost/Frost.js', './calendarWidget.js'), true,
+  'a changed nested asset also changes its imported URL');
+  eq(renderSources(rendered).get('index.html'), rendered.get('index.html'),
+    'asset key generation is deterministic when repeated');
+  const dockerfile = fs.readFileSync(DOCKERFILE_PATH, 'utf8');
+  const copyPublic = dockerfile.indexOf('COPY public/ ./public/');
+  const buildKeys = dockerfile.indexOf('RUN node scripts/generate-asset-versions.cjs ./public');
+  eq(copyPublic >= 0 && buildKeys > copyPublic, true, 'the image generates keys after copying public assets');
+  const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-assets-'));
+  try {
+    fs.mkdirSync(path.join(directory, 'js'));
+    fs.writeFileSync(path.join(directory, 'index.html'), sources.get('index.html'));
+    fs.writeFileSync(path.join(directory, 'js', 'app.js'), sources.get('js/app.js'));
+    const result = require('node:child_process').spawnSync(process.execPath,
+      [path.join(ROOT, 'scripts/generate-asset-versions.cjs'), directory], { encoding: 'utf8' });
+    eq(result.status, 0, 'the image build command rewrites assets successfully');
+    const built = readSources(directory);
+    eq(version(built, 'index.html', '/js/app.js') !== version(sources, 'index.html', '/js/app.js'), true,
+      'the build command persists a new entry-point URL');
+    eq(version(built, 'js/app.js', '/js/communication/index.js')
+      !== version(sources, 'js/app.js', '/js/communication/index.js'), true,
+    'the build command persists a new dynamically imported URL');
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+}
+
 console.log('\u2500'.repeat(52));
 console.log(`passed ${pass}   failed ${fail}\n`);
 process.exit(fail ? 1 : 0);

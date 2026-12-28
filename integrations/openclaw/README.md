@@ -324,17 +324,18 @@ Quick worktrees and native configuration
 remain in the normal persistent OpenClaw state volume. The browser does not
 perform file reads or writes for Quick.
 
-With `ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED=true`, the experience helper and
-fresh installer select only
+With Skill Workshop enabled (the default; set
+`ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED=false` only for an explicit opt-out), the
+experience helper and fresh installer select only
 `skill_workshop` for the configured `frost`, `grid`, `hearth`, `atlas`, `nexus`,
 `forge` and `keeper` entries. Existing `tools.allow` lists gain that exact tool;
 otherwise it is added to `tools.alsoAllow`. An empty `tools.allow` is left
 unchanged because adding one name would restrict an otherwise open policy.
 Absent agents are not created.
-Without that explicit opt-in, the helper, installer and native candidate disable
+When explicitly opted out, the helper, installer and native candidate disable
 the Workshop plugin and do not add tool grants. Existing disabled or denied
-native policies are not silently overridden by opting in. Slot-1 review
-isolation and undo safety remain unqualified.
+native policies are not silently overridden. Slot-1 review isolation and undo
+safety remain stock-plugin capabilities.
 Global, provider, sender, inherited and explicit deny policies remain intact,
 and sandboxed sessions cannot use this host-side tool. Selection is not proof of
 effective access: inspect each agent with the installed stock Doctor diagnostic.

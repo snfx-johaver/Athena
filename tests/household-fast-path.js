@@ -28,6 +28,8 @@ function fake(entities, states = {}) {
 (async () => {
   await check('intents cover Dutch and English reads and switches', () => {
     assert.deepStrictEqual(parseIntent('Wat is de temperatuur in het kantoor?'), { kind: 'climate', action: 'state', area: 'office' });
+    assert.deepStrictEqual(parseIntent('How many lights are on in my office?'), { kind: 'light', action: 'count-on', area: 'office' });
+    assert.deepStrictEqual(parseIntent('Hoeveel lampen staan aan in mijn kantoor?'), { kind: 'light', action: 'count-on', area: 'office' });
     assert.strictEqual(parseIntent('zet het licht aan in het kantoor').action, 'on');
     assert.strictEqual(parseIntent('turn the lights off').action, 'off');
     assert.strictEqual(parseIntent('pause the music').action, 'pause');
@@ -77,6 +79,9 @@ function fake(entities, states = {}) {
     }
     for (const phrase of ['Turn the lights on in my office',
       'Zet de lampen aan in mijn kantoor', 'Turn the lights on in my offkce']) {
+      assert.equal(await run(phrase, { readOnly: true }), null, phrase);
+    }
+    for (const phrase of ['How many lights are on in my office?', 'Hoeveel lampen staan aan in mijn kantoor?']) {
       assert.equal(await run(phrase, { readOnly: true }), null, phrase);
     }
     assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
@@ -183,6 +188,32 @@ function fake(entities, states = {}) {
     }
     assert.equal(modelCalls, 3, 'writes and unrelated turns retain native dispatch');
     assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
+  });
+
+  await check('read-widget requests cannot display after cancellation or on guarded turns', async () => {
+    const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+    const { sessionKeyFor } = require('../lib/openclawAgent');
+    const native = { origin: 'openclaw-native-v1', binding: 'native-chat-turn-v1', agentId: 'frost',
+      sessionSeed: 'fixture', sessionKey: sessionKeyFor('fixture', 'frost'),
+      runId: '00000000-0000-4000-8000-000000000002', envelope: { experience: 'chat' } };
+    const task = { objective: 'Show the weather', repository_context: { nativeAgent: native } };
+    const controller = new AbortController();
+    const events = [];
+    const adapter = createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: async () => { controller.abort(); return { text: 'Read result.' }; },
+      runConversation: async () => { throw new Error('Unexpected model call'); },
+    });
+    const cancelled = await adapter.startNativeTurn(task, {
+      signal: controller.signal, onLifecycleEvent: event => events.push(event),
+    });
+    assert.equal(cancelled.code, 'client_gone');
+    assert.ok(!events.some(event => event.presentation));
+    const guarded = await adapter.startNativeTurn({
+      ...task, repository_context: { nativeAgent: { ...native, attachments: [{ id: 'fixture' }] } },
+    }, { onLifecycleEvent: event => events.push(event) });
+    assert.match(guarded.text, /unavailable/);
+    assert.ok(!events.some(event => event.presentation));
   });
 
   await check('filler variants keep the original intent and entity identity', () => {

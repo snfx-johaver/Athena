@@ -69,7 +69,9 @@ COPY migrate/ ./migrate/
 COPY scripts/athena-module-seed.cjs ./scripts/athena-module-seed.cjs
 COPY scripts/keeper-embedding-stage.js ./scripts/keeper-embedding-stage.js
 COPY scripts/keeper-nomic-cutover.js ./scripts/keeper-nomic-cutover.js
+COPY scripts/generate-asset-versions.cjs ./scripts/generate-asset-versions.cjs
 COPY public/ ./public/
+RUN node scripts/generate-asset-versions.cjs ./public
 
 # Create data directory (will be mounted as volume)
 RUN mkdir -p /app/data

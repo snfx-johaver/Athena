@@ -270,12 +270,11 @@ byte-for-byte. The native bootstrap remains AGENTS/SOUL/IDENTITY/USER; FROST and
 the three method files remain on-demand. There is no additional policy
 authority: OpenClaw owns native execution and Athena owns transport/presentation.
 Native configuration uses the candidate helper's full tools profile and
-tools-mode discovery. Workshop is disabled by default pending qualification.
-The installer and candidate generators require the explicit
-`ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED=true` opt-in to select its tools and
-automatic learning; existing native disabled or denied policies are not
-silently overridden on opt-in. This applies only to the generated candidate,
-not live native configuration.
+tools-mode discovery. Workshop is enabled for fresh native installations with automatic learning and
+ATHENA channel notices. `ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED=false` provides an
+explicit opt-out for generated candidates. Existing native disabled or denied
+policies are not silently overridden. This applies only to the generated
+candidate, not live native configuration.
 Existing native files are never
 replaced: any nonempty install target is rejected, including a retry.
 

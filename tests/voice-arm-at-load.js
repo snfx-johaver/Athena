@@ -451,7 +451,13 @@ function buildHarness(source, opts) {
       error: (...args) => env.wakeErrors.push(args.join(' ')) }, storage,
     panel, orb, () => {}, drain, options.defaultMicEnabled === true,
     { WAKE_PROFILES: wakeProfiles.defaults() },
-    async () => ({ ok: true, data: { source: 'athena-wake-communication', items: [] } }),
+    async (_fetch, url) => {
+      if (url.startsWith('/api/instance/voice/greeting?')) {
+        return { ok: true, data: { greeting: 'Hello, Reader.', items: [], warning: null } };
+      }
+      assert.strictEqual(url, '/api/instance/voice/communication-briefing');
+      return { ok: true, data: { source: 'athena-wake-communication', items: [] } };
+    },
     (_panel, _role, text) => { env.displayed = text; },
   );
 
@@ -494,7 +500,7 @@ check('...and the wake word can then actually open the command centre', async ()
     'onWakeWord did not reach panel.classList.add("open")');
   await h.drain();
   assert.strictEqual(h.env.wakeConversations, 1, 'wake must prepare one new conversation');
-  assert.match(h.env.spoke, /^Good (morning|afternoon|evening), Reader\./);
+  assert.strictEqual(h.env.spoke, 'Hello, Reader.');
   assert.strictEqual(h.env.spoke, h.env.displayed, 'wake speaks the displayed briefing');
 });
 

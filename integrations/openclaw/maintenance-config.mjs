@@ -4,7 +4,7 @@ import { acquireGatewayConfigMaintenance } from './gateway-suspend-coordinator-T
 import { i as captureGatewayRequestOperatorGuard, a as readGatewayRequestMutationAuthority } from './session-mutation-guards-ycGoDHnX.mjs';
 
 const transactions = new AsyncLocalStorage();
-const workshopPath = 'skills.workshop.autonomous.mode';
+const workshopPath = 'plugins.entries.skill-workshop.config.autonomous.mode';
 
 function failure(message) {
   throw new Error(`Maintenance config: ${message}`);
@@ -45,12 +45,14 @@ export function maintenanceConfigWriteOptions(options) {
 }
 
 function mode(config) {
-  return config?.skills?.workshop?.autonomous?.mode ?? null;
+  return config?.plugins?.entries?.['skill-workshop']?.config?.autonomous?.mode ?? null;
 }
 
 function otherConfig(config) {
   const result = structuredClone(config);
-  if (result.skills?.workshop?.autonomous) delete result.skills.workshop.autonomous.mode;
+  if (result.plugins?.entries?.['skill-workshop']?.config?.autonomous) {
+    delete result.plugins.entries['skill-workshop'].config.autonomous.mode;
+  }
   if (result.meta) {
     delete result.meta.lastTouchedAt;
     delete result.meta.lastTouchedVersion;
@@ -126,7 +128,15 @@ export async function handleMaintenanceConfig(options) {
       }
       const patch = await invoke(configHandlers['config.patch'], options, {
         baseHash: params.baseHash,
-        raw: JSON.stringify({ skills: { workshop: { autonomous: { mode: params.value } } } }),
+        raw: JSON.stringify({
+          plugins: {
+            entries: {
+              'skill-workshop': {
+                config: { autonomous: { mode: params.value } },
+              },
+            },
+          },
+        }),
       }, assertCurrent);
       if (!patch.ok) return patch;
       const after = await invoke(configHandlers['config.get'], options, {}, assertCurrent);
