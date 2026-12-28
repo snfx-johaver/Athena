@@ -3,6 +3,36 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.148.0](https://github.com/snfx-johaver/Athena/compare/v5.147.1...v5.148.0) (2026-12-28)
+
+
+### Added
+
+* **frost:** open enabled widgets through catalog ([4cd166b](https://github.com/snfx-johaver/Athena/commit/4cd166b0edbba71aeba56591bb68ae63d189e13d))
+
+
+### Fixed
+
+* **frost:** bind widget state to owned conversation ([89b1e9b](https://github.com/snfx-johaver/Athena/commit/89b1e9b6229366f944b229e86a21ce1cfccc9f7a))
+* **frost:** defer widget binding initialization ([4855294](https://github.com/snfx-johaver/Athena/commit/485529427f9b97803aaf476425eaeb128ba6d353))
+* **frost:** guard native widget presentation by turn ([6801fa6](https://github.com/snfx-johaver/Athena/commit/6801fa61504b638ad133b4b068f11c9083d65e40))
+* **frost:** keep OpenClaw activity collapsed ([93de52e](https://github.com/snfx-johaver/Athena/commit/93de52ec4d3fdb3fee26f494d6736c9254e8d7b7))
+* **frost:** present widgets on fixed read turns ([3b9b87c](https://github.com/snfx-johaver/Athena/commit/3b9b87c6f8ddbfd36587357504503c2962301b55))
+* **frost:** speak validated final answer only ([955c7a1](https://github.com/snfx-johaver/Athena/commit/955c7a10bf4e18c930b99b4ed92b04547827c08e))
+* **navigator:** expose authorized route planning ([a5b5315](https://github.com/snfx-johaver/Athena/commit/a5b53154b80189d2ee2f1f43444ad8e08e2169ec))
+* **navigator:** guide direct route tool usage ([b6f1197](https://github.com/snfx-johaver/Athena/commit/b6f1197851a983379d777f9fb41030021721de67))
+* **voice:** honor configured wake replies ([2805421](https://github.com/snfx-johaver/Athena/commit/28054215c0bb67c81ea6f5e4f1299d4aecc5d1e6))
+
+
+### Documentation
+
+* list widget intent module ([2dfab49](https://github.com/snfx-johaver/Athena/commit/2dfab492d05b6f47a26078306da8c924cec55da6))
+
+
+### Maintenance
+
+* **migrate:** remove legacy migration utilities ([#1013](https://github.com/snfx-johaver/Athena/issues/1013)) ([1a4e640](https://github.com/snfx-johaver/Athena/commit/1a4e640620e87de9cc168ff14f266b548b804660))
+
 ## [5.147.1](https://github.com/snfx-johaver/Athena/compare/v5.147.0...v5.147.1) (2026-12-28)
 
 
