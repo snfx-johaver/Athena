@@ -272,13 +272,19 @@ async function main() {
     isExplicitBrowserTask: () => false, tryNativeBrowserNavigation: () => null,
     doOpenclawTurn(text) { submitted.push({ text, session: wakeContext.currentConversationId }); return Promise.resolve({}); },
     assistantText: name => name,
-    panel, voiceController: controller,
+    panel, voiceController: controller, URLSearchParams,
     orb: { style: {}, addEventListener(_name, callback) { launch = callback; } },
     document: { body: { dataset: { frostStandalone: 'true' } } },
     frostStandalonePage: false, wakeHandoffKey: 'frost:wake-handoff',
     VOICE_CONFIG: { WAKE_PROFILES: { modelProfileId: 'fixture' } },
     setStatus() {}, appendMessageToChat() {}, openFrostPanel() { assert.fail('launcher should navigate'); },
-    sharedFetchWithDeadline: async () => ({ ok: true, data: { source: 'athena-wake-communication', items: [] } }),
+    sharedFetchWithDeadline: async (_fetch, url) => {
+      if (url.startsWith('/api/instance/voice/greeting?')) {
+        return { ok: true, data: { greeting: 'Hello, Reader.', items: [], warning: null } };
+      }
+      assert.equal(url, '/api/instance/voice/communication-briefing');
+      return { ok: true, data: { source: 'athena-wake-communication', items: [] } };
+    },
     window: {
       SNFXNativeAgentModeEnabled: true, SNFXFrostCommandCenterEnabled: true,
       SNFXChatHistoryState: require('../public/js/chat-history-state'),
@@ -319,6 +325,7 @@ async function main() {
   wakeContext.window.__wake({ profileId: 'fixture' });
   await greetingTask;
   assert.equal(wakeContext.currentConversationId, 'session-1', 'wake-word open creates a new session');
+  assert.deepEqual(briefings, ['Hello, Reader.']);
   await assertTurnsStay('wake word');
   launch();
   assert.equal(storage.get('frost:wake-handoff'), 'pending', 'main-page open requests one handoff');
