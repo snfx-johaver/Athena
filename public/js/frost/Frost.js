@@ -2836,17 +2836,16 @@ async function setupVoice() {
       return { label, temporary: false };
     }
     async function applyNativeWidgetAction(action, isCurrent) {
+      if (typeof isCurrent !== 'function' || !isCurrent()) throw new Error('Widget conversation is no longer current');
       if (action.type === 'widget.present') {
         const result = presentWidgetAction(action);
         if (action.calendar) {
-          if (typeof isCurrent !== 'function' || !isCurrent()) throw new Error('Calendar conversation is no longer current');
           setWidgetMinimized(calendarWidget.element, false);
           calendarWidget.start();
           if (!calendarWidget.command(action.calendar)?.handled) throw new Error('Calendar display command is unavailable');
         }
         return result;
       }
-      if (typeof isCurrent !== 'function' || !isCurrent()) throw new Error('Widget conversation is no longer current');
       const id = activityWidgetId(action.widgetId, nativeActivityEnabled);
       const panel = widgetRegistry.get(id);
       if (!panel || panel.dataset.widgetReady === 'false') throw new Error(`Widget is unavailable: ${id}`);

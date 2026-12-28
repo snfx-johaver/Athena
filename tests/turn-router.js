@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
-const { classifyTurn, normalize, createFastPathHandler, READ_REASONS } = require('../lib/turnRouter');
+const { classifyTurn, normalize, readWidgetRequest, createFastPathHandler, READ_REASONS } = require('../lib/turnRouter');
 const { createClockFastPath } = require('../lib/frostClock');
 const { resolveResponseLanguage, validateResponseLanguage } = require('../lib/responseLanguage');
 
@@ -27,6 +27,14 @@ assert.equal(classifyTurn('Wat voor weer wordt het morgen?').reason, 'weather');
 assert.equal(classifyTurn('What time is it and what is the weather?').reason, 'weather');
 assert.equal(classifyTurn('Unread email today').reason, 'mail-read');
 assert.equal(classifyTurn('My to do list').reason, 'todo-read');
+for (const [text, reason] of [
+  ['Show the weather', 'weather'], ['Open mijn agenda widget', 'calendar-read'],
+  ['Laat de lampen zien', 'household-state'], ['Open my to do widget', 'todo-read'],
+]) assert.equal(classifyTurn(text).reason, reason, text);
+for (const text of ['Show my tasks', "What's the weather?", 'Show weather and turn off the lights',
+  'Laat het weer', 'Open my calendar tomorrow']) {
+  assert.equal(readWidgetRequest(text), null, text);
+}
 for (const text of ['Summarise my day', 'Summarize my day', 'Vat mijn dag samen']) {
   assert.equal(classifyTurn(text).reason, 'day-summary', text);
   assert.equal(classifyTurn(text).route, 'fast-path', text);
@@ -104,6 +112,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   const readLogs = [];
   const phraseCalls = [];
   let weatherReadSignal;
+  let weatherReadQuery;
   let weatherAvailable = true;
   const account = { id: 'fixture', provider: 'microsoft', capabilities: ['mail', 'calendar', 'todo'] };
   const otherProviderAccounts = [
@@ -127,6 +136,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
     now: () => new Date('2026-09-30T12:00:00Z'),
     weatherFastPath: async (_query, options) => {
+      weatherReadQuery = _query;
       weatherReadSignal = options.signal;
       return weatherAvailable ? { ok: true, text: 'Weather fixture.' }
         : { ok: false, text: 'Weather unavailable.' };
@@ -171,6 +181,25 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal((await read('Are the lights on in my office?')).text, 'Office is on.');
   assert.equal((await read('Zijn de lampen aan in mijn kantoor?', 'nl')).text, 'Office staat aan.');
   assert.equal(phraseCalls.length, 0, 'household reads do not invoke model phrasing');
+  const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+  const { sessionKeyFor } = require('../lib/openclawAgent');
+  const adapter = createOpenClawRuntimeAdapter({
+    nativeAgentAdmission: async () => ({ ok: true }), readOnlyFastPath: reader,
+    runConversation: async () => { throw new Error('Read widget request reached native model'); },
+  });
+  const native = { origin: 'openclaw-native-v1', binding: 'native-chat-turn-v1', agentId: 'frost',
+    sessionSeed: 'fixture', sessionKey: sessionKeyFor('fixture', 'frost'),
+    runId: '00000000-0000-4000-8000-000000000002', envelope: { experience: 'chat' } };
+  for (const [objective, expected] of [
+    ['Show the weather', 'Weather fixture.'],
+    ['Open mijn agenda widget', 'Vandaag in je agenda: Fixture; Other.'],
+    ['Open my to do widget', 'Your open tasks: Fixture.'],
+  ]) {
+    const result = await adapter.startNativeTurn({ objective, repository_context: { nativeAgent: native } },
+      { currentTurnLanguage: 'en', onLifecycleEvent: event => event.presentation ? { ok: true } : undefined });
+    assert.equal(result.text, expected, objective);
+  }
+  assert.equal(weatherReadQuery, 'weather');
   const timeoutDurations = [];
   const originalAbortTimeout = AbortSignal.timeout;
   AbortSignal.timeout = function timeout(ms) {

@@ -406,9 +406,24 @@ bindings, validates the existing widget schema and enabled catalog, and persists
 `task.presentation_requested`. This event requests presentation; it is not a
 receipt that the browser rendered anything. The current owning browser forwards
 it through `frost:native-presentation` to the existing widget coordinator, which
-retains its catalog and authorization checks. Arbitrary HTML, unknown or disabled
+retains its catalog and authorization checks. Present, refresh and dismiss all
+require the originating conversation and turn to remain current before changing
+the view. Arbitrary HTML, unknown or disabled
 widgets and foreign-run results are not presentation actions. Existing explicit
 widget controls and layout preferences remain available.
+
+Exact display requests for weather, calendar, To Do and lights on a fixed
+read-only Chat or Talk turn also request their corresponding enabled widget.
+The source read remains tool-free and returns its normal result or named
+failure; presentation uses the same server-bound task/run/request identity and
+browser currency checks, and does not prove that the widget rendered.
+Calendar display requests use the fixed reader's current-day scope. The home
+reader requires a specific mapped area, so a generic lights display request
+can return a named read failure even when presentation was requested.
+Other explicit open requests match catalog IDs and titles and use the same
+bound presentation request without a model or tools. Unknown, ambiguous and
+disabled targets are reported instead of guessing; an accepted request does
+not confirm that the browser rendered it.
 
 Voice uses the same durable task transport, selected native model, approvals and
 cancellation as typed chat. A completed native answer is spoken through the

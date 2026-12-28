@@ -1885,9 +1885,12 @@ snfx-online/
     browserTaskClient.js      Authenticated app-to-worker client and task ownership
     browserTaskUrl.js         Shared browser destination normalization and input errors
     widgetCatalog.js          Canonical widget catalogue and saved availability
+    widgetOpenIntent.js       Deterministic catalogue matching for explicit widget requests
+    widgetSessionBinding.js   Current owned conversation binding for isolated widget turns
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
     infrastructureDevices.js Configurable NAS and UniFi resource and update evidence
     widgetLayout.js           Account-owned widget layouts and revision-checked saves
+    widgetOpenIntent.js       Catalog-bound explicit widget-open intent matching
     controlWidgetModels.js    Evidence-backed dashboard projections and shared settings validation
     controlWidgets.js         Authenticated control-widget adapters, freshness and awareness persistence
     homeAssistantTelemetryConfig.js Shared direct/fallback MCP selection for read-only HA telemetry

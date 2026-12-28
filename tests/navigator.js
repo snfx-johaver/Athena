@@ -2690,6 +2690,164 @@ test('real widget retains selected context, renders routes, clears on conversati
   widget.stop(); widget.destroy();
   assert.equal(widget.element.isConnected, false);
 });
+test('isolated Chat and Talk widget sessions share only the current owned conversation', async () => {
+  const { nativeAgentContext } = require('../lib/nativeAgentMode');
+  const { createWidgetSessionBinding } = require('../lib/widgetSessionBinding');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-widget-binding-'));
+  const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-navigator');
+  const previousEndpoint = process.env.SNFX_BOARD_INGEST_URL;
+  const previousToken = process.env.SNFX_FROST_ACTION_TOKEN;
+  const originalFetch = globalThis.__widgetSessionFixtureFetch;
+  const originalProvider = globalThis.__widgetSessionFixtureProvider;
+  const conversations = new Map(), tasks = new Map(), sessions = new Map();
+  let duringCalculation;
+  const owner = 'alice', conversationId = randomUUID();
+  const target = { agentId: 'frost', sessionKey: 'agent:frost:owned', sessionId: 'owned-native' };
+  const metadata = identity => ({ mode: 'agent', provider: 'openclaw', native_agent_id: identity.agentId,
+    native_session_key: identity.sessionKey, native_session_id: identity.sessionId });
+  conversations.set(`${owner}:${conversationId}`, metadata(target));
+  sessions.set(target.sessionKey, target.sessionId);
+  const readConversation = async (actor, id) => conversations.get(`${actor}:${id}`) || null;
+  const repository = { async getNativeSourceTask(key, runId) {
+    const task = tasks.get(runId);
+    return task?.status === 'running' && task.repository_context.nativeAgent.sessionKey === key ? task : null;
+  } };
+  const resolver = createWidgetSessionBinding({ repository, readConversation, connect: async () => ({
+    methods: ['sessions.describe'], stop() {},
+    async request(_method, { key }) {
+      return { session: sessions.has(key) ? { key, sessionId: sessions.get(key) } : null };
+    },
+  }) });
+  process.env.SNFX_BOARD_INGEST_URL = 'https://athena.invalid/api/frost/boards';
+  process.env.SNFX_FROST_ACTION_TOKEN = 'fixture-token'.padEnd(32, 'x');
+  globalThis.__widgetSessionFixtureFetch = async (_url, init) => {
+    try { return new Response(JSON.stringify({ version: 1, identity: await resolver.resolve(JSON.parse(init.body)) })); }
+    catch (error) {
+      assert.equal(error.code, 'widget-session-unavailable');
+      return new Response('{}', { status: 409 });
+    }
+  };
+  globalThis.__widgetSessionFixtureProvider = () => {
+    const provider = fixture().provider;
+    const calculate = provider.calculateRoutes.bind(provider);
+    provider.calculateRoutes = async (...args) => {
+      const routes = await calculate(...args);
+      duringCalculation?.();
+      return routes.map(route => ({ ...route, dataFreshness: { checkedAt: new Date().toISOString(),
+        validUntil: new Date(Date.now() + 300000).toISOString() } }));
+    };
+    return provider;
+  };
+  try {
+    let source = (await fs.readFile(path.join(folder, 'index.mjs'), 'utf8'))
+      .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = value => value;')
+      .replace("import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';",
+        "const readSecretFileSync = () => { throw Object.assign(Error('missing'), { code: 'ENOENT' }); }; const writePrivateSecretFileAtomic = () => { throw Error('write tripwire'); };")
+      .replace("import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';",
+        "const dispatchGatewayMethod = async (_method, params) => ({ ok: true, payload: { session: { key: params.key, sessionId: 'owned-native' } } });")
+      .replace('await fetch(url,', 'await globalThis.__widgetSessionFixtureFetch(url,')
+      .replace('const provider = providers.createGoogleProvider({', 'const provider = globalThis.__widgetSessionFixtureProvider({')
+      .replace("process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw')", JSON.stringify(root));
+    for (const file of ['provider.cjs', 'journey.cjs', 'store.cjs', 'settings.cjs']) {
+      source = source.replace("'./" + file + "'", JSON.stringify(pathToFileURL(path.join(folder, file)).href));
+    }
+    const plugin = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+    const tools = [], methods = new Map();
+    plugin.register({ pluginConfig: {}, registerTool: tool => tools.push(tool),
+      registerGatewayMethod: (name, callback) => methods.set(name, callback), logger: { warn() {} } });
+    async function turn(actor, id, surface) {
+      const { context } = await nativeAgentContext({ turnId: randomUUID(), conversationId: id,
+        mode: 'agent', experience: 'chat', surface, objective: 'show the route' }, actor, readConversation);
+      const native = context.nativeAgent;
+      const task = { id: randomUUID(), owner: actor, status: 'running', repository_context: context };
+      tasks.set(native.runId, task);
+      const invocation = { agentId: 'frost', sessionKey: native.sessionKey, sessionId: randomUUID(),
+        assertInvocationCurrent() { if (task.status !== 'running') throw Error('revoked'); } };
+      sessions.set(invocation.sessionKey, invocation.sessionId);
+      const tool = tools[0].create(invocation);
+      async function invoke(input) {
+        const id = randomUUID();
+        const prepared = tool.prepareBeforeToolCallParams(input, { toolCallId: id,
+          hookContext: { ...invocation, runId: native.runId } });
+        return tool.execute(id, tool.finalizeBeforeToolCallParams(prepared, prepared));
+      }
+      return { task, native, invocation, tool, invoke };
+    }
+    const chat = await turn(owner, conversationId, 'chat');
+    const snapshot = await chat.invoke({ operation: 'snapshot' });
+    const changed = await chat.invoke({ operation: 'update-journey', drivingSafe: true,
+      expectedRevision: snapshot.structuredContent.state.revision });
+    assert.equal(changed.structuredContent.state.drivingSafe, true);
+    const route = await chat.invoke({ operation: 'calculate-route', origin, destination,
+      expectedRevision: changed.structuredContent.state.revision });
+    assert.equal(route.structuredContent.state.journey.routeOptions.length, 2);
+    const talk = await turn(owner, conversationId, 'voice');
+    assert.notEqual(talk.invocation.sessionKey, chat.invocation.sessionKey);
+    const continued = await talk.invoke({ operation: 'snapshot' });
+    assert.equal(continued.structuredContent.state.drivingSafe, true);
+    assert.equal(continued.structuredContent.state.journey.routeOptions.length, 2);
+    const talkSource = { agentId: 'frost', sessionKey: talk.invocation.sessionKey,
+      sessionId: talk.invocation.sessionId, runId: talk.native.runId };
+    assert.deepEqual(await resolver.resolve(talkSource), target);
+    let gatewayResult;
+    await methods.get('snfx.navigator.execute')({ params: { ...target, input: { operation: 'snapshot' } },
+      client: { connect: { role: 'operator', scopes: ['operator.write'] } }, hasCurrentClientAuthority: () => true,
+      respond: (...args) => { gatewayResult = args; } });
+    assert.equal(gatewayResult[0], true);
+    assert.equal(gatewayResult[1].state.drivingSafe, true);
+    assert.equal(gatewayResult[1].state.journey.routeOptions.length, 2);
+    assert.deepEqual(gatewayResult[1].state.journey.destination.coordinates, destination.coordinates);
+    const otherId = randomUUID();
+    const other = { agentId: 'frost', sessionKey: 'agent:frost:other', sessionId: 'other-native' };
+    conversations.set(`bob:${otherId}`, metadata(other)); sessions.set(other.sessionKey, other.sessionId);
+    const otherTurn = await turn('bob', otherId, 'chat');
+    assert.equal((await otherTurn.invoke({ operation: 'snapshot' })).structuredContent.state.drivingSafe, false);
+    const legacyId = randomUUID();
+    conversations.set(`${owner}:${legacyId}`, { mode: 'agent', provider: 'openclaw' });
+    const legacy = await turn(owner, legacyId, 'chat');
+    assert.equal((await legacy.invoke({ operation: 'snapshot' })).structuredContent.code, 'widget-session-unavailable');
+    await assert.rejects(resolver.resolve({ ...talkSource, sessionKey: chat.invocation.sessionKey }), /widget-session-unavailable/);
+    await assert.rejects(resolver.resolve({ ...talkSource, sessionId: chat.invocation.sessionId }), /widget-session-unavailable/);
+    talk.task.owner = 'bob';
+    await assert.rejects(resolver.resolve(talkSource), /widget-session-unavailable/);
+    talk.task.owner = owner;
+    sessions.set(target.sessionKey, 'replacement-native');
+    await assert.rejects(resolver.resolve(talkSource), /widget-session-unavailable/);
+    sessions.set(target.sessionKey, target.sessionId);
+    duringCalculation = () => sessions.set(target.sessionKey, 'replacement-native');
+    const interrupted = await talk.invoke({ operation: 'calculate-route', origin,
+      destination: { name: 'Another destination', coordinates: { latitude: 54, longitude: 6 } },
+      expectedRevision: continued.structuredContent.state.revision });
+    assert.equal(interrupted.structuredContent.code, 'widget-session-unavailable');
+    duringCalculation = null;
+    sessions.set(target.sessionKey, target.sessionId);
+    const stillCurrent = await talk.invoke({ operation: 'snapshot' });
+    assert.equal(stillCurrent.structuredContent.state.journey.destination.name, destination.name);
+    const id = randomUUID();
+    const prepared = talk.tool.prepareBeforeToolCallParams({ operation: 'snapshot' }, {
+      toolCallId: id, hookContext: { ...talk.invocation, runId: talk.native.runId },
+    });
+    const finalized = talk.tool.finalizeBeforeToolCallParams(prepared, prepared);
+    finalized.operation = 'clear';
+    await assert.rejects(talk.tool.execute(id, finalized), /widget-session-invocation-required/);
+    chat.task.status = 'completed';
+    await assert.rejects(chat.invoke({ operation: 'snapshot' }), /revoked/);
+    conversations.set(`${owner}:${conversationId}`, metadata(other));
+    const retired = await talk.invoke({ operation: 'snapshot' });
+    assert.equal(retired.structuredContent.code, 'widget-session-unavailable');
+    assert.equal(retired.isError, true);
+  } finally {
+    if (previousEndpoint === undefined) delete process.env.SNFX_BOARD_INGEST_URL;
+    else process.env.SNFX_BOARD_INGEST_URL = previousEndpoint;
+    if (previousToken === undefined) delete process.env.SNFX_FROST_ACTION_TOKEN;
+    else process.env.SNFX_FROST_ACTION_TOKEN = previousToken;
+    if (originalFetch === undefined) delete globalThis.__widgetSessionFixtureFetch;
+    else globalThis.__widgetSessionFixtureFetch = originalFetch;
+    if (originalProvider === undefined) delete globalThis.__widgetSessionFixtureProvider;
+    else globalThis.__widgetSessionFixtureProvider = originalProvider;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
 test('native tool and gateway require current invocation/operator authority and cannot expose provider secrets', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-navigator-native-'));
   try {
@@ -2712,6 +2870,7 @@ test('native tool and gateway require current invocation/operator authority and 
     await assert.rejects(tools[0].create({}).execute('call', { operation: 'snapshot' }), /invocation-required/);
     const identity = { agentId: 'main', sessionId: 'fixture-native', sessionKey: 'agent:main:native-fixture' };
     const tool = tools[0].create({ ...identity, assertInvocationCurrent() {} });
+    assert.equal(tool.catalogMode, 'direct-only', 'an authorized Navigator must be visible without a search');
     const receipt = await tool.execute('call', { operation: 'snapshot' });
     assert.equal(receipt.structuredContent.state.sessionId, identity.sessionId);
     assert.equal(receipt.structuredContent.mapConfiguration.configured, false);

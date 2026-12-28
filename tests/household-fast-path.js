@@ -190,6 +190,32 @@ function fake(entities, states = {}) {
     assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
   });
 
+  await check('read-widget requests cannot display after cancellation or on guarded turns', async () => {
+    const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
+    const { sessionKeyFor } = require('../lib/openclawAgent');
+    const native = { origin: 'openclaw-native-v1', binding: 'native-chat-turn-v1', agentId: 'frost',
+      sessionSeed: 'fixture', sessionKey: sessionKeyFor('fixture', 'frost'),
+      runId: '00000000-0000-4000-8000-000000000002', envelope: { experience: 'chat' } };
+    const task = { objective: 'Show the weather', repository_context: { nativeAgent: native } };
+    const controller = new AbortController();
+    const events = [];
+    const adapter = createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: async () => { controller.abort(); return { text: 'Read result.' }; },
+      runConversation: async () => { throw new Error('Unexpected model call'); },
+    });
+    const cancelled = await adapter.startNativeTurn(task, {
+      signal: controller.signal, onLifecycleEvent: event => events.push(event),
+    });
+    assert.equal(cancelled.code, 'client_gone');
+    assert.ok(!events.some(event => event.presentation));
+    const guarded = await adapter.startNativeTurn({
+      ...task, repository_context: { nativeAgent: { ...native, attachments: [{ id: 'fixture' }] } },
+    }, { onLifecycleEvent: event => events.push(event) });
+    assert.match(guarded.text, /unavailable/);
+    assert.ok(!events.some(event => event.presentation));
+  });
+
   await check('filler variants keep the original intent and entity identity', () => {
     for (const [clean, spoken] of [
       ['turn the light on', 'OK Frost, turn, uh, the light on'],
