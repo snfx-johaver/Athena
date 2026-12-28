@@ -191,6 +191,7 @@ const { createSpotifyBrowserRouter, spotifyBrowserSettingsPatch } = require('./l
 const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
 const { createCalendarRouter } = require('./lib/frostCalendar');
 const { createNavigator, createNavigatorRouter, createNavigatorAdminRouter } = require('./lib/navigator');
+const { createWidgetSessionBinding } = require('./lib/widgetSessionBinding');
 const { createFrostCallsRouter } = require('./lib/frostCalls');
 const { weatherContext: navigatorWeatherContext } = require('./integrations/openclaw/snfx-navigator/journey.cjs');
 const { createUnifiCameraRouter } = require('./lib/unifiCameraWidget');
@@ -1978,14 +1979,14 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   app.use('/api/frost/native-tasks', createNativeTaskRouter({
     service: agentFabricService, repository: agentFabricRepository, nativeConversations,
     requireToken: requireFrostActionRuntime, writeLimiter: frostIngestLimiter,
-    widgetSessionBinding: require('./lib/widgetSessionBinding').createWidgetSessionBinding({
+    widgetSessionBinding: { resolve: source => createWidgetSessionBinding({
       repository: agentFabricRepository,
       readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
       connect: () => connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
         scopes: ['operator.read'], clientDisplayName: 'Athena widget session binding',
       }),
-    }),
+    }).resolve(source) },
     audit: (...args) => dal.audit.log(...args),
   }));
   app.use('/api/frost/presentation', createFrostPresentationRouter({
