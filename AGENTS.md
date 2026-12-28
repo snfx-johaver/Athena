@@ -22,6 +22,10 @@ Short on purpose. Reference material lives in `docs/`.
     - Effects that cannot be proven exactly-once ship as: owner tap → one-use receipt → attempt once → result or `unknown` (never retried, owner notified). No cross-process atomicity proof required. This applies to calls, messages, board posts and calendar writes.
     - Owner button: owner tap, receipt bound to action + target, single use. No turn-race or language-race proofs.
     - Reports: pass / fail / not run, one-line reason. No caveat paragraphs.
+11. **Read verification and owner-gate tests (28-12-2026):**
+    - Read verification is the session's job: lights vs HA `/api/states`; calendar/day summary, mail and To Do vs direct Graph reads; weather `Source` in the rendered DOM. Never hand read checks to the owner. “Unverified” is not acceptable; fix the baseline read.
+    - For these two owner-gate tests only, the session may act as owner in Edge (signed-in Athena session): (a) Calendar: open the review for "FROST TEST - delete me" on Haverkort - Family Calendar, confirm title/time/no attendees/no recurrence match, tap approve, verify the event exists via Graph, then delete it and verify deletion. (b) Calls: open the review for a test call to ***049, confirm the target matches, tap approve, verify call initiation in logs, and end the call. Record receipts and timings for both.
+    - This does not relax the gate for any other target, event or message. Production use still requires Joris's own tap.
 
 ## Authorisation
 - **GO (log one line):** code, PRs, merge on green, releases, installs, operator replacement, config/allowlists, Workshop mode, restarts, rollbacks, bookkeeping deletes, read-only calls and self-tests, smoke tests.
