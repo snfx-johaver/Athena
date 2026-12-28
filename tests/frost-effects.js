@@ -187,14 +187,14 @@ async function checkApprovalReceipts() {
     sessionId: `${agentId}-session`, lifecycleRevision: `${agentId}-generation`, runId });
   const widgetRoot = { agentId: 'frost', sessionKey: 'agent:frost:widget-fixture',
     sessionId: 'frost-widget-session', lifecycleRevision: 'frost-widget-generation' };
-  const origin = { conversationId: 'conversation', root: generation('frost', 'root-run'),
-    child: generation('nexus', 'child-run'), toolCallId: 'tool-call' };
+  const origin = { kind: 'owner-turn', conversationId: 'conversation',
+    root: generation('frost', 'root-run'), toolCallId: 'tool-call' };
   let validOrigin = true;
   const current = structuredClone(origin);
   const options = { getPool: () => pool, ownerPrincipal: () => session.userId, verifyOrigin: async () => validOrigin,
     verifySessionGeneration: async ({ role, generation: candidate, origin: candidateOrigin }) =>
       require('node:util').isDeepStrictEqual(candidate,
-        candidateOrigin?.kind === 'calls-widget' ? widgetRoot : current[role]) };
+        candidateOrigin?.kind === 'calls-widget' ? widgetRoot : current.root) && role === 'root' };
   const store = createFrostApprovalReceipts(options);
   const disabled = createFrostApprovalReceipts({ ...options, verifyOrigin: undefined });
   const noGeneration = createFrostApprovalReceipts({ ...options, verifySessionGeneration: undefined });
@@ -208,6 +208,9 @@ async function checkApprovalReceipts() {
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   try {
     await assert.rejects(disabled.stage({ session, tool: 'messaging.send', action, origin }), { code: 'approval-origin-unverified' });
+    await assert.rejects(store.stage({ session, tool: 'messaging.send', action,
+      origin: { conversationId: 'conversation', root: origin.root,
+        child: generation('nexus', 'child-run'), toolCallId: 'tool-call' } }), { code: 'invalid-approval-origin' });
     const staged = await store.stage({ session, tool: 'messaging.send', action, origin });
     const listing = await (await fetch(url)).json();
     assert.deepEqual(listing.intents[0].action, action);
@@ -255,11 +258,11 @@ async function checkApprovalReceipts() {
       action: { ...action, message: 'changed' }, origin }), { code: 'approval-receipt-unavailable' });
     await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action,
       origin: { ...origin, root: { ...origin.root, runId: 'different' } } }), { code: 'approval-receipt-unavailable' });
-    current.child.lifecycleRevision = 'rebound-child';
+    current.root.lifecycleRevision = 'rebound-root';
     await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
       { code: 'approval-session-generation-unverified' });
     assert.equal((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1', [staged.id])).rows[0].consumed_at, null);
-    current.child.lifecycleRevision = origin.child.lifecycleRevision;
+    current.root.lifecycleRevision = origin.root.lifecycleRevision;
     await assert.rejects(noGeneration.claim({ session, id: staged.id, tool: 'messaging.send', action, origin }),
       { code: 'approval-session-generation-unverified' });
     await db.query("UPDATE frost_approval_receipts SET resolver_username='other' WHERE intent_id=$1", [staged.id]);
@@ -331,6 +334,40 @@ async function checkApprovalReceipts() {
       action: callAction, origin: callOrigin }), { code: 'approval-receipt-unavailable' },
     'A consumed call receipt cannot be replayed');
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
+}
+
+async function checkApprovalOriginVerifier() {
+  const { createFrostApprovalOriginVerifier } = require('../lib/frostApprovalOrigin');
+  const conversationId = randomUUID(), sessionId = randomUUID();
+  const rootInput = { agentId: 'frost', sessionKey: 'agent:frost:personal', sessionId,
+    runId: 'root-run' };
+  let gatewayCalls = 0;
+  const verifier = createFrostApprovalOriginVerifier({
+    ownerPrincipal: () => 'admin:00000000-0000-4000-8000-000000000101',
+    getPool: () => ({ async query() { return { rows: [{ id: conversationId }] }; } }),
+    async connect() {
+      return { async request(method, params) {
+        gatewayCalls++;
+        assert.equal(method, 'sessions.describe');
+        assert.deepEqual(params, { key: rootInput.sessionKey, agentId: rootInput.agentId });
+        return { session: { key: rootInput.sessionKey, sessionId, lifecycleRevision: 'root-generation',
+          activeRunIds: ['root-run'], archived: false } };
+      }, async stop() {} };
+    },
+  });
+  const resolved = await verifier.resolveToolOrigin({ root: rootInput, toolCallId: 'tool-call' });
+  assert.deepEqual(resolved, { kind: 'owner-turn', conversationId, toolCallId: 'tool-call',
+    root: { agentId: rootInput.agentId, sessionKey: rootInput.sessionKey, sessionId,
+      lifecycleRevision: 'root-generation', runId: 'root-run' } });
+  assert.equal(await verifier.verifyOrigin(resolved), true);
+  assert.equal(await verifier.verifySessionGeneration({ role: 'root', generation: resolved.root, origin: resolved }), true);
+  assert.equal(await verifier.verifySessionGeneration({ role: 'child', generation: resolved.root, origin: resolved }), false);
+  const beforeChild = gatewayCalls;
+  await assert.rejects(verifier.resolveToolOrigin({ root: rootInput,
+    child: { agentId: 'nexus', sessionKey: 'agent:nexus:child', sessionId: randomUUID(), runId: 'child-run' },
+    toolCallId: 'tool-call' }), { code: 'approval-origin-unverified' });
+  assert.equal(gatewayCalls, beforeChild, 'Child-origin input is refused before Gateway resolution');
+  assert.equal(await verifier.verifyOrigin({ ...resolved, child: { agentId: 'nexus' } }), false);
 }
 
 async function checkWidgetReceipts() {
@@ -1158,6 +1195,7 @@ async function main() {
   await checkWidgetCalendarDispatch();
   await checkCalendarWidgetReview();
   await checkLegacyUpgrade();
+  await checkApprovalOriginVerifier();
   await checkApprovalReceipts();
   await checkApprovalReceiptView();
   await checkApprovalReceiptPostgresRace();
@@ -1202,11 +1240,9 @@ async function main() {
   for (let index = 0; index < 21; index++) {
     const runId = randomUUID();
     const action = { channel: 'whatsapp', recipient: '15555550123@s.whatsapp.net', message: `fixture ${index}` };
-    const origin = { conversationId: 'fixture-conversation',
-      root: { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: randomUUID(),
-        lifecycleRevision: 'root-generation', runId: randomUUID() },
-      child: { agentId: 'nexus', sessionKey: `agent:nexus:fixture-${index}`, sessionId: randomUUID(),
-        lifecycleRevision: `child-generation-${index}`, runId }, toolCallId: `message-tool-${index}` };
+    const origin = { kind: 'owner-turn', conversationId: randomUUID(),
+      root: { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: randomUUID(),
+        lifecycleRevision: 'root-generation', runId }, toolCallId: `message-tool-${index}` };
     const intent = await approvals.stage({ session: ownerSession, tool: 'messaging.send', action, origin });
     await approvals.decide(ownerSession, { id: intent.id, briefHash: intent.brief_hash, decision: 'approve' });
     receipts.push({ intent, action, origin });
@@ -1217,7 +1253,7 @@ async function main() {
   const firstEffect = (await db.query('SELECT idempotency_key FROM frost_effects WHERE tool_call_id=$1',
     ['message-tool-0'])).rows[0];
   const audited = await store.get(firstEffect.idempotency_key);
-  assert.equal(audited.worker_agent_id, 'nexus');
+  assert.equal(audited.worker_agent_id, 'frost');
   assert.equal(audited.masked_recipient, '+*******0123');
   assert.equal(audited.channel, 'whatsapp');
   assert.equal(audited.audit_outcome, 'attempting');

@@ -29,16 +29,9 @@ function originInput(context, getEntry) {
       || !text(context?.agentId) || !text(context?.sessionKey)) fail('approval-origin-unverified');
   const childEntry = getEntry(context.agentId, context.sessionKey);
   if (childEntry?.sessionId !== context.sessionId) fail('approval-origin-unverified');
-  if (!childEntry.parentSessionKey) {
-    const root = sessionGeneration(context.agentId, context.sessionKey, childEntry, context.runId);
-    return { kind: 'owner-turn', conversationId: root.sessionId, root, toolCallId };
-  }
-  const match = /^agent:([^:]+):/.exec(childEntry.parentSessionKey);
-  if (!match || context.agentId !== 'nexus') fail('approval-origin-unverified');
-  const rootEntry = getEntry(match[1], childEntry.parentSessionKey);
-  const root = sessionRef(match[1], childEntry.parentSessionKey, rootEntry);
-  return { conversationId: root.sessionId, root,
-    child: sessionGeneration(context.agentId, context.sessionKey, childEntry, context.runId), toolCallId };
+  if (childEntry.parentSessionKey) fail('approval-origin-unverified');
+  const root = sessionGeneration(context.agentId, context.sessionKey, childEntry, context.runId);
+  return { kind: 'owner-turn', conversationId: root.sessionId, root, toolCallId };
 }
 
 export function createOwnerApprovalClient({ baseUrl, bearer, tool, getEntry, fetchImpl = globalThis.fetch,
@@ -93,7 +86,7 @@ export function createOwnerApprovalClient({ baseUrl, bearer, tool, getEntry, fet
         if (!receipt || receipt.intentId !== intent.id || receipt.tool !== tool
             || receipt.state !== 'attempting' || !/^[a-f0-9]{64}$/.test(receipt.idempotencyKey || '')
             || receipt.argsHash !== argsHash(action)
-            || receipt.taskId !== (intent.origin.child?.runId || intent.origin.root.runId)
+            || receipt.taskId !== intent.origin.root.runId
             || receipt.toolCallId !== context.toolCallId) {
           fail('approval-bridge-invalid-response');
         }

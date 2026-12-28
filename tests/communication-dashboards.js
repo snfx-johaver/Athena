@@ -7,6 +7,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const { createCallEngine } = require('../integrations/openclaw/snfx-calls/engine.cjs');
+const { effectKey, argsHash } = require('../integrations/openclaw/snfx-calls/effect-key.cjs');
 const { projectCallReceipt } = require('../lib/frostCalls');
 const { createCommunicationMessagingRouter, projectMessagingReceipt, createCommunicationMessagingAdminRouter,
   projectMessagingSettings } = require('../lib/communicationMessaging');
@@ -18,6 +19,23 @@ const request = { objective: 'Ask about availability', destinationName: 'Synthet
   openingMessage: 'Hello, I am Frost, an AI assistant. May I ask about availability?' };
 function engineFixture(options = {}) {
   const rows = new Map(), versions = new Map(), effects = [];
+  const ledgerRows = new Map();
+  const ledger = options.ledger || {
+    async get(key) { return ledgerRows.get(key); },
+    async reconcile(key) {
+      const row = ledgerRows.get(key);
+      if (!row) throw new Error('synthetic-call-effect-missing');
+      row.state = 'succeeded';
+      row.external_ref = `CA${'a'.repeat(32)}`;
+      return { state: row.state, external_ref: row.external_ref };
+    },
+    async settle(key, state, detail = {}) {
+      const row = ledgerRows.get(key);
+      if (!row) throw new Error('synthetic-call-effect-missing');
+      Object.assign(row, detail, { state });
+      return row;
+    },
+  };
   const activeIdentity = options.identity || identity;
   const historySessions = new Set([activeIdentity.sessionId, ...(options.historySessionIds || [])]);
   let version = 0, state = 'active';
@@ -34,7 +52,8 @@ function engineFixture(options = {}) {
   };
   const callId = randomUUID();
   const engine = createCallEngine({ store, historyAgentId: activeIdentity.agentId,
-    effects: options.ledger, readProviderEvidence: options.readProviderEvidence,
+    effects: ledger, readProviderEvidence: options.readProviderEvidence,
+    reconcileCall: async () => ({ confirmed: true, externalRef: `CA${'a'.repeat(32)}`, state: 'succeeded' }),
     assertHistoryCurrent: options.assertHistoryCurrent,
     authorizeHistory: async row => { if (!historySessions.has(row.sessionId)) throw new Error('call-session-retired'); },
     config: { allowedNumbers: [request.telephoneNumber, ...(options.allowedNumbers || [])],
@@ -55,19 +74,33 @@ function engineFixture(options = {}) {
       }
       throw new Error(`Unexpected synthetic RPC ${method}`);
     } });
-  return { engine, rows, effects, store, callId, setState(value) { state = value; } };
+  async function start(id, revision, owner = activeIdentity) {
+    const invocation = { ...owner, runId: owner.runId || randomUUID(), toolCallId: owner.toolCallId || randomUUID() };
+    const action = await engine.approvalAction(id, revision, invocation);
+    const key = effectKey({ taskId: id, step: 'voicecall.initiate', args: action.effectArgs });
+    const hash = argsHash(action.effectArgs);
+    ledgerRows.set(key, { action_id: id, idempotency_key: key, tool: 'twilio.call', state: 'attempting',
+      args_hash: hash, task_id: invocation.runId, tool_call_id: invocation.toolCallId,
+      attempt_count: 1, external_ref: null, manual_resolution: null });
+    return engine.start(id, revision, invocation, { actionId: id, idempotencyKey: key,
+      argsHash: hash, tool: 'twilio.call', state: 'attempting', taskId: invocation.runId,
+      toolCallId: invocation.toolCallId });
+  }
+  return { engine, rows, effects, store, callId, start, setState(value) {
+    state = value;
+  } };
 }
 test('local call removal redacts history but cannot remove active/uncertain calls or reset hourly admission', async () => {
   const f = engineFixture(), brief = await f.engine.prepare(request, identity);
   const selection = [{ id: brief.id, revision: brief.revision }];
   await assert.rejects(f.engine.removeLocal(selection, { ...identity, sessionId: randomUUID() }), /not found/);
   await assert.rejects(f.engine.removeLocal([{ id: brief.id, revision: 'wrong' }], identity), /Only reviewed/);
-  await f.engine.start(brief.id, brief.revision, identity);
-  await assert.rejects(f.engine.removeLocal(selection, identity), /Active and uncertain/);
+  await f.start(brief.id, brief.revision, identity);
+  await assert.rejects(f.engine.removeLocal(selection, identity), /unresolved ledger effect is locked/);
   f.setState('completed'); await f.engine.detail(brief.id, identity);
   f.setState('active');
   await assert.rejects(f.engine.removeLocal(selection, identity), /active or uncertain/);
-  f.setState('completed');
+  f.setState('completed'); await f.engine.detail(brief.id, identity);
   const receipt = await f.engine.removeLocal(selection, identity);
   assert.deepEqual(receipt, { removed: [brief.id], providerDeleted: false });
   assert.equal(f.rows.get(brief.id).request, undefined);
@@ -76,7 +109,7 @@ test('local call removal redacts history but cannot remove active/uncertain call
   assert.deepEqual((await f.engine.snapshot(identity)).calls, []);
   await assert.rejects(f.engine.detail(brief.id, identity), /not found/);
   const next = await f.engine.prepare(request, identity);
-  await assert.rejects(f.engine.start(next.id, next.revision, identity), /hourly/);
+  await assert.rejects(f.start(next.id, next.revision, identity), /hourly/);
   assert.equal(f.effects.filter(method => method === 'voicecall.initiate').length, 1);
   assert.equal(f.effects.some(method => /delete|remove|end/.test(method)), false);
 });
@@ -215,7 +248,7 @@ test('Frost administrator retains legacy call history without acquiring its acti
 });
 test('administrator detail is read-only and refuses transcript substitution for retired source generations', async () => {
   const f = engineFixture(), brief = await f.engine.prepare(request, identity);
-  await f.engine.start(brief.id, brief.revision, identity); f.setState('completed');
+  await f.start(brief.id, brief.revision, identity); f.setState('completed');
   await f.engine.detail(brief.id, identity);
   const before = JSON.stringify([...f.rows]);
   const detail = await f.engine.retainedDetail(brief.id);
@@ -238,7 +271,7 @@ test('ordinary snapshots and administrator detail accept the stock history shape
     return { sessionKey: input.sessionKey, sessionId: mismatch ? randomUUID() : identity.sessionId, hasMore: false, messages: [] };
   } });
   const brief = await f.engine.prepare(request, identity);
-  await f.engine.start(brief.id, brief.revision, identity);
+  await f.start(brief.id, brief.revision, identity);
   assert.equal((await f.engine.snapshot(identity)).calls[0].id, brief.id);
   assert.equal((await f.engine.retainedDetail(brief.id)).call.id, brief.id);
   mismatch = true;
@@ -273,14 +306,14 @@ test('administrator exact provider evidence requires a matching ledger and nativ
 test('administrator removal allows only confirmed terminal records and preserves admission accounting', async () => {
   const f = engineFixture(), brief = await f.engine.prepare(request, identity), selection = [{ id: brief.id, revision: brief.revision }];
   await assert.rejects(f.engine.removeHistory(selection), /Only reviewed/);
-  await f.engine.start(brief.id, brief.revision, identity);
-  await assert.rejects(f.engine.removeHistory(selection), /Active and uncertain/);
+  await f.start(brief.id, brief.revision, identity);
+  await assert.rejects(f.engine.removeHistory(selection), /unresolved ledger effect is locked/);
   f.setState('completed'); await f.engine.detail(brief.id, identity);
   const result = await f.engine.removeHistory(selection);
   assert.equal(result.source, 'frost-calls-history'); assert.equal(result.providerDeleted, false);
   assert.ok(f.rows.get(brief.id).dispatchedAt); assert.equal(f.rows.get(brief.id).request, undefined);
   const next = await f.engine.prepare(request, identity);
-  await assert.rejects(f.engine.start(next.id, next.revision, identity), /hourly/);
+  await assert.rejects(f.start(next.id, next.revision, identity), /hourly/);
   const receipt = await f.engine.retainedHistory();
   assert.equal(receipt.page.matching, 1);
   assert.throws(() => projectCallHistoryReceipt('list', { ...receipt, provider: {
@@ -297,7 +330,7 @@ test('administrator transcripts report output bounds and recheck current authori
         content: `Voice call ${f.callId}\nTranscript:\n` + Array(600).fill('Assistant: Synthetic bounded speech.').join('\n') }] }),
   });
   const brief = await f.engine.prepare(request, identity);
-  await f.engine.start(brief.id, brief.revision, identity);
+  await f.start(brief.id, brief.revision, identity);
   const detail = await f.engine.retainedDetail(brief.id);
   assert.equal(detail.call.transcript.length, 500);
   assert.equal(detail.call.transcriptComplete, false);
@@ -312,10 +345,11 @@ test('native retained-history methods require current administrator scopes and c
   const source = fs.readFileSync(path.join(root, 'integrations', 'openclaw', 'snfx-calls', 'index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-    'isBlockedHostnameOrIp', 'requests', 'engines', 'twilioReconciliation', source)(value => value,
+    'isBlockedHostnameOrIp', 'requests', 'engines', 'twilioReconciliation', 'createOwnerApprovalClient', source)(value => value,
     async () => { throw new Error('No external RPC is authorized by this fixture'); }, async () => null, () => false,
     require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine },
-    require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
+    require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'),
+    () => ({ claim: async () => { throw new Error('No synthetic owner approval was requested'); } }));
   plugin.register({ pluginConfig: {}, logger: { warn() {} }, on() {}, registerTool() {},
     registerGatewayMethod(name, handler, options) { methods.set(name, handler); registrations.set(name, options.scope); },
     runtime: { config: { current: () => ({ plugins: { entries: { 'voice-call': { config: { agentId: identity.agentId } } } } }) },
@@ -349,7 +383,8 @@ test('Frost native history reads only the exact legacy session generation', asyn
   let currentSession = legacy.sessionId, historyReads = 0;
   const source = fs.readFileSync(path.join(root, 'integrations', 'openclaw', 'snfx-calls', 'index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
-  const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'requests', 'engines', source)(value => value,
+  const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'requests', 'engines',
+    'createOwnerApprovalClient', source)(value => value,
     async (method, params) => {
       if (method === 'sessions.describe') return { ok: true, payload: { session: { key: params.key, sessionId: currentSession } } };
       if (method === 'voicecall.status') return { ok: true, payload: { found: true,
@@ -361,7 +396,8 @@ test('Frost native history reads only the exact legacy session generation', asyn
             content: `Voice call ${f.callId}\nOutcome: completed\n\nTranscript:\nCallee: Confirmed.` }] } };
       }
       throw new Error(`Unexpected RPC ${method}`);
-    }, require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine });
+    }, require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine },
+    () => ({ claim: async () => { throw new Error('No synthetic owner approval was requested'); } }));
   plugin.register({ pluginConfig: {}, logger: { warn() {} }, on() {}, registerTool() {},
     registerGatewayMethod(name, handler) { methods.set(name, handler); },
     runtime: { config: { current: () => ({ plugins: { entries: { 'voice-call': { config: { agentId: 'frost' } } } } }) },
@@ -389,13 +425,13 @@ test('provider evidence gateway requires live admin read authority before and af
   let current = true, revoke = false, reads = 0;
   const source = fs.readFileSync(path.join(root, 'integrations', 'openclaw', 'snfx-calls', 'index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
-  const plugin = new Function('definePluginEntry', 'requests', 'engines', source)(value => value,
+  const plugin = new Function('definePluginEntry', 'requests', 'engines', 'createOwnerApprovalClient', source)(value => value,
     require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine: () => ({
       async retainedProviderEvidence(requestId) {
         reads++; assert.equal(requestId, id); if (revoke) current = false;
         return { source: 'frost-calls-provider-evidence', id, sid, status: 'completed', durationSeconds: 12 };
       },
-    }) });
+    }) }, () => ({ claim: async () => { throw new Error('No synthetic owner approval was requested'); } }));
   plugin.register({ pluginConfig: {}, logger: { warn() {} }, on() {}, registerTool() {},
     registerGatewayMethod(name, handler) { methods.set(name, handler); },
     runtime: { config: { current: () => ({}) }, state: { openKeyedStoreV2() { return {}; } } } });

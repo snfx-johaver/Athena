@@ -402,6 +402,7 @@ async function main() {
       const { argsHash, createFrostEffectsStore } = require('../lib/frostEffects');
       const db = new PGlite();
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/016_frost_todo_effect_guard.sql'), 'utf8'));
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/017_frost_effect_approval_receipts.sql'), 'utf8'));
       const pool = { query: (...args) => db.query(...args),
@@ -440,7 +441,10 @@ async function main() {
         assert.equal((await effect(general, { operation: 'list' })).status, 401);
         assert.equal((await fetch(origin + '/native', { headers: { Authorization: 'Bearer ' + calls } })).status, 401);
         const begin = (tool, actionId, key, guardArgs) => ({ operation: 'begin', tool, actionId, idempotencyKey: key,
-          taskId: key, argsHash: 'synthetic-hash', ...(guardArgs ? { guardArgs } : {}) });
+          taskId: key, argsHash: 'synthetic-hash',
+          ...(['messaging.send', 'twilio.call'].includes(tool) ? { audit: { workerAgentId: 'frost',
+            maskedRecipient: '+*******0123', channel: tool === 'twilio.call' ? 'voice' : 'whatsapp' } } : {}),
+          ...(guardArgs ? { guardArgs } : {}) });
         const messageArgs = { fixture: 'message' }, runId = crypto.randomUUID(), toolCallId = 'message-call';
         const messageApproval = { version: 1, receiptId: crypto.randomUUID(),
           source: 'openclaw.plugin-approval', decision: 'allow-once',
@@ -449,7 +453,8 @@ async function main() {
             runId, toolCallId } };
         const messageBegin = { operation: 'begin', tool: 'messaging.send', actionId: crypto.randomUUID(),
           idempotencyKey: 'message-row', taskId: runId, toolCallId,
-          argsHash: argsHash(messageArgs), args: messageArgs, approvalReceipt: messageApproval };
+          argsHash: argsHash(messageArgs), args: messageArgs, approvalReceipt: messageApproval,
+          audit: { workerAgentId: 'frost', maskedRecipient: '+*******0123', channel: 'whatsapp' } };
         assert.equal((await effect(calls, begin('messaging.send', crypto.randomUUID(), 'wrong'))).status, 403);
         assert.equal((await effect(messaging, begin('twilio.call', crypto.randomUUID(), 'wrong'))).status, 403);
         assert.equal((await effect(calls, begin('microsoft.todo.native', crypto.randomUUID(), 'wrong',
@@ -468,7 +473,7 @@ async function main() {
         assert.equal((await effect(messaging, { operation: 'attempting', idempotencyKey: 'message-row' })).status, 200);
         assert.equal((await effect(messaging, { operation: 'settle', idempotencyKey: 'message-row', state: 'succeeded' })).status, 403);
         assert.equal((await effect(messaging, { operation: 'settle', idempotencyKey: 'message-row',
-          state: 'succeeded', deliveryConfirmed: true, externalRef: 'caller-supplied-id' })).status, 403,
+          state: 'succeeded', deliveryConfirmed: true, externalRef: 'caller-supplied-id' })).status, 400,
         'Caller-supplied delivery flags cannot settle a messaging effect');
         assert.equal((await effect(messaging, { operation: 'settle', idempotencyKey: 'message-row',
           state: 'unknown', externalRef: 'source-accepted-id',
@@ -483,7 +488,8 @@ async function main() {
           assert.equal((await effect(todo, { operation, idempotencyKey: 'call-row', state: 'unknown' })).status, 403);
           assert.equal((await effect(todo, { operation, idempotencyKey: 'message-row', state: 'unknown' })).status, 403);
         }
-        await store.attempting('call-row'); await store.settle('call-row', 'unknown');
+        await db.query(`UPDATE frost_effects SET state='unknown',attempt_count=1
+          WHERE idempotency_key='call-row'`);
         await store.settle('todo-row', 'unknown');
         assert.deepEqual((await (await effect(calls, { operation: 'list' })).json()).effects.map(row => row.tool), ['twilio.call']);
         assert.deepEqual((await (await effect(messaging, { operation: 'list' })).json()).effects.map(row => row.tool), ['messaging.send']);

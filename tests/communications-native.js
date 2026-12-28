@@ -74,6 +74,20 @@ async function fixture() {
     approvals, approvalClaims: () => approvalClaims,
   };
 }
+test('owner approval refuses a spawned-worker origin before contacting the bridge', async () => {
+  const { createOwnerApprovalClient } = await import(pathToFileURL(path.join(__dirname,
+    '../integrations/openclaw/owner-approval.mjs')).href);
+  let requests = 0;
+  const client = createOwnerApprovalClient({ baseUrl: 'http://fixture.invalid', bearer: 'synthetic',
+    tool: 'messaging.send', getEntry: () => ({ sessionId: caller.sessionId,
+      lifecycleRevision: caller.lifecycleRevision, parentSessionKey: 'agent:frost:owner' }),
+    fetchImpl: async () => { requests++; throw new Error('must not contact the approval bridge'); } });
+  await assert.rejects(client.claim({ action: { channel: 'signal', recipient: '+15555550123', message: 'fixture' },
+    context: { agentId: 'nexus', sessionKey: 'agent:nexus:child', sessionId: caller.sessionId,
+      runId: '00000000-0000-4000-8000-000000000003', toolCallId: 'child-tool-call' },
+    check() {} }), { code: 'approval-origin-unverified' });
+  assert.equal(requests, 0);
+});
 test('bounded Signal reader returns only authorized projected text and honest missing coverage', async () => {
   const f = await fixture();
   const result = await f.reader(f.context, { limit: 1 });
