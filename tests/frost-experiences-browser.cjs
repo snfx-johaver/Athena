@@ -21,6 +21,17 @@ let conversation = null, content = '<h1>Fixture project</h1>', hash = 'fixture-o
 let sourceRejects = 1;
 const requests = [];
 const imageTurns = [];
+const weatherOnly = process.argv.includes('--weather-only');
+let weatherTask;
+const weatherReader = weatherOnly && require('../lib/frostReadOnly').createFrostReadOnly({
+  weatherFastPath: require('../lib/weather').createWeatherFastPath({
+    loadForecast: async () => ({ location: 'Fixture', current: { temperatureC: 20, condition: 'Clear',
+      apparentC: 20, humidityPercent: 50, windKmh: 5 } }),
+  }),
+  phrase: async (value, language) => value + `\n**${language === 'nl' ? 'zonnig' : 'sunny'}**`
+    + '\n[Details](https://example.test/)',
+  logger: { warn() {} },
+});
 let releaseFrostModule;
 const frostModuleReady = process.argv.includes('--deliver-only')
   ? new Promise(resolve => { releaseFrostModule = resolve; }) : null;
@@ -260,8 +271,33 @@ async function fixture(req, res) {
     let body = '';
     for await (const chunk of req) body += chunk;
     const input = JSON.parse(body);
+    if (weatherOnly) {
+      const dutch = input.objective === 'Wat is het weer vandaag?';
+      assert(dutch || input.objective === "What's the weather today?");
+      const route = require('../lib/turnRouter').classifyTurn(input.objective);
+      assert.equal(route.reason, 'weather');
+      const answer = (await weatherReader(route, input.objective, { language: dutch ? 'nl' : 'en' })).text;
+      weatherTask = { id: '22222222-2222-4222-8222-222222222222', status: 'completed',
+        correlation_id: input.turnId, result_summary: answer, runtime_id: 'openclaw', agent_id: 'frost',
+        repository_context: { answerSource: 'weather-fast-path', nativeAgent: {
+          origin: 'openclaw-native-v1', binding: 'native-chat-turn-v1',
+          conversationId: input.conversationId, runId: '33333333-3333-4333-8333-333333333333',
+        } } };
+      conversation.messages.push({ role: 'user', content: input.objective },
+        { role: 'assistant', content: answer, metadata: { mode: 'agent', runtimeId: 'athena-template',
+          answerSource: 'weather-fast-path' } });
+      return json({ task: { ...weatherTask, status: 'running' } });
+    }
     if (input.attachments?.length) imageTurns.push(input);
     return json({ error: 'Fixture refuses execution after inspecting the native request.' }, 422);
+  }
+  if (weatherOnly && url.pathname === '/api/frost/tasks/22222222-2222-4222-8222-222222222222/events/stream') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+    res.end('event: task.completed\ndata: {}\n\n');
+    return;
+  }
+  if (weatherOnly && url.pathname === '/api/frost/tasks/22222222-2222-4222-8222-222222222222') {
+    return json({ task: weatherTask });
   }
   if (url.pathname === '/api/frost/runtimes') return json({ runtimes: [{
     id: 'openclaw', runtimeType: 'agent-runtime', configured: true, enabled: true, canStartTasks: true,
@@ -440,6 +476,44 @@ async function main() {
     assert.deepEqual(await client.evaluate('fixtureCaptureCalls[0]'), { video: true, audio: true });
     await client.wait('document.activeElement===document.querySelector(".frost-input")',
       'the initial chat opening finishes its delayed input autofocus');
+    if (weatherOnly) {
+      for (const prompt of ["What's the weather today?", 'Wat is het weer vandaag?']) {
+        await client.evaluate(`document.querySelector('.frost-input').value=${JSON.stringify(prompt)};
+          document.querySelector('.frost-send-btn').click()`);
+        await client.wait(`(()=>{
+          const node=[...document.querySelectorAll('.frost-msg-assistant')].at(-1);
+          return node?.querySelector('strong')?.innerText===${JSON.stringify(prompt.startsWith('Wat') ? 'zonnig' : 'sunny')}
+            &&node.textContent.includes('https://open-meteo.com/');
+        })()`, 'terminal weather reply arrives');
+        const reply = await client.evaluate(`(()=>{
+          const node=[...document.querySelectorAll('.frost-msg-assistant')].at(-1);
+          return { visible:node.innerText.trim(), bold:node.querySelector('strong')?.innerText,
+            link:node.querySelector('a')?.innerText };
+        })()`);
+        assert(reply.visible.endsWith('https://open-meteo.com/'), JSON.stringify(reply));
+        assert.equal(reply.bold, prompt.startsWith('Wat') ? 'zonnig' : 'sunny');
+        assert.equal(reply.link, 'Details');
+      }
+      conversation.messages.push({ role: 'assistant',
+        content: 'Source: [Open-Meteo](https://open-meteo.com/)',
+        metadata: { mode: 'agent', runtimeId: 'athena-template' } });
+      await client.evaluate('document.querySelector(".frost-history-toggle").click()');
+      await client.wait(`!!document.querySelector('[data-conversation-id="${projectId}"]')`, 'weather history is listed');
+      await client.evaluate(`document.querySelector('[data-conversation-id="${projectId}"]').click()`);
+      await client.wait(`document.querySelectorAll('.frost-msg-assistant').length===3`, 'weather history reopens');
+      const restored = await client.evaluate(`[...document.querySelectorAll('.frost-msg-assistant')]
+        .map(node=>({visible:node.innerText.trim(), bold:node.querySelector('strong')?.innerText,
+          link:node.querySelector('a')?.innerText, href:node.querySelector('a')?.href}))`);
+      assert.deepEqual(restored.slice(0, 2).map(reply => reply.bold), ['sunny', 'zonnig']);
+      assert(restored.slice(0, 2).every(reply => reply.visible.endsWith('https://open-meteo.com/') && reply.link === 'Details'),
+        JSON.stringify(restored));
+      assert.equal(restored[2].href, 'https://open-meteo.com/');
+      assert.equal(restored[2].link, 'Open-Meteo');
+      assert.equal(restored[2].visible.endsWith('https://open-meteo.com/'), false,
+        'a hidden link target must not satisfy the visible URL check');
+      console.log('Weather Chat rendering passed in English and Dutch.');
+      return;
+    }
     if (process.argv.includes('--deliver-only')) {
       await client.evaluate('document.querySelector(".frost-experience-selector button:nth-child(3)").click()');
       await client.wait('document.querySelector(".frost-panel").dataset.experience==="code"'
