@@ -10,6 +10,12 @@ const editorCopy = {
     unavailable: 'The selected event could not be loaded. Refresh before editing.',
     readonly: 'This event is read-only. Its provider does not allow a verified change.',
     failed: 'The calendar editor could not be loaded.',
+    conversationMissing: 'Open a Frost conversation and send a message before adding an event.',
+    turnMissing: 'Send a message in this Frost conversation before adding an event.',
+    languageMissing: 'Send a clear message in English or Dutch in this Frost conversation, then try again.',
+    contextDenied: 'Calendar approval is not available for this session. Refresh, check owner access, and try again.',
+    contextUnavailable: 'Calendar approval context is unavailable. Refresh and try again; if it persists, check calendar approval settings.',
+    contextInvalid: 'Calendar approval context could not be verified. Refresh and try again.',
     deleteReview: 'Review event deletion', editor: 'Event editor',
     deleteTitle: 'Delete event', createTitle: 'New event', editTitle: 'Edit event',
     close: 'Close event editor', calendar: 'Calendar', title: 'Title', allDay: 'All day',
@@ -41,6 +47,12 @@ const editorCopy = {
     unavailable: 'De geselecteerde afspraak kon niet worden geladen. Vernieuw voordat je deze bewerkt.',
     readonly: 'Deze afspraak is alleen-lezen. De aanbieder staat geen gecontroleerde wijziging toe.',
     failed: 'De agenda-editor kon niet worden geladen.',
+    conversationMissing: 'Open een Frost-gesprek en stuur een bericht voordat je een afspraak toevoegt.',
+    turnMissing: 'Stuur een bericht in dit Frost-gesprek voordat je een afspraak toevoegt.',
+    languageMissing: 'Stuur een duidelijk bericht in het Nederlands of Engels in dit Frost-gesprek en probeer opnieuw.',
+    contextDenied: 'Agendagoedkeuring is niet beschikbaar voor deze sessie. Vernieuw, controleer de eigenaarstoegang en probeer opnieuw.',
+    contextUnavailable: 'De context voor agendagoedkeuring is niet beschikbaar. Vernieuw en probeer opnieuw; controleer anders de instellingen voor agendagoedkeuring.',
+    contextInvalid: 'De context voor agendagoedkeuring kon niet worden gecontroleerd. Vernieuw en probeer opnieuw.',
     deleteReview: 'Verwijdering van afspraak bekijken', editor: 'Afspraak bewerken',
     deleteTitle: 'Afspraak verwijderen', createTitle: 'Nieuwe afspraak', editTitle: 'Afspraak bewerken',
     close: 'Agenda-editor sluiten', calendar: 'Agenda', title: 'Titel', allDay: 'Hele dag',
@@ -402,7 +414,11 @@ export function createCalendarWidget(options = {}) {
         method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body), signal: controller.signal,
       });
-      if (!response.ok) throw new Error('Calendar approval request unavailable');
+      if (!response.ok) {
+        const error = new Error('Calendar approval request unavailable');
+        error.status = response.status;
+        throw error;
+      }
       return await response.json();
     } finally { clearTimeout(timer); controllers.delete(controller); }
   }
@@ -441,8 +457,11 @@ export function createCalendarWidget(options = {}) {
     const token = generation;
     const conversationId = options.conversation?.() || '';
     const context = options.surface === 'page' ? null : options.conversationContext?.();
+    const locale = (doc.documentElement.lang || win.navigator.language || 'en').toLowerCase();
+    let copy = options.surface === 'page' ? editorCopy.en : editorCopy[locale.split('-')[0]] || editorCopy.en;
+    let resolvedLanguage = null, turnRef = null;
     if (options.surface !== 'page' && (!conversationId || context?.id !== conversationId
-        || !Number.isSafeInteger(context?.generation))) { notice('⚠', true); return; }
+        || !Number.isSafeInteger(context?.generation))) { notice(copy.conversationMissing, true); return; }
     const current = () => {
       if (!active || token !== generation) return false;
       if (options.surface === 'page') return true;
@@ -450,19 +469,22 @@ export function createCalendarWidget(options = {}) {
       return latest?.id === conversationId && latest.generation === context.generation
         && (options.conversation?.() || '') === conversationId;
     };
-    let copy = editorCopy.en, resolvedLanguage = null, turnRef = null;
     let existing;
     try {
       if (options.surface !== 'page') {
         let contextResult;
         try { contextResult = await approvalRequest('context', { conversationId }); }
-        catch { if (current()) notice('⚠', true); return; }
-        if (!current()) return;
-        if (contextResult?.conversationId !== conversationId || !Object.hasOwn(editorCopy, contextResult.language)
-            || !/^[a-f0-9]{64}$/.test(contextResult.turnRef || '')) {
-          notice('⚠', true); return;
+        catch (error) {
+          if (current()) notice(error?.status === 401 || error?.status === 403 ? copy.contextDenied : copy.contextUnavailable, true);
+          return;
         }
-        resolvedLanguage = contextResult.language; turnRef = contextResult.turnRef; copy = editorCopy[resolvedLanguage];
+        if (!current()) return;
+        if (contextResult?.conversationId !== conversationId) { notice(copy.contextInvalid, true); return; }
+        if (Object.hasOwn(editorCopy, contextResult.language)) copy = editorCopy[contextResult.language];
+        if (contextResult.turnRef === null) { notice(copy.turnMissing, true); return; }
+        if (!/^[a-f0-9]{64}$/.test(contextResult.turnRef || '')) { notice(copy.contextInvalid, true); return; }
+        if (!Object.hasOwn(editorCopy, contextResult.language)) { notice(copy.languageMissing, true); return; }
+        resolvedLanguage = contextResult.language; turnRef = contextResult.turnRef;
       }
       const target = selected && calendars.find(calendar => calendar.entityId === selected.calendarId);
       if (action !== 'create' && !target?.accountId) { notice(copy.choose, true); return; }
