@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.147.0](https://github.com/snfx-johaver/Athena/compare/v5.146.8...v5.147.0) (2026-12-28)
+
+
+### Added
+
+* **frost:** enable skill workshop by default ([8b142de](https://github.com/snfx-johaver/Athena/commit/8b142dedf315db5e8b3a179d466e0e9283c16898))
+
 ## [5.146.8](https://github.com/snfx-johaver/Athena/compare/v5.146.7...v5.146.8) (2026-12-28)
 
 
