@@ -12729,7 +12729,8 @@
         if (role === 'assistant' && metadata && metadata.nativeRootResponse === true) {
           window.SNFXNativeExecutionDetails.append(div, metadata);
         }
-        if (role === 'assistant' && typeof appendExecutionVisibility === 'function') {
+        if (role === 'assistant' && metadata?.answerSource !== 'weather-fast-path'
+            && typeof appendExecutionVisibility === 'function') {
           appendExecutionVisibility(div, metadata);
         }
         if (role === 'assistant' && String(content || '').trim()
@@ -14039,7 +14040,7 @@
                 } else {
                   taskMessage.innerHTML = formatMarkdown(body, 'assistant');
                 }
-                var templateReply = ['greeting-template-v1', 'clock-fast-path']
+                var templateReply = ['greeting-template-v1', 'clock-fast-path', 'weather-fast-path']
                   .includes(latest.repository_context?.answerSource);
                 if (nativeTurn && !templateReply) {
                   const replyMedia = latest.repository_context?.nativeReplyMedia;
