@@ -312,7 +312,7 @@ async function main() {
     speech.update('The revised answer.');
     await speech.finish('The confirmed corrected answer.');
     assert.deepStrictEqual(f.synthesized, ['The initial spoken answer.', 'The confirmed corrected answer.']);
-    assert.strictEqual(f.errors.length, 1);
+    assert.strictEqual(f.errors.length, 0, 'typed read-aloud revisions do not add a Talk warning to chat');
   }
   {
     const f = nativeFixture();
@@ -326,7 +326,7 @@ async function main() {
       'A revised typed reply must speak the confirmed final instead of remaining silent');
     await speech.finish('The confirmed final answer.');
     assert.strictEqual(f.synthesized.length, 1, 'Terminal reconciliation cannot repeat revised read-aloud');
-    assert.strictEqual(f.errors.length, 1, 'Revision is reported once, not silently replayed');
+    assert.strictEqual(f.errors.length, 0, 'typed read-aloud revisions do not add a Talk warning to chat');
     assert.strictEqual(f.armed, 0, 'Typed revisions never acquire microphone input');
   }
   {

@@ -11,8 +11,8 @@ belong in private runtime configuration, never in shared documentation.
 - ATHENA routes each turn with rules through `lib/turnRouter.js`.
 - Deterministic fast paths answer directly when the intent and canonical source
   are supported.
-- Supported read fast paths use fixed app-code source requests; the local model
-  phrases results with an empty tool catalog. A recognized read miss fails closed.
+- Supported read fast paths use fixed app-code source requests; any local-model
+  phrasing uses an empty tool catalog. A recognized read miss fails closed.
 - Everything else goes to one agent, `frost` (qwen3.8-27b, slot 0 live).
 - Talk binds to `frost`. `/api/ai/chat`, realtime and native ingress use the same
   router.
@@ -83,10 +83,12 @@ ledger records. They execute only against the required matching approval.
 Read turns use allowlisted Home Assistant state GETs, the weather source, or
 Microsoft Graph GETs. The Graph calendar read enumerates the account's
 calendars; partial, paginated, ambiguous-account or unavailable responses fail
-closed. Mail and calendar reads are currently limited to today. The local
-phrasing request has an empty tools array and does not dispatch a Frost session.
-It requires the configured local inference endpoint and local chat model; a
-missing model or unsuccessful phrasing request fails closed.
+closed. Mail and calendar reads are currently limited to today. Calendar reads
+return fixed source results directly. Day summaries use tool-free local phrasing
+only when it preserves the complete source text; otherwise they return those
+source facts directly. Other reads that use local phrasing send an empty tools
+array and do not dispatch a Frost session; a missing model or unsuccessful
+phrasing request fails closed.
 The source implementation is not evidence that these reads are configured or
 qualified in a deployment.
 
