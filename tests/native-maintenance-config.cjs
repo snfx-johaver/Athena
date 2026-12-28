@@ -21,7 +21,9 @@ async function check(label, fn) {
 }
 
 function fixture() {
-  let current = { meta: { lastTouchedVersion: 'fixture' }, skills: { workshop: { autonomous: { mode: 'off' } } },
+  let current = { meta: { lastTouchedVersion: 'fixture' },
+    plugins: { entries: { 'skill-workshop': { enabled: true,
+      config: { autonomous: { mode: 'off' } } } } },
     privateGrant: ['unchanged'], memory: { retained: true } };
   let revision = 1;
   let busy = false;
@@ -32,7 +34,7 @@ function fixture() {
   let nativeWrites = 0;
   let patchedExtraPath = false;
   let restartRequired = false;
-  let requestedPaths = ['skills.workshop.autonomous.mode'];
+  let requestedPaths = ['plugins.entries.skill-workshop.config.autonomous.mode'];
   let stampMetadata = false;
   let preflightExtraPath = false;
   const client = { connect: { role: 'operator', scopes: ['operator.admin'] } };
@@ -44,7 +46,7 @@ function fixture() {
     },
     'config.patch': async ({ params, respond }) => {
       const raw = JSON.parse(params.raw);
-      assert.deepEqual(Object.keys(raw), ['skills']);
+      assert.deepEqual(Object.keys(raw), ['plugins']);
       scope.assertMaintenanceConfigWrite(requestedPaths, restartRequired, current);
       const writeOptions = scope.maintenanceConfigWriteOptions({
         assertCurrent: () => assert.ok(authorityCurrent, 'native write owner changed'),
@@ -56,7 +58,8 @@ function fixture() {
         return;
       }
       const candidate = structuredClone(current);
-      candidate.skills.workshop.autonomous.mode = raw.skills.workshop.autonomous.mode;
+      candidate.plugins.entries['skill-workshop'].config.autonomous.mode =
+        raw.plugins.entries['skill-workshop'].config.autonomous.mode;
       if (stampMetadata) candidate.meta = { lastTouchedVersion: '2026.10.6',
         migrations: { modelPolicyAllowlist: true, utilityModelSeparation: true } };
       if (preflightExtraPath) candidate.privateGrant.push('FORBIDDEN-MIGRATION');
@@ -65,7 +68,8 @@ function fixture() {
       if (patchedExtraPath) current.privateGrant.push('UNEXPECTED');
       revision++;
       nativeWrites++;
-      respond(true, { hash: `revision-${revision}`, changedPaths: ['skills.workshop.autonomous.mode'] });
+      respond(true, { hash: `revision-${revision}`,
+        changedPaths: ['plugins.entries.skill-workshop.config.autonomous.mode'] });
     },
   };
   const source = activeHelper.replace(/^import .+;\r?\n/gm, '').replace(/^export /gm, '')
@@ -94,7 +98,7 @@ function fixture() {
   async function request(params, owner = client) {
     let response;
     await scope.handleMaintenanceConfig({
-      params: { path: 'skills.workshop.autonomous.mode', suspensionId: 'owned-lease', ...params },
+      params: { path: 'plugins.entries.skill-workshop.config.autonomous.mode', suspensionId: 'owned-lease', ...params },
       client: owner,
       respond: (ok, payload, error) => { assert.equal(response, undefined); response = { ok, payload, error }; },
     });
@@ -102,7 +106,8 @@ function fixture() {
   }
   return {
     request, client, scope,
-    patch: (baseHash = `revision-${revision}`, expectedValue = current.skills.workshop.autonomous.mode, value = 'auto') =>
+    patch: (baseHash = `revision-${revision}`,
+      expectedValue = current.plugins.entries['skill-workshop'].config.autonomous.mode, value = 'auto') =>
       request({ operation: 'patch', baseHash, expectedValue, value }),
     count: () => nativeWrites,
     config: () => structuredClone(current),
@@ -124,7 +129,11 @@ async function main(candidateRoot) {
     const f = fixture();
     const original = f.config();
     const read = await f.request({ operation: 'read' });
-    assert.deepEqual(read.payload, { hash: 'revision-1', path: 'skills.workshop.autonomous.mode', value: 'off' });
+    assert.deepEqual(read.payload, {
+      hash: 'revision-1',
+      path: 'plugins.entries.skill-workshop.config.autonomous.mode',
+      value: 'off',
+    });
     const changed = await f.patch();
     assert.equal(changed.ok, true);
     assert.equal(changed.payload.verified, true);

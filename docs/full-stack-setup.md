@@ -556,17 +556,16 @@ The generated configuration deliberately uses these native contracts:
 | `agents.defaults.model.primary` | Your explicit `FROST_MODEL`; credentials are configured separately through native onboarding |
 | `tools.profile` | `full`; native restrictions and approvals remain authoritative |
 | `tools.toolSearch` | Stock `tools` mode; 5 default / 10 maximum results; keep MCP `homeassistant__*`, `outlook_calendar_read`, `keeper_semantic_search`, `presentation_present_widget` and `sessions_*` direct. This changes visibility, not grants. |
-| `plugins.entries.skill-workshop` | Disabled with autonomous mode `off` by default, pending Workshop safety qualification |
+| `plugins.entries.skill-workshop` | Enabled with autonomous mode `auto` and ATHENA channel notices by default |
 | Presentation transport | Bundled `browser` and `snfx-board-publisher` selected; publisher in native-primary mode at private `http://app:3000/api/frost/boards`; no automatic specialist publishing |
 | Optional tools | `browser` and source-generated `pulse_boards_refresh` selected; current-invocation permission checks remain required |
 | Other plugins | Workshop is disabled by default; other plugins are not enabled by bundling |
 
-Workshop remains disabled until slot-1 review isolation and undo safety are
-qualified. `ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED=true` is an explicit opt-in
-for the installer and candidate generators, not evidence that these holds have
-been resolved. Existing configurations disabled by the default gate also need
-an explicit native plugin enablement; the opt-in does not override an existing
-disabled or denied policy. Candidate generation never applies its result.
+Skill Workshop is enabled by default for fresh native installations with
+autonomous mode `auto` and ATHENA channel notices. Set
+`ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED=false` only for an explicit opt-out.
+Existing configurations disabled or denied by an operator policy are not silently
+overridden. Candidate generation never applies its result.
 Learned procedures belong in Workshop and facts in Keeper.
 If you independently select a different stock release, use that release's
 supported schema; an app update does not migrate native learning policy.

@@ -9,10 +9,11 @@ belong in private runtime configuration, never in shared documentation.
 ## Target routing boundary
 
 - ATHENA routes each turn with rules through `lib/turnRouter.js`.
-- Deterministic fast paths answer directly when the intent and canonical source
-  are supported.
-- Supported read fast paths use fixed app-code source requests; any local-model
-  phrasing uses an empty tool catalog. A recognized read miss fails closed.
+- The wider deterministic fast path covers greeting, time, weather, household,
+  calendar, mail, To Do and Keeper recall.
+- Supported reads use fixed app-code source requests (allowlisted Home Assistant
+  state reads, the weather source and Graph reads). The model phrases the result
+  with zero tools. A recognized read miss fails closed in the turn language.
 - Everything else goes to one agent, `frost` (qwen3.8-27b, slot 0 live).
 - Talk binds to `frost`. `/api/ai/chat`, realtime and native ingress use the same
   router.

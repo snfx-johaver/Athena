@@ -10,7 +10,8 @@ const FROST_TOOL_SEARCH_EXCLUDES = [
 const WORKSHOP_AGENTS = ['frost', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
 
 function workshopFeatureEnabled() {
-  return process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED === 'true';
+  const value = process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
+  return value === undefined ? true : value === 'true';
 }
 
 function disableWorkshop(config) {
@@ -21,7 +22,18 @@ function disableWorkshop(config) {
   const entries = plugins.entries ||= {};
   const entry = entries['skill-workshop'];
   if (entry !== undefined && !record(entry)) throw new Error('Require an object-valued Workshop plugin entry.');
-  entries['skill-workshop'] = { ...entry, enabled: false };
+  entries['skill-workshop'] = {
+    ...entry,
+    enabled: false,
+    config: {
+      ...(entry?.config && typeof entry.config === 'object' ? entry.config : {}),
+      autonomous: {
+        ...((entry?.config?.autonomous && typeof entry.config.autonomous === 'object')
+          ? entry.config.autonomous : {}),
+        mode: 'off',
+      },
+    },
+  };
 }
 
 function configureFrostWorkshopTools(source, { enabled = workshopFeatureEnabled() } = {}) {
@@ -32,7 +44,26 @@ function configureFrostWorkshopTools(source, { enabled = workshopFeatureEnabled(
     throw new Error('Require resolved native agents.entries for Workshop tool admission.');
   }
   const config = structuredClone(source);
-  if (!enabled) disableWorkshop(config);
+  if (!enabled) {
+    disableWorkshop(config);
+  } else {
+    const plugins = config.plugins ||= {};
+    if (plugins.entries !== undefined && !record(plugins.entries)) {
+      throw new Error('Require object-valued plugins.entries.');
+    }
+    const entries = plugins.entries ||= {};
+    const entry = entries['skill-workshop'];
+    if (entry === undefined) {
+      entries['skill-workshop'] = {
+        enabled: true,
+        config: { autonomous: { mode: 'auto', channelNotices: true } },
+      };
+    } else if (!record(entry)) {
+      throw new Error('Require an object-valued Workshop plugin entry.');
+    }
+  }
+  const workshopEnabled = enabled
+    && config.plugins?.entries?.['skill-workshop']?.enabled !== false;
   for (const id of WORKSHOP_AGENTS) {
     if (!Object.hasOwn(config.agents.entries, id)) continue;
     const agent = config.agents.entries[id];
@@ -49,7 +80,7 @@ function configureFrostWorkshopTools(source, { enabled = workshopFeatureEnabled(
     if (tools.allow !== undefined && tools.alsoAllow !== undefined) {
       throw new Error(`Agent ${id} cannot set both tools.allow and tools.alsoAllow.`);
     }
-    if (!enabled) continue;
+    if (!workshopEnabled) continue;
     if (tools.allow?.length === 0) continue;
     agent.tools = tools;
     const key = tools.allow !== undefined ? 'allow' : 'alsoAllow';
