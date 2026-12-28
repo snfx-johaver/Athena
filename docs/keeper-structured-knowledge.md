@@ -36,9 +36,9 @@ The repository is a trusted server API, never an arbitrary SQL/model tool.
 
 The supported schema-only platform lifecycle (`migrate/platform.js`) includes
 `migrate/003_keeper.sql` and `migrate/004_keeper_ontology.sql` in its transaction.
-They are not part of `schema.sql` or the legacy JSON-import CLI
-`migrate/run.js`. Applying the platform lifecycle is a write-capable deployment
-operation, not a read-only readiness check.
+They are not part of `schema.sql`; the platform lifecycle applies them as part
+of the schema transaction. Applying the platform lifecycle is a write-capable
+deployment operation, not a read-only readiness check.
 
 For isolated functional tests, explicitly call
 `require('./migrate/keeperMigration').applyKeeperMigration(pool)` with a
