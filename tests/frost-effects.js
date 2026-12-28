@@ -1155,8 +1155,8 @@ async function checkApprovalReceiptPostgresRace() {
     const session = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
     const generation = (agentId, runId) => ({ agentId, sessionKey: `agent:${agentId}:fixture`,
       sessionId: `${agentId}-session`, lifecycleRevision: `${agentId}-generation`, runId });
-    const origin = { conversationId: 'conversation', root: generation('frost', 'root-run'),
-      child: generation('nexus', 'child-run'), toolCallId: 'tool-call' };
+    const origin = { kind: 'owner-turn', conversationId: 'conversation',
+      root: generation('frost', 'root-run'), toolCallId: 'tool-call' };
     const action = { channel: 'signal', recipient: '+15555550123', message: 'synthetic message' };
     const store = createFrostApprovalReceipts({ getPool: () => scoped,
       ownerPrincipal: () => session.userId, verifyOrigin: async () => true, verifySessionGeneration: async () => true });
