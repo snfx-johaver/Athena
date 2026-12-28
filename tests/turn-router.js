@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const crypto = require('node:crypto');
 const { classifyTurn, normalize, createFastPathHandler, READ_REASONS } = require('../lib/turnRouter');
 const { createClockFastPath } = require('../lib/frostClock');
-const { resolveResponseLanguage } = require('../lib/responseLanguage');
+const { resolveResponseLanguage, validateResponseLanguage } = require('../lib/responseLanguage');
 
 assert.match(normalize(' Frost, uh WHAT’S THE WEATHER, please! '), /^what.s the weather$/);
 assert.equal(classifyTurn('Hello').route, 'fast-path');
@@ -21,6 +21,8 @@ assert.equal(classifyTurn('What is the temperature in the office?').route, 'fast
 assert.equal(classifyTurn('Are the lights on in my office?').reason, 'household-state');
 assert.equal(classifyTurn('Zijn de lampen aan in mijn kantoor?').reason, 'household-state');
 assert.equal(classifyTurn('Are the lights on in my offkce?').reason, 'household-state');
+assert.equal(classifyTurn('How many lights are on in my office?').reason, 'household-state');
+assert.equal(classifyTurn('Hoeveel lampen staan aan in mijn kantoor?').reason, 'household-state');
 assert.equal(classifyTurn('Wat voor weer wordt het morgen?').reason, 'weather');
 assert.equal(classifyTurn('What time is it and what is the weather?').reason, 'weather');
 assert.equal(classifyTurn('Unread email today').reason, 'mail-read');
@@ -273,6 +275,103 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     { path: '/api/states/light.office_ceiling', method: 'GET' },
   ]);
 
+  const officeLightIds = Array.from({ length: 14 }, (_, index) => `light.office_${index + 1}`);
+  const officeLightStates = new Map(officeLightIds.map(entity => [entity, 'off']));
+  const countReads = [];
+  const countReader = createFrostReadOnly({
+    homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+      mapping: {
+        badges: officeLightIds.map((entity, index) => ({ entity, name: `Office light ${index + 1}` })),
+        physicalLightGroups: [[officeLightIds[0], officeLightIds[1]]],
+      } }),
+    phrase: async value => value,
+    fetchImpl: async (target, init) => {
+      const entity = new URL(target).pathname.slice('/api/states/'.length);
+      countReads.push({ entity, method: init.method });
+      return new Response(JSON.stringify({ entity_id: entity, state: officeLightStates.get(entity), attributes: {} }), { status: 200 });
+    },
+  });
+  const countAnswer = (text, language) => countReader(classifyTurn(text), text, { language });
+  const englishLightCount = await countAnswer('How many lights are on in my office?', 'en');
+  assert.equal(englishLightCount.text, 'There are 0 of 13 lights on in your office.');
+  assert.equal(validateResponseLanguage(englishLightCount.text, 'en').status, 'match');
+  assert.equal(countReads.length, 14);
+  assert.ok(countReads.every(read => read.method === 'GET'));
+  officeLightStates.set(officeLightIds[0], 'on');
+  const dutchLightCount = await countAnswer('Hoeveel lampen staan aan in mijn kantoor?', 'nl');
+  assert.equal(dutchLightCount.text, 'In je kantoor staan 1 van de 13 lampen aan.');
+  assert.equal(validateResponseLanguage(dutchLightCount.text, 'nl').status, 'match');
+  officeLightStates.set(officeLightIds[0], 'unknown');
+  const unavailableLightCount = await countAnswer('How many lights are on in my office?', 'en');
+  assert.match(unavailableLightCount.text, /cannot check the home state/i);
+  assert.doesNotMatch(unavailableLightCount.text, /\b0\b/,
+    'an incomplete state read must not be reported as a successful zero count');
+
+  const aggregateParent = 'light.office_aggregate';
+  const aggregateChildren = Array.from({ length: 8 }, (_, index) => `light.office_child_${index + 1}`);
+  const unscopedAggregateChild = 'light.office_child_9';
+  const aggregateStandaloneLights = Array.from({ length: 5 }, (_, index) => `light.office_standalone_${index + 1}`);
+  const aggregateLightIds = [aggregateParent, ...aggregateChildren,
+    ...aggregateStandaloneLights];
+  const aggregateLightStates = new Map(aggregateLightIds.map(entity => [entity, 'off']));
+  const aggregateReads = [];
+  let aggregateParentMembers = [...aggregateChildren, unscopedAggregateChild];
+  assert.equal(aggregateParentMembers.length, 9);
+  const aggregatePhysicalGroups = [
+    [aggregateChildren[0], aggregateChildren[1]],
+    [aggregateChildren[2], aggregateChildren[3]],
+    [aggregateChildren[4], aggregateChildren[5]],
+    [aggregateChildren[6], aggregateChildren[7]],
+    [aggregateStandaloneLights[0], aggregateStandaloneLights[1]],
+  ];
+  const aggregateCountReader = createFrostReadOnly({
+    homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+      mapping: {
+        badges: aggregateLightIds.map(entity => ({ entity, name: entity.replace(/[_.]/g, ' ') })),
+        physicalLightGroups: aggregatePhysicalGroups,
+      } }),
+    phrase: async value => value,
+    fetchImpl: async (target, init) => {
+      const entity = new URL(target).pathname.slice('/api/states/'.length);
+      aggregateReads.push({ entity, method: init.method });
+      return new Response(JSON.stringify({
+        entity_id: entity,
+        state: aggregateLightStates.get(entity),
+        attributes: entity === aggregateParent ? { entity_id: aggregateParentMembers } : {},
+      }), { status: 200 });
+    },
+  });
+  const aggregateCountAnswer = () => aggregateCountReader(classifyTurn('How many lights are on in my office?'),
+    'How many lights are on in my office?', { language: 'en' });
+  const configuredAggregateCount = await aggregateCountAnswer();
+  assert.equal(configuredAggregateCount.text, 'There are 0 of 8 lights on in your office.',
+    'the fixture collapses 14 scoped badges into eight configured physical lights');
+  aggregateLightStates.set(aggregateParent, 'on');
+  aggregateReads.length = 0;
+  const parentOnCount = await aggregateCountAnswer();
+  assert.equal(parentOnCount.text, 'There are 0 of 8 lights on in your office.',
+    'an aggregate parent on with its children off does not count as a physical light');
+  assert.equal(aggregateReads.length, 14);
+  assert.ok(aggregateReads.every(read => read.method === 'GET'));
+  assert.ok(!aggregateReads.some(read => read.entity === unscopedAggregateChild),
+    'aggregate membership outside the scoped candidate set is never read');
+  aggregateLightStates.set(aggregateParent, 'off');
+  aggregateLightStates.set(aggregateChildren[0], 'on');
+  aggregateReads.length = 0;
+  const parentOffCount = await aggregateCountAnswer();
+  assert.equal(parentOffCount.text, 'There is 1 of 8 lights on in your office.',
+    'a mapped physical child counts once when its aggregate parent is off');
+  assert.equal(aggregateReads.length, 14);
+  assert.ok(aggregateReads.every(read => read.method === 'GET'));
+  aggregateParentMembers = [...aggregateChildren, 'switch.office_unmapped'];
+  aggregateReads.length = 0;
+  const unavailableAggregateCount = await aggregateCountAnswer();
+  assert.match(unavailableAggregateCount.text, /cannot check the home state/i);
+  assert.equal(aggregateReads.length, 14);
+  assert.ok(aggregateReads.every(read => read.method === 'GET'));
+  assert.ok(!aggregateReads.some(read => read.entity === 'switch.office_unmapped'),
+    'malformed aggregate membership must not expand the configured read allowlist');
+
   const failedSummaryLogs = [];
   let summaryPhraseCalls = 0;
   const failedSummaryReader = createFrostReadOnly({
@@ -399,6 +498,74 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal((await encodedListReader(classifyTurn(todoQuery), todoQuery, { language: 'en' })).text,
     'Your open tasks: First page; Second page.');
   assert.equal(continuationRequests, 2, 'the original encoded list path is used for both pages');
+  const summaryTitles = Array.from({ length: 126 }, (_, index) =>
+    `Open task ${String(index + 1).padStart(3, '0')} with detailed acceptance criteria and context`);
+  let summaryDeadlineController;
+  let abortSummaryPhrasing = false;
+  const summaryPhraseLogs = [];
+  const largeSummaryReader = createFrostReadOnly({
+    accounts: { list: async () => [account],
+      withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+    phrase: async (value, _language, signal) => {
+      if (abortSummaryPhrasing) {
+        summaryDeadlineController.abort(new DOMException('Timed out', 'TimeoutError'));
+        signal.throwIfAborted();
+      }
+      return value;
+    },
+    logger: { warn(category, message, metadata) {
+      summaryPhraseLogs.push({ category, message, metadata });
+    } },
+    fetchImpl: async target => {
+      const url = new URL(target);
+      if (url.pathname.endsWith('/calendars')) {
+        return new Response(JSON.stringify({ value: [{ id: 'calendar' }] }));
+      }
+      if (url.pathname.endsWith('/calendarView') || url.pathname.endsWith('/messages')) {
+        return new Response(JSON.stringify({ value: [] }));
+      }
+      if (url.pathname.endsWith('/todo/lists')) {
+        return new Response(JSON.stringify({ value: [{ id: 'tasks' }] }));
+      }
+      if (url.pathname.includes('/todo/lists/')) {
+        const second = url.searchParams.has('page');
+        const titles = summaryTitles.slice(second ? 100 : 0, second ? undefined : 100);
+        return new Response(JSON.stringify({ value: titles.map(title => ({ title, status: 'notStarted' })),
+          ...(!second ? { '@odata.nextLink': `${url.origin}${url.pathname}?page=2` } : {}) }));
+      }
+      throw new Error('unexpected URL');
+    },
+  });
+  const completeSummary = await largeSummaryReader(classifyTurn('Summarise my day'),
+    'Summarise my day', { language: 'en' });
+  assert.ok(completeSummary.text.length > 4000);
+  assert.ok(summaryTitles.every(title => completeSummary.text.includes(title)),
+    'all 126 To Do titles survive day-summary construction');
+  summaryPhraseLogs.length = 0;
+  const originalSummaryTimeout = AbortSignal.timeout;
+  try {
+    AbortSignal.timeout = function timeout(ms) {
+      if (ms === 20000) {
+        summaryDeadlineController = new AbortController();
+        return summaryDeadlineController.signal;
+      }
+      return originalSummaryTimeout.call(this, ms);
+    };
+    abortSummaryPhrasing = true;
+    for (const [prompt, language] of [['Summarise my day', 'en'], ['Vat mijn dag samen', 'nl']]) {
+      const sourceFacts = await largeSummaryReader(classifyTurn(prompt), prompt, { language });
+      assert.ok(summaryTitles.every(title => sourceFacts.text.includes(title)),
+        `${language} phrasing timeout falls back to all source facts`);
+      assert.doesNotMatch(sourceFacts.text, /read stage is unavailable|uitleesstap is niet beschikbaar/i);
+    }
+  } finally {
+    abortSummaryPhrasing = false;
+    AbortSignal.timeout = originalSummaryTimeout;
+  }
+  assert.ok(summaryPhraseLogs.length >= 2);
+  assert.ok(summaryPhraseLogs.every(entry => entry.metadata.stage === 'local-inference-phrasing'
+    && entry.metadata.errorClass === 'request-timeout'), JSON.stringify(summaryPhraseLogs));
   for (const badPath of [
     () => '/v1.0/me/todo/lists/other/tasks',
     path => `${path}%ZZ`,

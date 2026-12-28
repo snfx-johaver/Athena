@@ -305,6 +305,11 @@ read-only state reads to replace the member on-count with one when any member is
 on; if a grouped member cannot be verified, the aggregate count is unavailable
 rather than double-counted.
 
+Fixed household light-count reads also recognize aggregate light parents through
+their Home Assistant `attributes.entity_id` membership. They exclude the parent
+from the physical count and count only scoped, configured candidates; members
+outside that candidate set are never fetched. Malformed member IDs fail closed.
+
 Existing vehicle mappings and their compact renderer remain compatibility
 fallbacks. Navigator's range context remains an estimate, never proof that
 vehicle/cabin preparation succeeded. PULSE uses selected room-temperature

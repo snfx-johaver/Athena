@@ -565,6 +565,17 @@ async function voiceTransportControl(source, native) {
     await invoke({ operation: 'steer', taskId: child.id, message: 'Keep it concise' }, 'steer-call');
     assert.equal(f.steering.length, 1, 'a persisted steering receipt is returned without resubmitting input');
     f.tasks.get(child.id).status = 'completed';
+    const longSummary = `Your open tasks: ${Array.from({ length: 126 }, (_, index) =>
+      `Open task ${String(index + 1).padStart(3, '0')} with detailed acceptance criteria and context`).join('; ')}.`;
+    for (const answerSource of ['day-summary-fast-path', 'todo-read-fast-path']) {
+      child.result_summary = longSummary;
+      child.repository_context.answerSource = answerSource;
+      const terminal = await f.native({ source: bodies[0].source, requestId: crypto.randomUUID(),
+        operation: 'status', taskId: child.id });
+      assert.equal(terminal.status, 200, JSON.stringify(terminal));
+      assert.equal(terminal.task.result_summary, longSummary,
+        `the native terminal status projection preserves complete ${answerSource} results`);
+    }
     await invoke({ operation: 'steer', taskId: child.id, message: 'Keep it concise' }, 'steer-call');
     assert.equal(f.steering.length, 1, 'a receipt remains retrievable after the steered task completes');
     assert.equal((await invoke({ operation: 'steer', taskId: child.id, message: 'Changed' }, 'steer-call')).isError, true);

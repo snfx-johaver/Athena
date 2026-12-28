@@ -28,6 +28,8 @@ function fake(entities, states = {}) {
 (async () => {
   await check('intents cover Dutch and English reads and switches', () => {
     assert.deepStrictEqual(parseIntent('Wat is de temperatuur in het kantoor?'), { kind: 'climate', action: 'state', area: 'office' });
+    assert.deepStrictEqual(parseIntent('How many lights are on in my office?'), { kind: 'light', action: 'count-on', area: 'office' });
+    assert.deepStrictEqual(parseIntent('Hoeveel lampen staan aan in mijn kantoor?'), { kind: 'light', action: 'count-on', area: 'office' });
     assert.strictEqual(parseIntent('zet het licht aan in het kantoor').action, 'on');
     assert.strictEqual(parseIntent('turn the lights off').action, 'off');
     assert.strictEqual(parseIntent('pause the music').action, 'pause');
@@ -77,6 +79,9 @@ function fake(entities, states = {}) {
     }
     for (const phrase of ['Turn the lights on in my office',
       'Zet de lampen aan in mijn kantoor', 'Turn the lights on in my offkce']) {
+      assert.equal(await run(phrase, { readOnly: true }), null, phrase);
+    }
+    for (const phrase of ['How many lights are on in my office?', 'Hoeveel lampen staan aan in mijn kantoor?']) {
       assert.equal(await run(phrase, { readOnly: true }), null, phrase);
     }
     assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
