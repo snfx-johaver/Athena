@@ -16,6 +16,11 @@ An owned legacy conversation with no native session is materialized using
 stock `sessions.create` without starting a model run. Explicit removed native
 bindings are never recreated. The widget loads a snapshot before sending
 revision-dependent operations; no dummy prompt or shared journey is created.
+The optional `frost_navigator` tool is directly visible when the native plugin
+is enabled and Frost is authorized to use it. Authorized route-planning
+guidance directs Frost to this conversation-scoped tool rather than unrelated
+web directions. Presentation requests alone do not prove that a route was
+calculated or shown.
 
 The Home Automation car map separately reads only the Google browser map
 configuration through an authenticated, CSRF-protected request and the native

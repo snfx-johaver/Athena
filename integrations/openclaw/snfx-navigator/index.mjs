@@ -58,6 +58,7 @@ export default definePluginEntry({
     }
     api.registerTool({ contextVersion: 2, create: context => ({
       name: 'frost_navigator',
+      catalogMode: 'direct-only',
       description: 'Manipulate the existing Frost Navigator widget and journey in this native conversation. '
         + 'Always snapshot first. For EVERY non-snapshot call, set expectedRevision to the latest snapshot/result state.revision. '
         + 'Use operation calculate-route, never plan_route. On journey-conflict take ONE fresh snapshot and retry once; '

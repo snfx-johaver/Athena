@@ -982,6 +982,13 @@ async function main() {
     'Presentation authority alone must not suggest an unavailable repository operation');
   assert.doesNotMatch(guidance.appendContext, /read weather_inspect/,
     'Presentation authority alone must not suggest an unavailable weather operation');
+  assert.doesNotMatch(guidance.appendContext, /frost_navigator/,
+    'Presentation authority alone must not grant Navigator');
+  const navigatorGuidance = promptHook(privateTripwire, { toolAuthority: {
+    allows: name => ['presentation_present_widget', 'frost_navigator'].includes(name), assertActive() {},
+  } });
+  assert.match(navigatorGuidance.appendContext, /presentation_present_widget.*frost_navigator snapshot and calculate-route/);
+  assert.match(navigatorGuidance.appendContext, /report missing location, ambiguity or failure/);
   assert(Buffer.byteLength(guidance.appendContext) < 1500);
   const repositoryGuidance = promptHook(privateTripwire, { toolAuthority: {
     allows: name => ['presentation_present_widget', 'repository_inspect'].includes(name), assertActive() {},

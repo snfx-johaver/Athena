@@ -2712,6 +2712,7 @@ test('native tool and gateway require current invocation/operator authority and 
     await assert.rejects(tools[0].create({}).execute('call', { operation: 'snapshot' }), /invocation-required/);
     const identity = { agentId: 'main', sessionId: 'fixture-native', sessionKey: 'agent:main:native-fixture' };
     const tool = tools[0].create({ ...identity, assertInvocationCurrent() {} });
+    assert.equal(tool.catalogMode, 'direct-only', 'an authorized Navigator must be visible without a search');
     const receipt = await tool.execute('call', { operation: 'snapshot' });
     assert.equal(receipt.structuredContent.state.sessionId, identity.sessionId);
     assert.equal(receipt.structuredContent.mapConfiguration.configured, false);

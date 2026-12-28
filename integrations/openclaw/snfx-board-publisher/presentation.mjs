@@ -198,6 +198,9 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         ] : []),
         "For source-data questions or edits instead, use the required source operation. Describe an abbreviated schema before calling; never guess required arguments or use an empty call to discover them.",
         "A briefing, summary or status question asks for source data, not merely an open view.",
+        ...(authority.allows("frost_navigator") ? [
+          "For route planning, open Navigator with presentation_present_widget, then use frost_navigator snapshot and calculate-route. Preserve the requested endpoints; report missing location, ambiguity or failure, never substitute web directions.",
+        ] : []),
         ...(authority.allows("repository_inspect") ? [
           "For a GitHub briefing, read repository_inspect with {} and summarize its returned facts and coverage limits. Never substitute opening the GitHub view or a publication tool for this read.",
         ] : []),
