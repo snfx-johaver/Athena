@@ -378,7 +378,7 @@ export function createCallsWidget(options = {}) {
     details.append(node('summary', '', 'Call brief & permissions'));
     const request = call.request;
     const facts = [
-      ['Purpose', request.objective], ['Destination', `${request.destinationName} · ${request.telephoneNumber}`],
+      ['Purpose', request.objective], ['Destination', `${request.destinationName} · ${call.ownerTest ? '***049' : request.telephoneNumber}`],
       ['Date & time', [request.preferredDate, request.preferredTime].filter(Boolean).join(' ')],
       ['Negotiation', request.acceptableTimeRange
         ? `${request.acceptableTimeRange.earliest}–${request.acceptableTimeRange.latest} on the stated date`
@@ -453,6 +453,8 @@ export function createCallsWidget(options = {}) {
     waves.dataset.state = call.state;
     const details = brief(call);
     details.open = Boolean(briefOpen);
+    if (call.ownerTest) card.append(node('p', 'communication-coverage',
+      call.reportReason || 'Stock report and live transcript delivery are not run for this owner-test call.'));
     if (call.phase === 'prepared') {
       details.open = true;
       card.append(node('p', '', call.request.objective), details);
@@ -460,7 +462,7 @@ export function createCallsWidget(options = {}) {
         const canStart = !call.ledger || call.ledger.state === 'intended';
         if (canStart) {
           const controls = node('div', 'frost-native-toolbar');
-          if (!call.ledger) controls.append(button('Edit brief', () => edit(call.request)));
+          if (!call.ledger && !call.ownerTest) controls.append(button('Edit brief', () => edit(call.request)));
           const start = button('Start call', () => void mutate('start', { id: call.id, revision: call.revision }), 'is-primary');
           start.setAttribute('data-call-start', 'true');
           start.disabled = busy || pending || !ready?.ready || !conversation().id || ownerUnavailable;
@@ -506,6 +508,7 @@ export function createCallsWidget(options = {}) {
         card.append(node('p', '', call.reportStatus === 'processing'
         ? assistantText('Frost is preparing the call outcome. If interrupted, inspect the native report.')
         : call.reportStatus === 'unavailable' ? 'Structured outcome unavailable. Review the native transcript; no booking is assumed.'
+          : call.reportStatus === 'not-run' ? call.reportReason || 'The stock call report was not run.'
           : 'Call ended. Waiting for the stock call report; no reservation is assumed confirmed.'));
       }
       card.append(details);
@@ -513,7 +516,9 @@ export function createCallsWidget(options = {}) {
         const preview = node('div', 'frost-calls-live-transcript');
         preview.setAttribute('aria-label', 'Latest call transcript');
         for (const line of (call.transcript || []).slice(-4)) preview.append(node('p', '', line));
-        if (!preview.children.length) preview.append(node('small', '', 'Waiting for delivered speech...'));
+        if (!preview.children.length) preview.append(node('small', '', call.reportStatus === 'not-run'
+          ? call.reportReason || 'Live transcript delivery is not run for this owner-test call.'
+          : 'Waiting for delivered speech...'));
         card.append(preview);
         const controls = node('div', 'frost-native-toolbar');
         controls.append(button('End call', () => void mutate('end', { id: call.id }), 'is-danger'));
@@ -547,7 +552,7 @@ export function createCallsWidget(options = {}) {
         if (!transcript.transcript?.length) transcriptDetails.append(node('p', '', 'No delivered transcript lines yet.'));
       }
       card.append(transcriptDetails);
-      if (!admin && !['attempting', 'unknown'].includes(call.ledger?.state)
+      if (!admin && !call.ownerTest && !['attempting', 'unknown'].includes(call.ledger?.state)
           && (call.terminal || call.phase === 'reconciled')) card.append(button('Prepare follow-up call', () => edit(call.request)));
     }
     current.append(card); disable();

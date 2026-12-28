@@ -87,6 +87,7 @@ test('RSVP persists before dispatch and unknown responses cannot be replayed', a
   const db = new PGlite();
   try {
     await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
     const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
     const accounts = { withAccount: async (_id, _capability, run) => run(account), list: async () => [] };
     let calls = 0;
@@ -115,6 +116,7 @@ test('mail mutations use ledger action IDs and unresolved writes block a second 
   const db = new PGlite();
   try {
     await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
     const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
     let failDispatch = false, calls = 0, activeActionId;
     const service = createMailService({ accounts: fakeAccounts(), effects, providers: fixtureProvider(async () => {
@@ -153,6 +155,7 @@ test('identical reviewed sends are distinct only after earlier outcomes are conf
   const db = new PGlite();
   try {
     await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
     const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
     let calls = 0;
     const service = createMailService({ accounts: fakeAccounts(), effects, providers: fixtureProvider(async () => {

@@ -265,6 +265,7 @@ test('contact writes claim the PostgreSQL ledger and keep unknown mutations lock
   const db = new PGlite();
   try {
     await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
     const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
     const h = harness({ effects });
     const input = { operation: 'create', accountId: 'destination', requestId: randomUUID(),

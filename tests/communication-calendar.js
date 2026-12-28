@@ -256,6 +256,7 @@ async function main() {
     const db = new PGlite();
     try {
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
       const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
       const accounts = { list: async () => [{ id: 'personal', provider: 'apple', capabilities: ['calendar'] }],
         withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'apple' }) };
@@ -283,6 +284,7 @@ async function main() {
     const db = new PGlite();
     try {
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
       const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
       const accounts = { list: async () => [{ id: 'personal', provider: 'google', capabilities: ['calendar'] }],
         withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'google', accessToken: 'fixture' }) };
@@ -304,6 +306,7 @@ async function main() {
     const db = new PGlite();
     try {
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
       const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
       const accounts = { list: async () => [{ id: 'personal', provider: 'apple', capabilities: ['calendar'] }],
         withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'apple' }) };

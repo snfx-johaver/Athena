@@ -950,6 +950,7 @@ async function main() {
     const pg = new PGlite();
     try {
       await pg.exec(fs.readFileSync(path.join(ROOT, 'migrate', '015_frost_effects.sql'), 'utf8'));
+      await pg.exec(fs.readFileSync(path.join(ROOT, 'migrate', '021_frost_effect_audit.sql'), 'utf8'));
       const db = { query: async (sql, params) => /^SELECT \* FROM social_accounts/i.test(sql.trim())
         ? { rows: [{ id: 'fixture', access_token: 'fixture', token_expires_at: null }] }
         : pg.query(sql, params) };

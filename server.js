@@ -4081,9 +4081,16 @@ app.get('/api/communication/accounts', requireAuth, async (req, res) => {
 });
 const frostEffectsStore = require('./lib/frostEffects').createFrostEffectsStore(dal.getPool);
 const frostApprovalReceipts = require('./lib/frostApprovalReceipts');
+const frostApprovalOrigin = require('./lib/frostApprovalOrigin').createFrostApprovalOriginVerifier({
+  connect: communicationAdministratorGateway, getPool: dal.getPool,
+});
+const frostApprovalStore = frostApprovalReceipts.createFrostApprovalReceipts({
+  getPool: dal.getPool, verifyOrigin: frostApprovalOrigin.verifyOrigin,
+  verifySessionGeneration: frostApprovalOrigin.verifySessionGeneration,
+});
 app.use('/api/frost/approval-receipts', requireAuth, verifyCsrfUnsafe,
   frostApprovalReceipts.createFrostApprovalRouter({
-    store: frostApprovalReceipts.createFrostApprovalReceipts({ getPool: dal.getPool }),
+    store: frostApprovalStore,
     onError: communicationError,
   }));
 app.use('/api/admin/communication/effects', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
@@ -4093,6 +4100,11 @@ app.use('/api/communication/native/frost-effects', communicationBridge.authorize
     store: frostEffectsStore,
     reconcileCall: require('./lib/frostEffectsHttp').createFrostCallReconciler(communicationAdministratorGateway),
     reconcileTodo: require('./lib/frostEffectsHttp').createFrostTodoReconciler(communicationAdministratorGateway),
+    onError: communicationError,
+  }));
+app.use('/api/communication/native/frost-approval-receipts', communicationBridge.authorizeEffects,
+  frostApprovalReceipts.createFrostApprovalEffectsRouter({
+    store: frostApprovalStore, resolveToolOrigin: frostApprovalOrigin.resolveToolOrigin,
     onError: communicationError,
   }));
 const communicationCalendarService = require('./lib/communicationCalendar').createCommunicationCalendarService({

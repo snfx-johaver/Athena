@@ -170,4 +170,5 @@ function allowDestination(number, config) {
     fail('destination-not-approved', 'This destination is blocked by the operator.', 403);
   }
 }
-module.exports = { E164, UUID, POLICY, APPROVALS, requestSchema, validateRequest, toBrief, allowDestination, fail };
+module.exports = { E164, UUID, POLICY, APPROVALS, requestSchema, validateRequest, toBrief, allowDestination,
+  fail };

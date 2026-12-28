@@ -90,10 +90,10 @@ export function createMessagingSources({ api, getEntry, origin, isSignalSource, 
                 if (started) fail('message-source-network-replay-blocked');
                 started = true;
               },
-            }); } catch { fail('message-outcome-unknown-approval-consumed-do-not-retry'); }
+            }); } catch { fail('message-outcome-unknown-do-not-retry'); }
             if (!started || !Array.isArray(result) || result.length !== 1
                 || typeof result[0]?.messageId !== 'string' || !result[0].messageId || result[0].messageId === 'unknown') {
-              fail('message-outcome-unknown-approval-consumed-do-not-retry');
+              fail('message-outcome-unknown-do-not-retry');
             }
             return { messageId: result[0].messageId };
           },
@@ -144,11 +144,11 @@ export function createMessagingSources({ api, getEntry, origin, isSignalSource, 
           try {
             result = await client.callTool({ name: 'send_message',
               arguments: { to: draft.recipient, message: draft.message } }, undefined, { timeout: 15000, signal });
-          } catch { fail('message-outcome-unknown-approval-consumed-do-not-retry'); }
-          if (result.isError === true) fail('message-source-rejected-approval-consumed-do-not-retry');
+          } catch { fail('message-outcome-unknown-do-not-retry'); }
+          if (result.isError === true) fail('message-source-rejected');
           const text = result.content?.length === 1 && result.content[0]?.type === 'text' ? result.content[0].text : '';
           const receipt = /^Message sent to [\s\S]* \(([^()\r\n]+)\)\.\nMessage ID: (\S{1,160})$/.exec(text);
-          if (!started || !receipt || receipt[1] !== draft.recipient) fail('message-outcome-unknown-approval-consumed-do-not-retry');
+          if (!started || !receipt || receipt[1] !== draft.recipient) fail('message-outcome-unknown-do-not-retry');
           return { messageId: receipt[2] };
         },
         close,

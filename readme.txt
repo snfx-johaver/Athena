@@ -1575,6 +1575,7 @@ snfx-online/
       package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
       package-keeper-native.js Standalone Keeper package with canonical presentation dependency closure
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
+      owner-approval.mjs      One-use owner receipts for native Calls and NEXUS messaging
       snfx-communications/
         index.mjs             Opt-in private reads, approved drafts and status-only readiness
         access.mjs            Revisioned private grants and durable single-use draft store
@@ -1776,6 +1777,7 @@ snfx-online/
     frostActions.js           Validates and authorizes actionable board items
     frostActionStore.js       Durable queue, lease and outcome storage for board actions
     frostApprovalReceipts.js  Owner-reviewed staged intent and single-use ledger receipt foundation
+    frostApprovalOrigin.js    Resolves native approval origins against the current session graph
     frostEffects.js           Effects ledger idempotency, crash recovery and no-blind-retry controls
     frostEffectsAdmin.js      Owner-only audited manual review of locked effects
     frostEffectsHttp.js       Authenticated HTTP boundary for native plugin writes into PostgreSQL effects ledger

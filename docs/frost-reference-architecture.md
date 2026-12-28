@@ -48,8 +48,15 @@ belong in private runtime configuration, never in shared documentation.
 
 - NEXUS owns messaging and calls as separate tools. Messaging covers WhatsApp
   and Signal; calls cover Twilio.
-- Outbound sends and calls require the owner's `ask_user` approval and a receipt
-  in the effects ledger. Uncertain effects remain `unknown`; they are not retried.
+- Frost/NEXUS outbound sends and calls do not require an owner approval receipt.
+  Keep the configured source, account, channel and destination permissions.
+  Audit every attempt with timestamp, worker/persona, masked recipient, channel
+  and outcome; unknown outcomes are never retried automatically. Outbound
+  messaging is limited to 20 attempts per rolling hour. Undo only where the
+  existing source supports it.
+- NEXUS child/persona dispatch does not require worker-root grants or a
+  root-generation admission fence; invocation binding and source permissions
+  remain in force.
 - Lasting and security actions require `ask_user` approval in the app.
 - Joris is the only reviewer of Keeper proposals; agents only propose.
 - Model choice is per-session local/frontier. FORGE is always frontier and the

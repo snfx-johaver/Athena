@@ -57,7 +57,7 @@ async function main() {
 
   const db = new PGlite();
   try {
-    for (const file of ['015_frost_effects.sql', '020_frost_widget_receipts.sql']) {
+    for (const file of ['015_frost_effects.sql', '020_frost_widget_receipts.sql', '021_frost_effect_audit.sql']) {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', file), 'utf8'));
     }
     await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);

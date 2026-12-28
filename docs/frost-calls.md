@@ -46,13 +46,17 @@ the effect. A later, separately requested call may release the old native
 admission lock only after reading that matching manual decision from the ledger;
 this does not redial the resolved call.
 
-The `frost_call` model tool can prepare or inspect calls but cannot start them.
+The `frost_call` and `nexus_call` model tools can prepare or inspect calls but cannot start them.
 The widget's direct start uses the prepared call UUID as its action identity;
 it is not a native model-tool invocation or an approval from a native question.
 An authenticated administrator explicitly starts the reviewed revision; the
 Gateway and effects ledger still enforce ownership and no automatic redial.
-For this cutover, Frost remains the Voice Call owner. NEXUS ownership is deferred;
-NEXUS starts remain held until a generation-safe report path is available.
+The target Voice Call owner is NEXUS; the authenticated Frost widget is the
+only permitted outbound start. NEXUS-owned starts are held until report delivery
+can be bound to the originating session generation. A brief prepared in a NEXUS child session is not
+proven visible in the original Frost widget; prepare and review the widget's
+own brief. NEXUS ownership and originating-session report delivery require
+qualification on the selected stock runtime before production use.
 The pinned stock runtime resolves the requester session generation at delivery,
 not initiation, so even Frost-owned calls may deliver a report to a replacement
 conversation. The widget's exact-generation checks do not prevent that stock
@@ -98,15 +102,22 @@ OpenClaw. Do not force-install an incompatible plugin or fork core.
    or use its read-only `/app/athena-plugins/snfx-calls` bundle on fresh
    installations. Preserve the existing `plugins.allow` and load paths; add
    `voice-call`, `snfx-calls` and the existing `openai` provider if needed.
-   Grant `frost_call` through the owning Frost agent's existing tool policy.
+   Grant `nexus_call` through NEXUS's effective tool policy and preserve
+   Frost's widget access and existing delegation to NEXUS.
    Deny the general `voice_call` tool in global `tools.deny` to prevent any
    agent from bypassing this reviewed outbound lane; preserve all other tool
    rules. Realtime's bound `openclaw_end_call` remains independent of that
    general tool.
 4. **Merge**, never replace, `config/frost-calls.patch.json` into the private
-   OpenClaw configuration. Set its agent ID to **Frost** and review each
+   OpenClaw configuration. Set its agent ID to **NEXUS** and review each
    per-number inbound route without widening the existing inbound policy or
-   allowlist. Keep NEXUS's normal tool policy. Set the plugin's `responseModel` to an existing
+   allowlist. Check global, provider and agent policies and plugin admission:
+   an agent allowlist alone cannot override a denial. The offline native
+   candidate generator can prepare the ownership and targeted tool changes
+   for already-enabled plugins, but does not apply them or install dependencies.
+   **Do not apply NEXUS ownership while report binding remains unqualified:**
+   doing so holds outbound starts, including those from the Frost widget.
+   Set the plugin's `responseModel` to an existing
    frontier model when the agent's general default is a local model. In the
    qualified stock plugin this setting also selects realtime agent-consult
    reasoning; it does not change the normal chat model. The selected OpenAI realtime provider uses its dedicated stock

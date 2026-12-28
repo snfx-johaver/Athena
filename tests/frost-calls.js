@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { randomUUID } = require('node:crypto');
+const { argsHash, effectKey } = require('../integrations/openclaw/snfx-calls/effect-key.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { validateRequest, toBrief, allowDestination } = require('../integrations/openclaw/snfx-calls/request.cjs');
@@ -11,7 +12,9 @@ const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const { createFrostCallsRouter, projectCallReceipt } = require('../lib/frostCalls');
 const { reconcileTwilioCall, readTwilioCallEvidence } = require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs');
 
-const identity = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'fixture-session' };
+const identity = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: randomUUID(),
+  lifecycleRevision: 'fixture-generation',
+  runId: randomUUID(), toolCallId: 'fixture-call' };
 const request = { objective: 'Ask about appointment availability', destinationName: 'Fixture garage',
   telephoneNumber: '+15550001234', category: 'availability',
   openingMessage: 'Hello, I am Frost, an AI assistant. May I ask about appointments?' };
@@ -47,8 +50,30 @@ test('exact outbound Twilio evidence is bounded, redacted and requires the expec
 function fixture(options = {}) {
   const rows = new Map(); let version = 0; let initiations = 0; let summaries = 0; let states = [];
   const callIdentity = options.identity || identity;
+  let requesterSessionKey = options.requesterSessionKey || callIdentity.sessionKey;
   let activeCalls = []; let callState = 'active'; let statusOverrides = {};
   const callId = randomUUID();
+  const effectRows = new Map();
+  const effects = {
+    async get(key) { return structuredClone(effectRows.get(key) || null); },
+    async reconcile(key) {
+      const row = effectRows.get(key);
+      const evidence = await reconcileCall(row);
+      if (!evidence?.confirmed) return null;
+      row.state = evidence.state;
+      row.external_ref = evidence.externalRef;
+      return structuredClone(row);
+    },
+    async settle(key, state, options = {}) {
+      const row = effectRows.get(key);
+      if (!row) throw new Error('Missing synthetic approval ledger row');
+      row.state = state;
+      if (options.externalRef) row.external_ref = options.externalRef;
+      if (options.auditOutcome) row.audit_outcome = options.auditOutcome;
+      if (options.lastError) row.last_error = options.lastError;
+      return structuredClone(row);
+    },
+  };
   const store = {
     async registerIfAbsent(key, value, options) {
       if (rows.has(key)) return false;
@@ -75,7 +100,8 @@ function fixture(options = {}) {
         ...(callState === 'completed' ? { endedAt: Date.now() } : {}), ...statusOverrides } } : { found: true, calls: activeCalls };
     if (method === 'voicecall.initiate') {
       initiations++;
-      assert.equal(params.mode, 'conversation'); assert.equal(params.requesterSessionKey, callIdentity.sessionKey);
+      assert.equal(params.mode, 'conversation');
+      assert.equal(params.requesterSessionKey, requesterSessionKey);
       assert.equal(params.sessionKey, `agent:${options.callOwner || callIdentity.agentId}:voice:athena:${params.sessionKey.split(':').at(-1)}`);
       assert.equal(params.brief.task, request.objective);
       if (options.lostReceipt) throw new Error('connection lost after dial admission');
@@ -99,14 +125,37 @@ function fixture(options = {}) {
     throw new Error(`Unexpected RPC ${method}`);
   }
   const config = { allowedNumbers: [request.telephoneNumber], maxCallsPerHour: 2, retentionDays: 7 };
-  const reconcileCall = async row => options.reconcileEvidence === false ? null : row.callId
-    ? { confirmed: true, externalRef: row.callId, state: 'succeeded' }
-    : options.reconcileEvidence || null;
-  const build = () => createCallEngine({ store, effects: null, reconcileCall, config, rpc, readiness: async () => ({ ready: !options.notReady }),
+  const reconcileCall = async row => options.reconcileEvidence === false ? null
+    : options.reconcileEvidence || (row.callId ? { confirmed: true, externalRef: row.callId, state: 'succeeded' } : null);
+  const build = () => createCallEngine({ store, effects, reconcileCall, config, rpc, readiness: async () => ({ ready: !options.notReady }),
     historyAgentId: options.callOwner, assertCallCurrent: options.assertCallCurrent,
     summarize: async () => { summaries++; return { outcome: 'unavailable', summary: 'No appointments were offered.' }; },
     consulting: () => !!options.consulting });
+  async function approval(id, who = callIdentity, save = effect => effectRows.set(effect.key, effect.row)) {
+    const row = await store.lookup(id);
+    const effectArgs = { to: row.request.telephoneNumber, mode: 'conversation',
+      message: row.request.openingMessage, brief: toBrief(row.request) };
+    const key = effectKey({ taskId: id, step: 'voicecall.initiate', args: effectArgs });
+    const effect = { key, row: { action_id: id, idempotency_key: key, tool: 'twilio.call',
+      args_hash: argsHash(effectArgs), task_id: who.runId, tool_call_id: who.toolCallId,
+      state: 'attempting', attempt_count: 1, external_ref: null, manual_resolution: null,
+      worker_agent_id: who.agentId, masked_recipient: '+*******1234', channel: 'voice',
+      audit_outcome: 'attempting' } };
+    save(effect);
+    return { actionId: id, idempotencyKey: key, argsHash: effect.row.args_hash, tool: 'twilio.call',
+      taskId: who.runId, toolCallId: who.toolCallId, state: 'attempting' };
+  }
+  async function start(id, revision, who = callIdentity, engine = build(), save) {
+    return engine.start(id, revision, who, await approval(id, who, save));
+  }
+  function resolveEffect(id) {
+    const effect = [...effectRows.values()].find(row => row.action_id === id);
+    effect.state = 'failed';
+    effect.manual_resolution = 'failed';
+  }
   return { engine: build(), build, store, rows, callId, config, engineRpc: rpc, initiations: () => initiations, summaries: () => summaries,
+    effects, effectRows, approval, start, resolveEffect,
+    setRequesterSessionKey(value) { requesterSessionKey = value; },
     setState(value) { callState = value; }, setActive(value) { activeCalls = value; },
     setStatusOverrides(value) { statusOverrides = value; }, states: () => states };
 }
@@ -127,16 +176,28 @@ test('typed briefs reject consequential omissions, invalid dates, unsafe numbers
   assert.throws(() => allowDestination(request.telephoneNumber, { allowedPrefixes: ['+1'], blockedPrefixes: ['+1555'] }), /blocked/);
   assert.doesNotThrow(() => allowDestination(request.telephoneNumber, { allowedNumbers: [request.telephoneNumber] }));
 });
-test('concurrent starts admit exactly one dial and later replay reads the receipt', async () => {
+test('calls refuse dispatch without an owner receipt and consume a bound receipt exactly once', async () => {
+  const refused = fixture();
+  const unapproved = await refused.engine.prepare(request, identity);
+  await assert.rejects(refused.engine.start(unapproved.id, unapproved.revision, identity),
+    { code: 'call-owner-approval-required' });
+  assert.equal(refused.initiations(), 0);
+
   const f = fixture();
   const brief = await f.engine.prepare(request, identity);
-  const results = await Promise.allSettled([f.engine.start(brief.id, brief.revision, identity),
-    f.engine.start(brief.id, brief.revision, identity)]);
+  const claim = await f.approval(brief.id);
+  const results = await Promise.allSettled([f.engine.start(brief.id, brief.revision, identity, claim),
+    f.engine.start(brief.id, brief.revision, identity, claim)]);
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
   assert.equal(f.initiations(), 1);
   const replay = await f.engine.start(brief.id, brief.revision, identity);
   assert.equal(replay.callId, f.callId); assert.equal(f.initiations(), 1);
-  assert.equal(await f.store.lookup('dial-lock'), undefined);
+  assert.equal(await f.store.lookup('dial-lock'), brief.id,
+    'A call remains admission-locked until its outcome is authoritatively resolved');
+  const effect = [...f.effectRows.values()][0];
+  assert.deepEqual({ worker_agent_id: effect.worker_agent_id, masked_recipient: effect.masked_recipient,
+    channel: effect.channel, audit_outcome: effect.audit_outcome },
+  { worker_agent_id: 'main', masked_recipient: '+*******1234', channel: 'voice', audit_outcome: 'started' });
 });
 test('a later explicit call releases only a matching owner-resolved native lock', async () => {
   const f = fixture();
@@ -162,17 +223,20 @@ test('a later explicit call releases only a matching owner-resolved native lock'
       return f.engineRpc(method, params);
     } });
   const first = await engine.prepare(request, identity);
-  await assert.rejects(engine.start(first.id, first.revision, identity), /lost receipt/);
+  await assert.rejects(engine.start(first.id, first.revision, identity,
+    await f.approval(first.id, identity, effect => rows.set(effect.key, effect.row))), /lost receipt/);
   const original = [...rows.values()].find(row => row.action_id === first.id);
   assert.equal(original.state, 'unknown');
   original.state = 'failed';
   const second = await engine.prepare(request, identity);
-  await assert.rejects(engine.start(second.id, second.revision, identity), /reserved or unresolved/);
+  await assert.rejects(engine.start(second.id, second.revision, identity,
+    await f.approval(second.id, identity, effect => rows.set(effect.key, effect.row))), /reserved or unresolved/);
   assert.equal(await f.store.lookup('dial-lock'), first.id, 'A terminal state without a manual receipt cannot release the lock');
   original.manual_resolution = 'failed';
   assert.equal(dispatches, 1, 'Recording the decision must not dispatch');
   const third = await engine.prepare(request, identity);
-  await engine.start(third.id, third.revision, identity);
+  await engine.start(third.id, third.revision, identity,
+    await f.approval(third.id, identity, effect => rows.set(effect.key, effect.row)));
   assert.equal(dispatches, 2, 'Only the separately requested call may dispatch');
   assert.equal((await f.store.lookup(first.id)).phase, 'reconciled');
   assert.equal(await f.store.lookup('dial-lock'), third.id);
@@ -191,11 +255,13 @@ test('a manually resolved call stays inspectable without inventing provider conf
   const engine = createCallEngine({ store: f.store, effects, config: f.config, rpc: f.engineRpc,
     readiness: async () => ({ ready: true }) });
   const first = await engine.prepare(request, identity);
-  await engine.start(first.id, first.revision, identity);
+  await engine.start(first.id, first.revision, identity,
+    await f.approval(first.id, identity, effect => rows.set(effect.key, effect.row)));
   const original = [...rows.values()].find(row => row.action_id === first.id);
   original.state = 'failed'; original.manual_resolution = 'failed';
   const next = await engine.prepare(request, identity);
-  await engine.start(next.id, next.revision, identity);
+  await engine.start(next.id, next.revision, identity,
+    await f.approval(next.id, identity, effect => rows.set(effect.key, effect.row)));
   f.setState('completed');
   const detail = await engine.detail(first.id, identity);
   assert.equal(detail.state, 'reconciled');
@@ -226,12 +292,14 @@ test('readiness, ownership, revision, concurrency and hourly limits fail before 
   assert.equal(f.initiations(), 0);
   const ready = fixture(); const a = await ready.engine.prepare(request, identity);
   ready.setActive([{ callId: randomUUID() }]);
-  await assert.rejects(ready.engine.start(a.id, a.revision, identity), /active phone call/);
+  await assert.rejects(ready.start(a.id, a.revision, identity), /active phone call/);
   ready.setActive([]);
-  await ready.engine.start(a.id, a.revision, identity);
-  const b = await ready.engine.prepare(request, identity); await ready.engine.start(b.id, b.revision, identity);
+  await ready.start(a.id, a.revision, identity);
+  ready.resolveEffect(a.id);
+  const b = await ready.engine.prepare(request, identity); await ready.start(b.id, b.revision, identity);
+  ready.resolveEffect(b.id);
   const c = await ready.engine.prepare(request, identity);
-  await assert.rejects(ready.engine.start(c.id, c.revision, identity), /hourly/);
+  await assert.rejects(ready.start(c.id, c.revision, identity), /hourly/);
   assert.equal(ready.initiations(), 2);
 });
 test('Twilio reconciliation requires and confirms the exact SID', async () => {
@@ -290,13 +358,13 @@ test('independent call reconciliation rejects mismatched Gateway evidence', asyn
 test('lost initiation receipt remains unknown across restart and never redials until explicit carrier reconciliation', async () => {
   const f = fixture({ lostReceipt: true });
   const brief = await f.engine.prepare(request, identity);
-  await assert.rejects(f.engine.start(brief.id, brief.revision, identity), /connection lost/);
+  await assert.rejects(f.start(brief.id, brief.revision, identity), /connection lost/);
   const restarted = f.build();
   const current = await restarted.start(brief.id, brief.revision, identity);
   assert.equal(current.state, 'unknown'); assert.equal(f.initiations(), 1);
   assert.equal(f.rows.get(brief.id).ttlMs, undefined, 'unresolved ownership must not expire behind the permanent dial lock');
   const another = await restarted.prepare(request, identity);
-  await assert.rejects(restarted.start(another.id, another.revision, identity), /unresolved/);
+  await assert.rejects(f.start(another.id, another.revision, identity, restarted), /unresolved/);
   assert.equal(f.initiations(), 1);
   await assert.rejects(restarted.reconcile(brief.id, brief.revision, identity), /unique confirmed Call SID/);
   assert.equal(await f.store.lookup('dial-lock'), brief.id);
@@ -304,30 +372,31 @@ test('lost initiation receipt remains unknown across restart and never redials u
   const confirmed = fixture({ lostReceipt: true,
     reconcileEvidence: { confirmed: true, externalRef: 'CA' + 'a'.repeat(32), state: 'succeeded' } });
   const confirmedBrief = await confirmed.engine.prepare(request, identity);
-  await assert.rejects(confirmed.engine.start(confirmedBrief.id, confirmedBrief.revision, identity), /connection lost/);
+  await assert.rejects(confirmed.start(confirmedBrief.id, confirmedBrief.revision, identity), /connection lost/);
   const settled = await confirmed.build().reconcile(confirmedBrief.id, confirmedBrief.revision, identity);
   assert.equal(settled.phase, 'reconciled');
   assert.equal(await confirmed.store.lookup('dial-lock'), undefined);
   assert.equal(confirmed.initiations(), 1, 'a confirmed reconciliation may settle without redial');
 });
 test('native completion is not booking success; matching stock reports alone supply bounded outcomes', async () => {
-  const f = fixture({ noReport: true }); const brief = await f.engine.prepare(request, identity);
-  await f.engine.start(brief.id, brief.revision, identity); f.setState('completed');
+  const providerEvidence = { confirmed: true, externalRef: 'CA' + 'a'.repeat(32), state: 'succeeded' };
+  const f = fixture({ noReport: true, reconcileEvidence: providerEvidence }); const brief = await f.engine.prepare(request, identity);
+  await f.start(brief.id, brief.revision, identity); f.setState('completed');
   const ended = await f.engine.detail(brief.id, identity);
   assert.equal(ended.report, null); assert.equal(ended.fallbackOutcome, 'follow-up-needed'); assert.equal(f.summaries(), 0);
-  const g = fixture(); const prepared = await g.engine.prepare(request, identity);
-  await g.engine.start(prepared.id, prepared.revision, identity); g.setState('completed');
+  const g = fixture({ reconcileEvidence: providerEvidence }); const prepared = await g.engine.prepare(request, identity);
+  await g.start(prepared.id, prepared.revision, identity); g.setState('completed');
   const report = await g.engine.detail(prepared.id, identity);
   assert.equal(report.report.outcome, 'unavailable');
   assert.deepEqual(report.transcript, ['Assistant: Hello.', 'Callee: Nothing available.']);
   await g.engine.detail(prepared.id, identity); assert.equal(g.summaries(), 1, 'no repeated inference per completed call');
-  const h = fixture({ wrongHistoryIdentity: true }); const other = await h.engine.prepare(request, identity);
-  await h.engine.start(other.id, other.revision, identity); h.setState('completed');
+  const h = fixture({ wrongHistoryIdentity: true, reconcileEvidence: providerEvidence }); const other = await h.engine.prepare(request, identity);
+  await h.start(other.id, other.revision, identity); h.setState('completed');
   await assert.rejects(h.engine.detail(other.id, identity), /different native session/);
 });
 test('actual consult state is projected without internal content; failed hang-up stays unconfirmed', async () => {
   const f = fixture({ consulting: true, endFailure: true }); const brief = await f.engine.prepare(request, identity);
-  const live = await f.engine.start(brief.id, brief.revision, identity);
+  const live = await f.start(brief.id, brief.revision, identity);
   assert.equal(live.state, 'consulting');
   assert.doesNotMatch(JSON.stringify(live), /chain.of.thought|apiKey|authToken/);
   await assert.rejects(f.engine.end(brief.id, identity), /Hang-up was not confirmed/);
@@ -374,11 +443,12 @@ test('native RPC failures retain only a stock Twilio error code, not private pro
     let execute, reply;
     const warnings = [];
     const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-      'isBlockedHostnameOrIp', 'requests', 'engines', 'twilioReconciliation', source)(value => value,
+      'isBlockedHostnameOrIp', 'requests', 'engines', 'twilioReconciliation', 'createOwnerApprovalClient', source)(value => value,
       async () => ({ ok: false, error: { code: 'UNAVAILABLE', message } }),
       async () => ({ provider: {} }), () => false,
       require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine },
-      require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
+      require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'),
+      () => ({ claim: async () => { throw new Error('No synthetic owner approval was requested'); } }));
     plugin.register({
       pluginConfig: {}, logger: { warn: value => warnings.push(value) }, on() {}, registerTool() {},
       registerGatewayMethod(name, handler) { if (name === 'snfx.calls.execute') execute = handler; },
@@ -407,13 +477,22 @@ test('native read failures report only a bounded stage and error category', asyn
   ]) {
     let execute;
     const warnings = [];
-    const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'requests', 'engines', source)(
+    const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'requests', 'engines', 'callGatewayTool',
+      'createOwnerApprovalClient', source)(
       value => value,
       async name => name === 'sessions.describe'
-        ? { ok: true, payload: { session: { key: identity.sessionKey, sessionId: identity.sessionId } } }
+        ? { ok: true, payload: { session: { key: identity.sessionKey, sessionId: identity.sessionId,
+          lifecycleRevision: identity.lifecycleRevision } } }
         : { ok: false, error: failure },
       require('../integrations/openclaw/snfx-calls/request.cjs'),
-      { createCallEngine: ({ rpc }) => ({ snapshot: async () => rpc(method, {}) }) });
+      { createCallEngine: ({ rpc }) => ({ snapshot: async () => rpc(method, {}) }) },
+      async method => {
+        if (method === 'sessions.describe') return { session: {
+          key: identity.sessionKey, sessionId: identity.sessionId, lifecycleRevision: identity.lifecycleRevision,
+        } };
+        throw Object.assign(new Error(failure.message), { code: failure.code });
+      },
+      () => ({ claim: async () => { throw new Error('No synthetic owner approval was requested'); } }));
     plugin.register({
       pluginConfig: {}, logger: { warn: value => warnings.push(value) }, on() {}, registerTool() {},
       registerGatewayMethod(name, handler) { if (name === 'snfx.calls.execute') execute = handler; },
@@ -421,10 +500,11 @@ test('native read failures report only a bounded stage and error category', asyn
         config: { agentId: identity.agentId },
       } } } }) }, state: { openKeyedStoreV2: () => ({}) } },
     });
-    await execute({ params: { operation: 'snapshot', identity },
+    const readIdentity = { agentId: identity.agentId, sessionKey: identity.sessionKey, sessionId: identity.sessionId };
+    await execute({ params: { operation: 'snapshot', identity: readIdentity },
       client: { connect: { role: 'operator', scopes: ['operator.write'] } },
       hasCurrentClientAuthority: () => true, respond() {} });
-    assert.ok(warnings.includes(`Frost Calls native read failed: ${expected}`));
+    assert.ok(warnings.includes(`Frost Calls native read failed: ${expected}`), JSON.stringify(warnings));
     assert.doesNotMatch(JSON.stringify(warnings), /private-value/);
   }
 });
@@ -486,9 +566,9 @@ test('Calls route exposes safe actionable readiness and owning-agent errors', as
     assert.doesNotMatch(result.message, /private-provider-detail/);
   }
 });
-test('Calls widget binds NEXUS conversation operations to the configured native agent', async () => {
+test('NEXUS Calls route preserves the originating conversation and surfaces receipt-required dispatch refusal', async () => {
   const conversationId = randomUUID(), sessionId = randomUUID(), sessionKey = 'agent:nexus:calls-widget-fixture';
-  const callId = randomUUID(), revision = 'a'.repeat(64);
+  const callId = randomUUID(), revision = 'a'.repeat(64), lifecycleRevision = 'widget-generation';
   const requests = [];
   const router = createFrostCallsRouter({
     enabled: () => true,
@@ -499,65 +579,89 @@ test('Calls widget binds NEXUS conversation operations to the configured native 
         native_session_key: sessionKey, native_session_id: sessionId };
     },
     connect: async () => ({
-      methods: ['sessions.describe', 'snfx.calls.execute'],
+      methods: ['sessions.describe', 'snfx.calls.execute', 'snfx.calls.readiness'],
       async request(method, params) {
-        if (method === 'sessions.describe') return { session: { key: params.key, sessionId } };
+        if (method === 'sessions.describe') return { session: { key: params.key, sessionId, lifecycleRevision } };
         requests.push({ method, params });
+        if (method === 'snfx.calls.readiness') return {
+          source: 'frost-calls', ready: true, checks: [], outboundNumber: null,
+          capabilities: { steer: true, transcript: true, mute: false, monitor: false }, note: '',
+        };
         if (params.operation === 'snapshot') return { source: 'frost-calls', operation: 'snapshot', calls: [] };
+        if (params.operation === 'start') {
+          throw Object.assign(new Error('call-owner-approval-required'), { code: 'call-owner-approval-required' });
+        }
         return { source: 'frost-calls', operation: params.operation, id: callId,
-          revision, request, state: params.operation === 'start' ? 'initiated' : 'prepared', terminal: false };
+          revision, request, callId: null,
+          phase: 'prepared',
+          state: 'prepared',
+          terminal: false, ownerTest: false, reportReason: null };
       },
       async stop() {},
     }),
     onError() {},
   });
-  for (const body of [
+  for (const body of [{ operation: 'readiness' },
     { operation: 'snapshot', conversationId },
     { operation: 'prepare', conversationId, request },
-    { operation: 'start', conversationId, id: callId, revision },
-  ]) {
+    { operation: 'start', conversationId, id: callId, revision }]) {
     const result = await new Promise((resolve, reject) => {
       const res = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; },
         json(value) { resolve({ status: this.statusCode, body: value }); } };
       router.handle({ method: 'POST', url: '/', session: { username: 'owner' }, body }, res,
         error => reject(error || new Error('The Calls route did not respond')));
     });
-    assert.equal(result.status, 200);
+    assert.equal(result.status, body.operation === 'start' ? 502 : 200);
+    if (body.operation === 'start') {
+      assert.equal(result.body.code, 'native-call-unavailable');
+      assert.match(result.body.message, /not confirmed/i);
+    }
   }
-  assert.equal(requests.length, 3);
-  assert.ok(requests.every(({ method }) => method === 'snfx.calls.execute'));
-  assert.ok(requests.every(({ params }) => params.identity.agentId === 'nexus'
+  assert.equal(requests.length, 4);
+  assert.deepEqual(requests.map(({ method }) => method), ['snfx.calls.readiness', 'snfx.calls.execute',
+    'snfx.calls.execute', 'snfx.calls.execute']);
+  assert.ok(requests.filter(({ method }) => method === 'snfx.calls.execute').every(({ params }) => params.identity.agentId === 'nexus'
     && params.identity.sessionKey === sessionKey && params.identity.sessionId === sessionId));
-  assert.deepEqual(requests[2].params, {
-    identity: { agentId: 'nexus', sessionKey, sessionId }, operation: 'start', id: callId, revision,
-  });
+  assert.deepEqual(requests.slice(1).map(({ params }) => params.operation), ['snapshot', 'prepare', 'start']);
 });
-test('Frost widget starts through operator admission while the model tool cannot start a call', async () => {
+test('NEXUS calls use bound direct invocations, exact destination controls and stock requester delivery', async () => {
   const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'frost-session' };
+  const nexusIdentity = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'nexus-session' };
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
-  const f = fixture({ identity, callOwner: 'frost' }); let factory, execute, getReadiness;
+  const fixtureOptions = { identity, callOwner: 'nexus', requesterSessionKey: nexusIdentity.sessionKey };
+  const frostOrigin = { agentId: 'frost', sessionKey: 'agent:frost:owner-chat',
+    sessionId: '00000000-0000-4000-8000-000000000049' };
+  const f = fixture(fixtureOptions); let factory, nexusFactory, execute, getReadiness;
   const originalFetch = globalThis.fetch;
   const effectRows = new Map();
   globalThis.fetch = async (_target, options) => {
     const input = JSON.parse(options.body);
     let effect = effectRows.get(input.idempotencyKey);
-    if (input.operation === 'begin') {
+    if (input.operation === 'get') {
+      effect = effectRows.get(input.idempotencyKey);
+      return { ok: true, json: async () => ({ source: 'frost-effects', effect }) };
+    } else if (input.operation === 'begin') {
       effect = { action_id: input.actionId, idempotency_key: input.idempotencyKey, tool: input.tool,
-        state: 'intended', external_ref: null, manual_resolution: null };
+        state: 'intended', external_ref: null, manual_resolution: null,
+        worker_agent_id: input.audit.workerAgentId, masked_recipient: input.audit.maskedRecipient,
+        channel: input.audit.channel, audit_outcome: 'intended' };
     } else if (input.operation === 'attempting') effect = { ...effect, state: 'attempting' };
     else if (input.operation === 'settle') effect = { ...effect, state: input.state,
-      external_ref: input.externalRef || effect.external_ref };
+      external_ref: input.externalRef || effect.external_ref, audit_outcome: input.auditOutcome || input.state };
     effectRows.set(input.idempotencyKey, effect);
     return { ok: true, json: async () => ({ source: 'frost-effects', effect }) };
   };
   const calls = [];
   let current = true, retiredSession = false, retireDuringRead = false;
   const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-    'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation', source)(value => value,
+    'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation',
+    'createOwnerApprovalClient', source)(value => value,
     async (method, params) => ({ ok: true, payload: method === 'sessions.describe'
-      ? { session: { key: params.key, sessionId: retiredSession ? 'retired' : identity.sessionId } }
+      ? { session: { key: params.key, sessionId: retiredSession ? 'retired'
+        : params.key === frostOrigin.sessionKey ? frostOrigin.sessionId : identity.sessionId,
+        lifecycleRevision: 'fixture-generation' } }
       : await f.engineRpc(method, params) }),
     async () => ({ provider: {} }), () => false, requests,
     require('../integrations/openclaw/snfx-calls/engine.cjs'), async (method, options, params, authority) => {
@@ -568,66 +672,106 @@ test('Frost widget starts through operator admission while the model tool cannot
       authority.signal?.throwIfAborted();
       if (method === 'sessions.describe') {
         if (retireDuringRead) current = false;
-        return { session: { key: identity.sessionKey, sessionId: retiredSession ? 'retired' : identity.sessionId } };
+        const owner = params.key === nexusIdentity.sessionKey ? nexusIdentity
+          : params.key === frostOrigin.sessionKey ? frostOrigin : identity;
+        return { session: { key: owner.sessionKey, sessionId: retiredSession ? 'retired' : owner.sessionId } };
       }
       return f.engineRpc(method, params);
-    }, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
+    }, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'),
+    () => ({ claim: async ({ action, context }) => {
+      const effectArgs = action.effectArgs;
+      const key = effectKey({ taskId: action.callId, step: 'voicecall.initiate', args: effectArgs });
+      const digest = argsHash(effectArgs);
+      effectRows.set(key, { action_id: action.callId, idempotency_key: key, tool: 'twilio.call',
+        args_hash: digest, state: 'attempting', attempt_count: 1, task_id: context.runId,
+        tool_call_id: context.toolCallId, external_ref: null, manual_resolution: null,
+        worker_agent_id: context.agentId, masked_recipient: '+*******1234', channel: 'voice',
+        audit_outcome: 'attempting' });
+      return { tool: 'twilio.call', actionId: action.callId, idempotencyKey: key, argsHash: digest,
+        taskId: context.runId, toolCallId: context.toolCallId, state: 'attempting' };
+    } }));
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
   Object.assign(config.plugins.entries['voice-call'].config, { agentId: 'nexus', fromNumber: request.telephoneNumber });
+  const pluginConfig = { ...f.config, effectsBaseUrl: 'https://athena.fixture', effectsBearer: 'b'.repeat(43) };
   plugin.register({
-    pluginConfig: { ...f.config, effectsBaseUrl: 'https://athena.fixture', effectsBearer: 'b'.repeat(43) },
+    pluginConfig,
     logger: { warn() {} },
     on() {}, registerGatewayMethod(name, handler) {
       if (name === 'snfx.calls.execute') execute = handler;
       if (name === 'snfx.calls.readiness') getReadiness = handler;
     },
-    registerTool(value) { factory = value.create; },
+    registerTool(value, options) {
+      if (options?.names?.includes('frost_call')) factory = value.create;
+      if (options?.names?.includes('nexus_call')) nexusFactory = value.create;
+    },
     runtime: { config: { current: () => config },
       state: { openKeyedStoreV2: (_options, authority) => { authority.assertCurrent(); return f.store; } },
       gateway: { request: async () => { throw new Error('external plugin Gateway API rejects snfx-calls'); } },
       subagent: { complete: async () => { throw new Error('no extraction is needed to prepare a brief'); } } },
   });
   const tool = factory({ ...identity, assertInvocationCurrent() { if (!current) throw new Error('retired invocation'); } });
+  const nexusTool = nexusFactory({ ...nexusIdentity, assertInvocationCurrent() { if (!current) throw new Error('retired invocation'); } });
+  assert.deepEqual(nexusTool.parameters.properties.operation.enum, ['prepare', 'start', 'snapshot']);
+  const invokeNexus = async (input, callId = randomUUID()) => {
+    const hookContext = { ...nexusIdentity, runId: randomUUID() };
+    const prepared = nexusTool.prepareBeforeToolCallParams(input, { toolCallId: callId, hookContext });
+    const finalized = nexusTool.finalizeBeforeToolCallParams(prepared, prepared);
+    return nexusTool.execute(callId, finalized);
+  };
+  await assert.rejects(nexusTool.execute('nexus-unbound', { operation: 'start', request }),
+    { code: 'call-native-invocation-required' });
+  const nexusBrief = await invokeNexus({ operation: 'prepare', request });
+  assert.equal(nexusBrief.structuredContent.request.telephoneNumber, request.telephoneNumber);
+  assert.equal(f.initiations(), 0, 'Preparing a brief does not place a call');
+  const nexusStarted = await invokeNexus({ operation: 'start', request });
+  assert.equal(nexusStarted.structuredContent.callId, f.callId);
+  assert.equal(f.initiations(), 1, 'A current NEXUS tool invocation may start its authorized call');
+  const disallowed = { ...request, telephoneNumber: '+15555550999' };
+  await assert.rejects(invokeNexus({ operation: 'start', request: disallowed }), /outside the operator-approved calling allowlist/);
+  assert.equal(f.initiations(), 1, 'An exact destination outside the configured allowlist cannot dial');
+  assert.equal(await f.store.deleteIfEqual('dial-lock', nexusStarted.structuredContent.id), true,
+    'Release the isolated synthetic call admission before testing a separate originating-session start');
   const result = await tool.execute('fixture', { operation: 'prepare', request });
   assert.equal(result.structuredContent.request.telephoneNumber, request.telephoneNumber);
-  assert.equal(f.initiations(), 0);
+  assert.equal(f.initiations(), 1);
   let readiness;
   await getReadiness({ respond(ok, result) { assert.equal(ok, true); readiness = result; } });
-  assert.equal(readiness.ready, false);
-  assert.equal(readiness.checks.find(check => check.id === 'report-generation').ok, false);
-  let blocked;
-  await execute({ params: { operation: 'start', identity, id: result.structuredContent.id,
-    revision: result.structuredContent.revision },
-  client: { connect: { role: 'operator', scopes: ['operator.write'] } }, hasCurrentClientAuthority: () => true,
-  respond(ok, payload, error) { blocked = { ok, payload, error }; } });
-  assert.equal(blocked.ok, false);
-  assert.equal(blocked.error.message, 'call-report-binding-unavailable');
-  assert.equal(f.initiations(), 0);
+  assert.equal(readiness.ready, true);
+  assert.equal(Object.hasOwn(readiness, 'ownerTestTarget'), false);
   const unrelated = factory({ agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: 'other',
     assertInvocationCurrent() {} });
   await assert.rejects(unrelated.execute('unrelated', { operation: 'prepare', request }), /authorized call conversation/);
   assert.equal((await tool.execute('fixture-snapshot', { operation: 'snapshot' })).structuredContent.calls.length, 1);
   assert.deepEqual(tool.parameters.properties.operation.enum, ['prepare', 'snapshot']);
   await assert.rejects(tool.execute('fixture-start', { operation: 'start',
-    id: result.structuredContent.id, revision: result.structuredContent.revision }), /only prepare or inspect/);
-  await assert.rejects(tool.execute('fixture-extra', { operation: 'snapshot', request }), /only prepare or inspect/);
-  assert.equal(f.initiations(), 0);
-  assert.ok(!calls.includes('voicecall.initiate'));
-  config.plugins.entries['voice-call'].config.agentId = 'frost';
-  await getReadiness({ respond(ok, result) { assert.equal(ok, true); readiness = result; } });
-  assert.equal(readiness.ready, true);
+    id: result.structuredContent.id, revision: result.structuredContent.revision }), /Choose a supported call operation/);
+  await assert.rejects(tool.execute('fixture-extra', { operation: 'snapshot', request }), /Choose a supported call operation/);
+  assert.equal(f.initiations(), 1);
+  assert.ok(calls.includes('voicecall.initiate'));
+  const audit = [...effectRows.values()].find(effect => effect.action_id === nexusStarted.structuredContent.id);
+  assert.equal(audit.worker_agent_id, 'nexus');
+  assert.equal(audit.masked_recipient, '+*******1234');
+  assert.equal(audit.channel, 'voice');
+  assert.equal(audit.audit_outcome, 'started');
   const conversationId = randomUUID();
+  const routeErrors = [];
   const router = createFrostCallsRouter({
     enabled: () => true,
     readConversation: async (owner, id) => {
       assert.equal(owner, 'owner'); assert.equal(id, conversationId);
-      return { mode: 'agent', provider: 'openclaw', native_agent_id: identity.agentId,
-        native_session_key: identity.sessionKey, native_session_id: identity.sessionId };
+      return { mode: 'agent', provider: 'openclaw', native_agent_id: frostOrigin.agentId,
+        native_session_key: frostOrigin.sessionKey, native_session_id: frostOrigin.sessionId };
     },
     connect: async () => ({
-      methods: ['sessions.describe', 'snfx.calls.execute'],
+      methods: ['sessions.describe', 'snfx.calls.execute', 'snfx.calls.readiness'],
       async request(method, params) {
-        if (method === 'sessions.describe') return { session: { key: params.key, sessionId: identity.sessionId } };
+        if (method === 'sessions.describe') return { session: { key: params.key, sessionId: identity.sessionId,
+          ...(params.key === frostOrigin.sessionKey ? { sessionId: frostOrigin.sessionId } : {}),
+          lifecycleRevision: 'fixture-generation' } };
+        if (method === 'snfx.calls.readiness') return {
+          source: 'frost-calls', ready: true, checks: [], outboundNumber: null,
+          capabilities: { steer: true, transcript: true, mute: false, monitor: false }, note: '',
+        };
         return new Promise((resolve, reject) => {
           void execute({ params, client: { connect: { role: 'operator', scopes: ['operator.write'] } },
             hasCurrentClientAuthority: () => true,
@@ -636,7 +780,7 @@ test('Frost widget starts through operator admission while the model tool cannot
       },
       async stop() {},
     }),
-    onError() {},
+    onError(value) { routeErrors.push(value); },
   });
   const route = body => new Promise((resolve, reject) => {
     const res = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; },
@@ -645,12 +789,18 @@ test('Frost widget starts through operator admission while the model tool cannot
       error => reject(error || new Error('The Calls route did not respond')));
   });
   const prepared = await route({ operation: 'prepare', request });
-  assert.equal(prepared.status, 200);
+  assert.equal(prepared.status, 200, JSON.stringify(prepared));
+  assert.equal(prepared.body.ownerTest, false);
+  assert.equal(prepared.body.request.telephoneNumber, request.telephoneNumber);
+  f.setRequesterSessionKey(frostOrigin.sessionKey);
+  f.setActive([]);
+  const dispatchesBeforeWidgetStart = f.initiations();
   const started = await route({ operation: 'start', id: prepared.body.id, revision: prepared.body.revision });
-  assert.equal(started.status, 200);
-  assert.equal(started.body.callId, f.callId);
-  assert.equal(f.initiations(), 1);
-  assert.equal([...effectRows.values()].find(effect => effect.action_id === prepared.body.id)?.state, 'attempting');
+  assert.equal(started.status, 502, JSON.stringify({ started, routeErrors }));
+  assert.equal(f.initiations(), dispatchesBeforeWidgetStart,
+    'A Calls widget start without a receipt from the originating Chat/Talk turn cannot dial');
+  assert.equal(f.summaries(), 0, 'No NEXUS report is available before stock delivery');
+  assert.equal(f.states().includes('chat.history'), false);
   const controller = new AbortController(); controller.abort();
   const beforeAbort = calls.length;
   await assert.rejects(tool.execute('fixture-aborted', { operation: 'prepare', request }, controller.signal), { name: 'AbortError' });
@@ -670,13 +820,30 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   const { createCommunicationBridge } = require('../lib/communicationBridge');
   const { createFrostEffectsHttpRouter, createFrostCallReconciler } = require('../lib/frostEffectsHttp');
   const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const { createFrostApprovalReceipts } = require('../lib/frostApprovalReceipts');
+  const callIdentity = { ...identity, lifecycleRevision: 'frost-widget-generation' };
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/019_frost_approval_receipts.sql'), 'utf8'));
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
   let unavailable = false;
-  const effects = createFrostEffectsStore(() => ({ query: (...args) => {
-    if (unavailable) throw new Error('isolated database unavailable');
-    return db.query(...args);
-  } }));
+  const query = (...args) => unavailable
+    ? Promise.reject(new Error('isolated database unavailable'))
+    : db.query(...args);
+  const pool = { query, async connect() { return { query, release() {} }; } };
+  const effects = createFrostEffectsStore(() => pool);
+  const ownerSession = { userId: 'admin:00000000-0000-4000-8000-000000000101',
+    username: 'owner', credentialVersion: 3 };
+  const approvalStore = createFrostApprovalReceipts({ getPool: () => pool,
+    ownerPrincipal: () => ownerSession.userId, verifyOrigin: async () => true,
+    verifySessionGeneration: async ({ role, generation, origin }) => role === 'root'
+      && generation.agentId === origin.root.agentId && generation.sessionKey === origin.root.sessionKey
+      && generation.sessionId === callIdentity.sessionId
+      && generation.lifecycleRevision === callIdentity.lifecycleRevision
+      && generation.runId === callIdentity.runId });
   const bearer = 'b'.repeat(43), tokenHash = createHash('sha256').update(bearer).digest('hex');
   const bridge = createCommunicationBridge({ repository: { get: async (_scope, key) =>
     key === 'nativeEffects-calls' ? { tokenHash } : null } });
@@ -701,8 +868,9 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   });
   const url = `http://127.0.0.1:${server.address().port}`;
   const originalFetch = globalThis.fetch, sid = 'CA' + 'b'.repeat(32);
-  let twilioStatus = 'in-progress', twilioReads = 0, dispatches = 0, factory, execute, nativeEngine;
-  const f = fixture();
+  const ledgerOperations = [];
+  let twilioStatus = 'in-progress', twilioReads = 0, dispatches = 0, dispatchLedgerRows, factory, execute, nativeEngine;
+  const f = fixture({ identity: callIdentity });
   const voice = { fromNumber: '+15550005678', twilio: { accountSid: 'AC' + 'a'.repeat(32), authToken: 'fixture' } };
   globalThis.fetch = async (target, options) => {
     if (String(target).startsWith('https://api.twilio.com/')) {
@@ -711,62 +879,91 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       return new Response(JSON.stringify({ sid, status: twilioStatus }), { status: 200 });
     }
     assert(String(target).startsWith(url), 'No external network is permitted in this test');
+    ledgerOperations.push(JSON.parse(options.body).operation);
     return originalFetch(target, options);
   };
   try {
     const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
       .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
     const call = async (method, _options, params) => {
-      if (method === 'sessions.describe') return { session: { key: identity.sessionKey, sessionId: identity.sessionId } };
+      if (method === 'sessions.describe') return { session: { key: callIdentity.sessionKey,
+        sessionId: callIdentity.sessionId, lifecycleRevision: callIdentity.lifecycleRevision } };
       if (method === 'voicecall.initiate') {
         const result = await db.query('SELECT state, attempt_count FROM frost_effects');
-        assert.deepEqual(result.rows.map(row => [row.state, row.attempt_count]), [['attempting', 1]]);
+        dispatchLedgerRows = result.rows.map(row => [row.state, row.attempt_count]);
+        assert.deepEqual(dispatchLedgerRows, [['attempting', 1]]);
         dispatches++;
       }
       return f.engineRpc(method, params);
     };
+    const callEngine = require('../integrations/openclaw/snfx-calls/engine.cjs');
     const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-      'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation', 'effectKeys', source)(
+      'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation', 'effectKeys',
+      'createOwnerApprovalClient', source)(
       value => value, async (method, params) => ({ ok: true, payload: await call(method, null, params) }),
       async () => ({ provider: {} }), () => false, require('../integrations/openclaw/snfx-calls/request.cjs'),
-      { createCallEngine(options) { nativeEngine = createCallEngine(options); return nativeEngine; } },
+      { createCallEngine(options) { nativeEngine = callEngine.createCallEngine(options); return nativeEngine; } },
       call, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'),
-      require('../integrations/openclaw/snfx-calls/effect-key.cjs'));
+      require('../integrations/openclaw/snfx-calls/effect-key.cjs'),
+      () => ({ claim: async () => { throw new Error('No synthetic owner approval was requested'); } }));
     const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
-    Object.assign(config.plugins.entries['voice-call'].config, voice, { agentId: identity.agentId });
+    Object.assign(config.plugins.entries['voice-call'].config, voice, { agentId: callIdentity.agentId });
+    const pluginWarnings = [];
     plugin.register({ pluginConfig: { ...f.config, effectsBaseUrl: url, effectsBearer: bearer },
-      logger: { warn() {} }, on() {}, registerTool(value) { factory = value.create; },
+      logger: { warn(value) { pluginWarnings.push(value); } }, on() {}, registerTool(value, options) {
+        if (options?.names?.includes('frost_call')) factory = value.create;
+      },
       registerGatewayMethod(name, handler) {
         if (name === 'snfx.calls.execute') execute = handler;
         if (name === 'snfx.calls.effectEvidence') evidenceHandler = handler;
       },
       runtime: { config: { current: () => config }, state: { openKeyedStoreV2: () => f.store } } });
-    const tool = factory({ ...identity, assertInvocationCurrent() {} });
+    const tool = factory({ ...callIdentity, assertInvocationCurrent() {} });
     const brief = (await tool.execute('prepare', { operation: 'prepare', request })).structuredContent;
     const start = async (current, overrides = {}) => {
       let result;
-      await execute({ params: { operation: 'start', identity, id: current.id, revision: current.revision, ...overrides.params },
+      await execute({ params: { operation: 'start', identity: callIdentity,
+        id: current.id, revision: current.revision, ...overrides.params },
         client: overrides.client || { connect: { role: 'operator', scopes: ['operator.write'] } },
         hasCurrentClientAuthority: () => overrides.current !== false, respond(ok, payload, error) { result = { ok, payload, error }; } });
       return result;
     };
     assert.equal((await start(brief, { client: { connect: { role: 'operator', scopes: ['operator.read'] } } })).ok, false);
     assert.equal((await start(brief, { params: { revision: 'a'.repeat(64) } })).ok, false);
-    assert.equal((await start(brief, { params: { identity: { ...identity, sessionId: randomUUID() } } })).ok, false);
+    assert.equal((await start(brief, { params: { identity: { ...callIdentity, sessionId: randomUUID() } } })).ok, false);
     assert.equal((await start(brief, { params: { identity: { agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: 'other' } } })).ok, false);
     assert.equal((await start(brief, { current: false })).ok, false);
     assert.equal(dispatches, 0, 'Unscoped, stale and wrong-session starts cannot dial');
-    const startedResult = await start(brief);
-    assert.equal(startedResult.ok, true);
+    const refused = await start(brief);
+    assert.equal(refused.ok, false, 'The operator execute route cannot dispatch without a Chat/Talk owner receipt');
+    assert.equal(dispatches, 0);
+    const action = await nativeEngine.approvalAction(brief.id, brief.revision, callIdentity);
+    const origin = { kind: 'owner-turn', conversationId: randomUUID(), root: {
+      agentId: callIdentity.agentId, sessionKey: callIdentity.sessionKey, sessionId: callIdentity.sessionId,
+      lifecycleRevision: callIdentity.lifecycleRevision, runId: callIdentity.runId,
+    }, toolCallId: callIdentity.toolCallId };
+    const intent = await approvalStore.stage({ session: ownerSession, tool: 'twilio.call', action, origin });
+    await approvalStore.decide(ownerSession, { id: intent.id, briefHash: intent.brief_hash, decision: 'approve' });
+    const approval = await approvalStore.claim({ session: ownerSession, id: intent.id, tool: 'twilio.call', action, origin });
+    const startedResult = { ok: true, payload: await nativeEngine.start(brief.id, brief.revision, callIdentity, approval) };
+    const effectSnapshot = await db.query('SELECT state, attempt_count, audit_outcome FROM frost_effects');
+    assert.equal(startedResult.ok, true, JSON.stringify({ startedResult, pluginWarnings, dispatches,
+      dispatchLedgerRows, effects: effectSnapshot.rows, ledgerOperations, rpcStates: f.states() }));
     const started = startedResult.payload;
     assert.deepEqual(started.ledger, { actionId: brief.id,
       idempotencyKey: (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key,
       state: 'attempting', externalRef: null, manualResolution: null });
+    assert.equal((await db.query('SELECT worker_agent_id,masked_recipient,channel,audit_outcome,attempted_at FROM frost_effects')).rows[0]
+      .worker_agent_id, 'main');
+    assert.equal((await db.query('SELECT masked_recipient FROM frost_effects')).rows[0].masked_recipient, '+*******1234');
+    assert.equal((await db.query('SELECT channel FROM frost_effects')).rows[0].channel, 'voice');
+    assert.equal((await db.query('SELECT audit_outcome FROM frost_effects')).rows[0].audit_outcome, 'started');
+    assert.ok((await db.query('SELECT attempted_at FROM frost_effects')).rows[0].attempted_at);
     const nativeStatus = { provider: 'twilio', direction: 'outbound', providerCallId: sid };
     f.setStatusOverrides(nativeStatus);
     assert.equal(dispatches, 1);
     const invocationRow = (await db.query('SELECT task_id, tool_call_id FROM frost_effects')).rows[0];
-    assert.deepEqual(invocationRow, { task_id: brief.id, tool_call_id: null });
+    assert.deepEqual(invocationRow, { task_id: callIdentity.runId, tool_call_id: callIdentity.toolCallId });
     assert.equal(await f.store.lookup('dial-lock'), brief.id);
     const activeKey = (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key;
     const falseTerminal = await originalFetch(url + '/api/communication/native/frost-effects', {
@@ -777,7 +974,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'attempting');
     const reconcile = async () => {
       let result;
-      await execute({ params: { operation: 'reconcile', identity, id: brief.id, revision: brief.revision,
+      await execute({ params: { operation: 'reconcile', identity: callIdentity, id: brief.id, revision: brief.revision,
         carrierVerifiedEnded: true }, client: { connect: { role: 'operator', scopes: ['operator.write'] } },
       hasCurrentClientAuthority: () => true, respond(ok, payload, error) { result = { ok, payload, error }; } });
       return result;
@@ -789,7 +986,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     assert.equal(unknownSnapshot.ledger.state, 'unknown');
     assert.equal(unknownSnapshot.ledger.externalRef, null);
     assert.equal(unknownSnapshot.error, undefined, 'An active native call remains visible without inventing a Twilio SID');
-    const retryReceipt = await nativeEngine.start(brief.id, brief.revision, identity);
+    const retryReceipt = await nativeEngine.start(brief.id, brief.revision, callIdentity);
     assert.equal(retryReceipt.ledger.state, 'unknown');
     assert.equal(dispatches, 1, 'An unknown effect cannot be resent');
     const key = (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key;
@@ -839,11 +1036,11 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     });
     assert.equal(response.status, 403);
     const second = (await tool.execute('prepare-2', { operation: 'prepare', request })).structuredContent;
-    await nativeEngine.start(brief.id, brief.revision, identity);
+    await nativeEngine.start(brief.id, brief.revision, callIdentity);
     assert.equal(dispatches, 1, 'Repeating a prepared-call UUID cannot dispatch twice');
     assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_effects')).rows[0].count, 1);
     unavailable = true;
-    await assert.rejects(nativeEngine.start(second.id, second.revision, identity));
+    await assert.rejects(nativeEngine.start(second.id, second.revision, callIdentity));
     assert.equal(dispatches, 1, 'Database failure blocks provider dispatch');
     unavailable = false;
     await effects.begin({ actionId: randomUUID(), idempotencyKey: 'mail-private', taskId: 'owner', tool: 'mail.send', args: {}, guardArgs: {} });
@@ -861,13 +1058,14 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   }
 });
 test('a retired origin before dispatch cannot dial or automatically replay the reserved call', async () => {
-  const frost = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'generation' };
+  const frost = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'generation',
+    runId: randomUUID(), toolCallId: 'frost-fixture-call' };
   let checks = 0;
-  const f = fixture({ identity: frost, callOwner: 'nexus', assertCallCurrent: async () => {
+  const f = fixture({ identity: frost, callOwner: 'frost', assertCallCurrent: async () => {
     if (++checks === 2) throw new Error('call-session-retired');
   } });
   const brief = await f.engine.prepare(request, frost);
-  await assert.rejects(f.engine.start(brief.id, brief.revision, frost), /call-session-retired/);
+  await assert.rejects(f.start(brief.id, brief.revision, frost), /call-session-retired/);
   assert.equal(f.initiations(), 0);
   assert.equal(await f.store.lookup('dial-lock'), brief.id);
   assert.equal(f.rows.get(brief.id).value.phase, 'dispatching');
@@ -1070,6 +1268,26 @@ test('Calls widget renders review/live/results and authorizes no dial during mou
     calendarStart: '2026-12-01T19:00:00+01:00', calendarEnd: '2026-12-01T20:00:00+01:00' } });
   assert.match(calendar, /DTSTART:20261201T180000Z/); assert.doesNotMatch(calendar, /BEGIN:VEVENT\r?\n.*BEGIN:VEVENT/s);
 });
+test('Calls widget has no owner-test shortcut and retains the ordinary brief flow', async () => {
+  const dom = fixtureDom();
+  const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);
+  const operations = [];
+  const widget = createCallsWidget({ document: dom.document, window: dom.globals.window,
+    conversation: () => ({ id: 'frost-conversation' }),
+    fetch: async (_url, init) => {
+      const input = JSON.parse(init.body); operations.push(input.operation);
+      if (input.operation === 'readiness') return { ok: true, json: async () => ({
+        source: 'frost-calls', ready: true, checks: [],
+        outboundNumber: '+15******34', capabilities: {}, note: '',
+      }) };
+      return { ok: true, json: async () => ({ source: 'frost-calls', calls: [] }) };
+    } });
+  widget.start(); await settle();
+  assert.equal(dom.button(widget.element, 'Prepare owner test call to ***049'), null);
+  assert.deepEqual(operations, ['readiness', 'snapshot']);
+  assert.match(widget.element.textContent, /Ask Frost/);
+  widget.stop();
+});
 test('both Frost entry points load versioned Calls styles and the native companion is opt-in', () => {
   const root = path.join(__dirname, '..');
   for (const file of ['public/index.html', 'public/frost/index.html']) {
@@ -1077,9 +1295,11 @@ test('both Frost entry points load versioned Calls styles and the native compani
     assert.match(source, /frost-calls.css\?v=\d+/); assert.match(source, /Frost.js\?v=\d+/);
   }
   const template = JSON.parse(fs.readFileSync(path.join(root, 'config/frost-calls.patch.json')));
+  assert.equal(template.plugins.entries['voice-call'].config.agentId, 'nexus');
   assert.equal(template.plugins.entries['voice-call'].config.streaming.enabled, false);
   assert.equal(template.plugins.entries['voice-call'].config.twilio.record, false);
   assert.deepEqual(template.plugins.entries['snfx-calls'].config.allowedNumbers, []);
+  assert.equal(Object.hasOwn(template.plugins.entries['snfx-calls'].config, 'ownerTestNumbers'), false);
   const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
   assert.match(dockerfile, /COPY integrations\/openclaw\/snfx-calls\/ \.\/integrations\/openclaw\/snfx-calls\//,
     'the app adapter imports the bundled request validator and must ship it');

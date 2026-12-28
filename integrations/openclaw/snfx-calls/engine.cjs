@@ -68,7 +68,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     if (!['applied', 'unchanged'].includes(result.status)) fail('call-review-conflict', 'The call changed. Refresh before acting.', 409);
   }
   const matches = (row, identity) => row && row.sessionKey === identity.sessionKey && row.sessionId === identity.sessionId
-    && row.agentId === identity.agentId;
+    && row.agentId === identity.agentId
+    && (!row.lifecycleRevision || row.lifecycleRevision === identity.lifecycleRevision);
   async function markUnknown(key, lastError) {
     const effect = await effects.get(key);
     if (['succeeded', 'failed'].includes(effect?.state) && effect.manual_resolution === effect.state) return true;
@@ -118,6 +119,18 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     if (!await store.registerIfAbsent(id, row, { ttlMs })) fail('call-review-conflict', 'Call preparation conflicted.', 409);
     return view(row);
   }
+  async function approvalAction(id, revision, identity) {
+    await assertCallCurrent(identity);
+    const observation = await owned(id, identity);
+    const row = observation.value;
+    if (row.revision !== revision || row.phase !== 'prepared') {
+      fail('call-review-conflict', 'The reviewed brief changed. Refresh before approving.', 409);
+    }
+    return { callId: row.id, revision: row.revision, effectArgs: {
+      to: row.request.telephoneNumber, mode: 'conversation',
+      message: row.request.openingMessage, brief: toBrief(row.request),
+    } };
+  }
   function view(row, call, report = row.report) {
     const terminal = call && TERMINAL.has(call.state);
     return { id: row.id, revision: row.revision, request: row.request, approvalBoundaries: APPROVALS,
@@ -128,7 +141,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       durationSeconds: call && (!terminal || Number.isFinite(call.endedAt))
         ? Math.max(0, Math.floor(((call.endedAt || now()) - call.startedAt) / 1000)) : null,
       terminal: Boolean(terminal), report: report || null,
-      reportStatus: row.reportStatus || 'pending', cancelledByUser: row.cancelledByUser === true, ledger: null };
+      reportStatus: row.reportStatus || 'pending', reportReason: row.reportReason || null,
+      ownerTest: row.ownerTest === true, cancelledByUser: row.cancelledByUser === true, ledger: null };
   }
   async function withLedger(row, receipt) {
     const key = row.effectIdempotencyKey;
@@ -154,7 +168,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     return result;
   }
-  async function start(id, revision, identity) {
+  async function start(id, revision, identity, approvalClaim) {
     await assertCallCurrent(identity);
     let observation = await owned(id, identity);
     let row = observation.value;
@@ -171,19 +185,23 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       step: 'voicecall.initiate',
       args: effectArgs,
     }) : null;
-    if (effects) {
-      await effects.begin({
-        actionId: id,
-        idempotencyKey: effectKeyValue,
-        taskId: id,
-        tool: 'twilio.call',
-        argsHash: argsHash(effectArgs),
-      });
-      await change(id, observation, { ...row, effectIdempotencyKey: effectKeyValue });
-      observation = await owned(id, identity);
-      row = observation.value;
-      await effects.attempting(effectKeyValue);
+    if (!effects || !approvalClaim || approvalClaim.tool !== 'twilio.call'
+        || approvalClaim.actionId !== id || approvalClaim.idempotencyKey !== effectKeyValue
+        || approvalClaim.argsHash !== argsHash(effectArgs) || approvalClaim.state !== 'attempting'
+        || approvalClaim.taskId !== identity.runId || approvalClaim.toolCallId !== identity.toolCallId
+        || typeof identity.toolCallId !== 'string') {
+      fail('call-owner-approval-required', 'A one-use owner receipt for this exact Chat/Talk turn is required.', 403);
     }
+    const effect = await effects.get(effectKeyValue);
+    if (!effect || effect.action_id !== id || effect.idempotency_key !== effectKeyValue
+        || effect.tool !== 'twilio.call' || effect.state !== 'attempting'
+        || effect.args_hash !== argsHash(effectArgs) || effect.task_id !== identity.runId
+        || effect.tool_call_id !== identity.toolCallId || effect.attempt_count !== 1) {
+      fail('call-owner-approval-unavailable', 'The one-use owner receipt could not be verified.', 409);
+    }
+    await change(id, observation, { ...row, effectIdempotencyKey: effectKeyValue });
+    observation = await owned(id, identity);
+    row = observation.value;
     // Atomic global admission is retained across restarts and uncertain RPC receipts.
     // Never expire/replay an unknown dial; an operator must reconcile it explicitly.
     if (!await store.registerIfAbsent('dial-lock', id)) {
@@ -218,7 +236,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       await assertCallCurrent(identity);
       result = await rpc('voicecall.initiate', {
         to: row.request.telephoneNumber, mode: 'conversation', message: row.request.openingMessage,
-        brief: toBrief(row.request), sessionKey: dispatched.callSessionKey, requesterSessionKey: identity.sessionKey,
+        brief: toBrief(row.request), sessionKey: dispatched.callSessionKey,
+        requesterSessionKey: identity.sessionKey,
       });
     } catch (error) {
       if (effects) await effects.settle(effectKeyValue, 'unknown', {
@@ -234,6 +253,22 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     const current = await store.observe(id);
     await change(id, current, { ...dispatched, phase: 'started', callId: result.callId });
+    if (effects) {
+      try {
+        await effects.settle(effectKeyValue, 'attempting', {
+          auditOutcome: 'started',
+        });
+      } catch (error) {
+        try {
+          await effects.settle(effectKeyValue, 'unknown', {
+            externalRef: result.callId, lastError: 'The call started but its audit settlement was not confirmed',
+          });
+        } catch (settlementError) {
+          throw new AggregateError([error, settlementError], 'Call initiation and audit settlement are unconfirmed');
+        }
+        fail('call-audit-unconfirmed', 'The call started, but its audit record could not be confirmed. Do not retry.', 502);
+      }
+    }
     if (!effects && !await store.deleteIfEqual('dial-lock', id)) fail('call-dispatch-unknown', 'The call started but its admission lock could not be released. Inspect native status.', 502);
     return snapshotOne({ ...dispatched, phase: 'started', callId: result.callId }, identity);
   }
@@ -303,7 +338,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     let messages = [];
     let complete = true;
-    if (includeTranscript || TERMINAL.has(call.state) && !row.reportStatus) {
+    if (row.reportStatus !== 'not-run' && (includeTranscript || TERMINAL.has(call.state) && !row.reportStatus)) {
       const delivered = await history(row);
       messages = delivered.messages; complete = delivered.complete;
       const reportText = messages.findLast(text => text.startsWith(`Voice call ${row.callId}\n`));
@@ -330,7 +365,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
         fallbackOutcome: row.cancelledByUser ? 'cancelled' : ['error', 'failed'].includes(call.state) ? 'failed'
           : ['no-answer', 'busy', 'voicemail'].includes(call.state) ? 'unavailable' : 'follow-up-needed',
       } : {}),
-      transcriptNotice: 'Final speech arrives in native batches, not word by word. Missing delivery is not silence.' });
+      transcriptNotice: row.reportStatus === 'not-run' ? row.reportReason
+        : 'Final speech arrives in native batches, not word by word. Missing delivery is not silence.' });
   }
   async function snapshot(identity) {
     const rows = (await store.entries()).map(entry => entry.value).filter(row => matches(row, identity) && row.phase !== 'removed')
@@ -405,7 +441,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       ...(row.phase === 'started' && !row.terminalCall ? { state: 'unknown',
         error: 'This retained record has no confirmed terminal state. Open detail for current native status; no redial is authorized.' } : {}),
       transcript: [], transcriptComplete: false,
-      transcriptNotice: 'Retained local metadata only. Open this record for an exact-bound native transcript; missing delivery is not silence.' };
+      transcriptNotice: row.reportStatus === 'not-run' ? row.reportReason
+        : 'Retained local metadata only. Open this record for an exact-bound native transcript; missing delivery is not silence.' };
   }
   async function retainedRow(id, readOnly = true) {
     retainedScope();
@@ -578,7 +615,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     return { source: 'frost-calls-history', operation: 'remove-local', scope,
       ...await redactRecords(records, id => retainedRow(id, false), true) };
   }
-  return { prepare, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, retainedProviderEvidence, removeHistory, detail: async (id, identity) =>
+  return { prepare, approvalAction, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, retainedProviderEvidence, removeHistory, detail: async (id, identity) =>
     snapshotOne((await owned(id, identity)).value, identity, true) };
 }
 module.exports = { createCallEngine, deliveredMessages, projectReport, TERMINAL, HISTORY_SCOPE };

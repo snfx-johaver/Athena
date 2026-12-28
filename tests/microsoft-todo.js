@@ -947,6 +947,7 @@ test('shared To Do writes persist an action before dispatch and hold unknown lis
   const db = new PGlite();
   try {
     await db.exec(read('migrate/015_frost_effects.sql'));
+    await db.exec(read('migrate/021_frost_effect_audit.sql'));
     const effects = createFrostEffectsStore(() => ({ query: (...args) => db.query(...args) }));
     const f = fixture();
     let activeActionId;
