@@ -22,6 +22,13 @@ guidance directs Frost to this conversation-scoped tool rather than unrelated
 web directions. Presentation requests alone do not prove that a route was
 calculated or shown.
 
+Isolated Frost Chat and Talk tool calls use the owned conversation's pinned
+native session for widget state, while retaining their separate turn sessions.
+The binding requires the current authenticated task, invocation and both
+physical sessions. Missing, retired or unbound conversation sessions fail
+closed rather than using the isolated turn's state; legacy unbound
+conversations need a current native conversation binding first.
+
 The Home Automation car map separately reads only the Google browser map
 configuration through an authenticated, CSRF-protected request and the native
 plugin's `operator.read` map-configuration method. It needs no selected

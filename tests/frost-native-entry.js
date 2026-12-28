@@ -40,7 +40,7 @@ async function check(name, run) {
 
 function routeFixture({ enabled = true, admitted = true, handoffSource = false, modelQueue = false,
   defaultAgentId = 'main', conversationAgentId, targetPrimary = 'llama/qwen3.8:27b-q4_K_M',
-  holdTaskExecutions = false, handoffContextGate } = {}) {
+  holdTaskExecutions = false, handoffContextGate, widgetSessionBinding } = {}) {
   const tasks = new Map();
   const queued = [];
   const inputs = new Map();
@@ -237,20 +237,20 @@ function routeFixture({ enabled = true, admitted = true, handoffSource = false, 
           native_session_id: `physical-${conversationAgentId}-session`,
         } : {}) } : { mode: 'agent' } : null;
   const router = createAgentRouter({ service, repository, readConversation, audit() {} });
-  const nativeRouter = createNativeTaskRouter({ service, repository, nativeConversations,
+  const nativeRouter = createNativeTaskRouter({ service, repository, nativeConversations, widgetSessionBinding,
     audit(...args) { nativeAudits.push(args); },
     requireToken: runtimeAuth,
     writeLimiter(_req, _res, next) { next(); } });
   return {
     tasks, queued, service, steering, dispatcher, executedModels, modelCalls, localModel, finishes, nativeAudits, taskReads,
-    native(body, authenticated = true, token = nativeActionToken) {
+    native(body, authenticated = true, token = nativeActionToken, route = '/') {
       return new Promise((resolve, reject) => {
         const res = {
           statusCode: 200, set() { return this; },
           status(code) { this.statusCode = code; return this; },
           json(payload) { resolve({ status: this.statusCode, ...payload }); },
         };
-        nativeRouter.handle({ method: 'POST', url: '/', body,
+        nativeRouter.handle({ method: 'POST', url: route, body,
           headers: authenticated ? { authorization: `Bearer ${token}` } : {} }, res,
         error => reject(error || new Error('Native task endpoint did not respond')));
       });
@@ -468,6 +468,19 @@ async function voiceTransportControl(source, native) {
 }
 
 (async () => {
+  await check('widget session resolver requires the current OpenClaw service credential', async () => {
+    let calls = 0;
+    const identity = { agentId: 'frost', sessionKey: 'agent:frost:owned', sessionId: 'owned' };
+    const fixture = routeFixture({ widgetSessionBinding: { async resolve() { calls++; return identity; } } });
+    const route = '/widget-session';
+    const denied = await fixture.native({}, true, scoutActionToken, route);
+    assert.equal(denied.status, 403);
+    assert.equal(calls, 0);
+    const accepted = await fixture.native({}, true, nativeActionToken, route);
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(accepted.identity, identity);
+    assert.equal(calls, 1);
+  });
   await check('bounded Chat report pages never ask queue questions and revisit late results despite new arrivals', async () => {
     const f = routeFixture({ handoffSource: true });
     const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;

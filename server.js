@@ -1978,6 +1978,14 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   app.use('/api/frost/native-tasks', createNativeTaskRouter({
     service: agentFabricService, repository: agentFabricRepository, nativeConversations,
     requireToken: requireFrostActionRuntime, writeLimiter: frostIngestLimiter,
+    widgetSessionBinding: require('./lib/widgetSessionBinding').createWidgetSessionBinding({
+      repository: agentFabricRepository,
+      readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
+      connect: () => connectGateway({
+        env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+        scopes: ['operator.read'], clientDisplayName: 'Athena widget session binding',
+      }),
+    }),
     audit: (...args) => dal.audit.log(...args),
   }));
   app.use('/api/frost/presentation', createFrostPresentationRouter({
