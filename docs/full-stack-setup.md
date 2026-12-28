@@ -460,6 +460,10 @@ an empty reply card opens the assistant without speaking. Replies at the same
 priority vary randomly. `{assistant}` follows Identity; reply templates also
 support `{name}`, `{timeOfDay}` and `{hours}`. The GitHub condition adds
 `{issueCount}` and `{repositories}`. Preview uses explicitly simulated GitHub data.
+The Communication briefing controls select upcoming calendar, unread email and
+open tasks independently. Enabled sources are read on wake and added to the
+selected reply; disabled sources are not read. Existing settings default to all
+three enabled. An empty reply card opens silently without reading briefing sources.
 
 Model mode runs **one active classifier**, with one selected reply card. Upload
 your own trained, self-contained openWakeWord-compatible `.onnx` classifier
@@ -483,8 +487,7 @@ form without saving it, verifies every repository and reports actionable
 authentication, repository-access, network or rate-limit failures. Save the wake
 experience after a successful check.
 It counts issues created within the selected 1–168-hour window that are still
-open and excludes pull requests. The default wake also reads the private NEXUS
-Daily Brief headline, marking stale or unknown freshness, and reports open pull
+open and excludes pull requests. When enabled, the briefing reports open pull
 requests, pull requests with failing commit status, requested reviews and assigned
 items in the configured repositories. Assigned issues and pull requests are
 queried separately and summed so fine-grained GitHub tokens receive explicitly

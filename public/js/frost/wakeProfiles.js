@@ -38,6 +38,7 @@
     return {
       modelId: 'builtin', modelPhrase: 'Frost', modelProfileId: 'welcome',
       github: { enabled: false, repositories: [], hours: 24 },
+      communication: { calendar: true, mail: true, openLoops: true },
       profiles: [
         {
           id: 'welcome', title: 'Everyday welcome', phrases: ['Hey {assistant}', '{assistant}'],
@@ -149,8 +150,15 @@
       seenRepositories.add(key);
       return true;
     });
+    const communication = value.communication === undefined
+      ? defaults().communication : value.communication;
+    if (!communication || typeof communication !== 'object' || Array.isArray(communication)
+      || ['calendar', 'mail', 'openLoops'].some(key => typeof communication[key] !== 'boolean')) {
+      invalid('Communication briefing settings are invalid');
+    }
     return { modelId: value.modelId, modelPhrase, modelProfileId, profiles,
-      github: { enabled: github.enabled, repositories, hours: github.hours } };
+      github: { enabled: github.enabled, repositories, hours: github.hours },
+      communication: { calendar: communication.calendar, mail: communication.mail, openLoops: communication.openLoops } };
   }
 
   function period(hour) {
