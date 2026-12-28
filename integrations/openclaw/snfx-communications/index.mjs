@@ -11,7 +11,7 @@ import { bindMessagingSendTool, createMessagingSender, createMessagingEffects } 
 import { createMessagingSources } from './sources.mjs';
 import { createMessagingReadiness } from './readiness.mjs';
 import { createMessagingPromptHook } from './prompt.mjs';
-import { bindNexusMessageTool, createNexusApprovalEffects, createNexusMessageSender } from './nexus-send.mjs';
+import { bindNexusMessageTool, createNexusMessageSender } from './nexus-send.mjs';
 import guidance from './guidance.cjs';
 
 export default definePluginEntry({
@@ -35,9 +35,7 @@ export default definePluginEntry({
       channel: sessionDeliveryChannel, getConfig: getRuntimeConfig, resolveSendPolicy });
     const send = createMessagingSender({ store, effects, getEntry, normalizeChannel: normalizeChannelId,
       sources: messagingSources });
-    const nexusApprovalEffects = createNexusApprovalEffects({ baseUrl: effectsBaseUrl, bearer: effectsBearer });
-    const nexusSend = createNexusMessageSender({ store, effects, sources: messagingSources, getEntry,
-      approvals: nexusApprovalEffects });
+    const nexusSend = createNexusMessageSender({ store, getEntry });
     if (typeof api.registerTrustedToolPolicy !== 'function') fail('trusted-message-policy-runtime-required');
     api.registerTrustedToolPolicy({ id: 'private-communications-draft-approval',
       description: 'Deny messaging writes until the app approval receipt is available.',
@@ -125,9 +123,8 @@ export default definePluginEntry({
     }, context) }, { optional: true, names: ['messaging_send'] });
     api.registerTool({ contextVersion: 2, create: context => bindNexusMessageTool({
       name: 'nexus_messaging_send',
-      description: 'Send one exact WhatsApp or Signal message through NEXUS only after Joris approves its immutable brief '
-        + 'in Frost. Approval is recorded and consumed in the effects ledger before the provider is contacted. '
-        + 'Unknown outcomes remain locked; never retry.',
+      description: 'NEXUS messaging is currently held because stock OpenClaw does not provide atomic admission against '
+        + 'the parent session generation. No approval or message is sent.',
       parameters: { type: 'object', additionalProperties: false, required: ['channel', 'recipient', 'message'],
         properties: {
           channel: { type: 'string', enum: ['whatsapp', 'signal'] },
