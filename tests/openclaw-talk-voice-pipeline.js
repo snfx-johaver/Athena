@@ -180,19 +180,26 @@ async function main() {
   }
   {
     const f = nativeFixture();
-    let releaseHolding;
-    f.controller._playSynthesized = handle => handle.text.startsWith('Still working')
-      ? new Promise(resolve => { releaseHolding = resolve; })
-      : Promise.resolve();
+    let releaseHolding, holdingStops = 0;
+    f.controller._stopAudioPlayback = () => { holdingStops++; };
+    f.controller._playSynthesized = handle => {
+      f.played.push(handle.text);
+      return handle.text.startsWith('Still working') ? new Promise(resolve => { releaseHolding = resolve; }) : Promise.resolve();
+    };
     const speech = f.controller.createNativeSpeech({ voiceInput: true });
     fireHoldingTimer();
     await tick();
-    speech.update('An answer arrived. ');
-    const done = speech.finish('An answer arrived.');
+    assert.equal(typeof releaseHolding, 'function', 'holding playback is still in progress');
+    const forecast = 'In Fixture, it is 20 °C and clear.';
+    speech.update(forecast);
+    const done = speech.finish(forecast);
     releaseHolding();
     await done;
     assert.strictEqual(f.synthesized[0], 'Still working on that,');
-    assert.strictEqual(f.synthesized.at(-1), 'An answer arrived.');
+    assert.strictEqual(f.synthesized.at(-1), forecast);
+    assert.equal(f.played.filter(text => text === forecast).length, 1, 'the forecast is played once after the interrupted holding line');
+    assert.equal(holdingStops, 1, 'the playing holding line is stopped');
+    assert.deepStrictEqual(f.errors, [], 'an interrupted holding line is not a spoken answer revision');
     assert.strictEqual(f.resumed, 1, 'a late bridge completion cannot resume or replace the answer');
   }
   {
