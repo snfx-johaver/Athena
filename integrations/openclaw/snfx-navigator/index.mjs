@@ -60,6 +60,8 @@ export default definePluginEntry({
       name: 'frost_navigator',
       catalogMode: 'direct-only',
       description: 'Manipulate the existing Frost Navigator widget and journey in this native conversation. '
+        + 'For route requests open Navigator with presentation_present_widget when available, then plan the journey with this tool; '
+        + 'do not substitute web directions or claim a route without a successful Navigator result. '
         + 'Always snapshot first. For EVERY non-snapshot call, set expectedRevision to the latest snapshot/result state.revision. '
         + 'Use operation calculate-route, never plan_route. On journey-conflict take ONE fresh snapshot and retry once; '
         + 'if it conflicts again, stop and explain the conflict. Never try other UUIDs. '
