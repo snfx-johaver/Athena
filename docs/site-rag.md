@@ -158,5 +158,3 @@ an enabled model/dimension pair first runs a bounded real compatibility probe;
 incompatible settings are rejected before persistence. A successful change
 starts the capped 500-source rebuild asynchronously, with concurrent rebuilds
 refused and failures retained in runtime status. The panel also exposes a manual rebuild using the same managed job.
-`npm run migrate:phase3` remains the legacy id-ordered blog backfill capped at
-500 posts.

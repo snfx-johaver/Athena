@@ -10321,8 +10321,8 @@ initData().then(async () => {
   // Ensure admin user exists in PostgreSQL
   await dal.getPool().query(fs.readFileSync(path.join(__dirname, 'migrate', '007_admin_bootstrap.sql'), 'utf8'));
   await dal.users.ensureAdmin();
-  // Apply the Frost Command Center tables. schema.sql as a whole is only run by
-  // migrate/run.js, so the delimited block is extracted and applied here to keep
+  // Apply the Frost Command Center tables. schema.sql as a whole is applied by
+  // migrate/platform.js, so the delimited block is extracted and applied here to keep
   // a plain deploy self-sufficient. Every statement in it is idempotent.
   try {
     const schemaPath = require('path').join(__dirname, 'migrate', 'schema.sql');
@@ -10379,7 +10379,7 @@ initData().then(async () => {
     console.warn('[DAL] Frost chat history schema note:', err.message);
   }
   // Apply the short-links table, for exactly the same reason as the Frost block
-  // directly above: schema.sql as a whole is only run by migrate/run.js, so
+  // directly above: schema.sql as a whole is applied by migrate/platform.js, so
   // without this extraction a plain `docker compose up -d --build` would ship a
   // shortener whose table does not exist and every redirect would fail against a
   // missing relation. Every statement in the block is idempotent.

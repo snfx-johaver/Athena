@@ -581,7 +581,7 @@ CREATE INDEX IF NOT EXISTS idx_logs_level_cat ON logs(level, category);
 -- Never seed personal roles or reports here: this block runs on EVERY boot.
 --
 -- This block is delimited by the BEGIN/END markers because server.js extracts
--- and applies it on boot — schema.sql as a whole is only run by migrate/run.js,
+-- and applies it on boot — schema.sql as a whole is applied by migrate/platform.js,
 -- so without this the tables would not exist after a plain deploy.
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS frost_agents (
@@ -1276,7 +1276,7 @@ CREATE INDEX IF NOT EXISTS idx_frost_chat_messages_owner
 -- Admin-managed URL shortener. snfx.nl/<slug> redirects to target_url.
 --
 -- This block is delimited by the BEGIN/END markers for the same reason the
--- Frost block above is: schema.sql as a whole is only run by migrate/run.js, so
+-- Frost block above is: schema.sql as a whole is applied by migrate/platform.js, so
 -- server.js extracts and applies this on boot. Without that, a plain
 -- `docker compose up -d --build` would ship a shortener whose table does not
 -- exist, and every redirect and every admin call would fail against a missing

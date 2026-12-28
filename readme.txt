@@ -346,20 +346,14 @@ DATA ACCESS LAYER (migrate/dal.js)
 
 MIGRATION TOOLING (migrate/)
 -----------------------------
-  migrate/schema.sql   Idempotent DDL (ALTER TABLE for existing, CREATE for new)
-  migrate/run.js       CLI: --dry-run, --verify, --phase 1|2|3
+  migrate/schema.sql   Idempotent PostgreSQL schema
+  migrate/platform.js  Transactional schema-only lifecycle migration
   migrate/dal.js       PostgreSQL runtime repositories
-  migrate/_inspect.js  Schema inspection utility
+  migrate/socialSchema.js  Canonical social DDL section reader
 
-  Commands:
-    node migrate/run.js --dry-run  Preview changes without writing
-    npm run migrate:run        Execute full migration
-    npm run migrate:verify     Verify data consistency
-    npm run migrate:phase1     Users + blog posts only
-    npm run migrate:phase2     Social publish logs + scheduled jobs
-    npm run migrate:phase3     Embeddings backfill (requires pgvector)
+  Managed install and upgrade apply schema changes through the lifecycle;
+  see docs/athena-lifecycle.md.
 
-  The legacy migration embeddings backfill remains bounded to 500 blog posts.
   Admin "Rebuild Site Knowledge" indexes up to 500 permission-aware sources:
   blog posts, site/Curator sections, Frost boards, Grid tabs, and approved
   Markdown documentation. Legacy rows without model, dimensions, and visibility
@@ -821,8 +815,8 @@ E. BLOG SYSTEM
 --------------
 - PostgreSQL only. blog_posts is the sole store: migrate/dal.js `posts` issues
   SQL directly with no JSON fallback branch. The dual-write path and its
-  DAL_DUAL_WRITE / DAL_PREFER_PG switches were removed in 1.1.0; data/posts.json
-  survives only as an input to the one-time importer in migrate/run.js.
+  DAL_DUAL_WRITE / DAL_PREFER_PG switches were removed in 1.1.0; the runtime
+  does not read data/posts.json.
 - Draft/publish toggle
 - Quill WYSIWYG editing (100KB content limit)
 - LinkedIn URL validation for cross-posting
@@ -1952,12 +1946,10 @@ snfx-online/
     schema.sql                Idempotent PostgreSQL DDL
     socialSchema.js           Canonical social DDL section reader for boot migrations
     008_account_security.sql  MFA, passkeys, single-use challenges and personal/system token storage
-    run.js                    Migration CLI (dry-run, verify, phased)
     platform.js               Transactional schema-only lifecycle migration; no legacy content import
     dal.js                    PostgreSQL runtime repositories
     agentFabricRepository.js  Agent task/run/event/artifact/approval persistence
     chatHistoryRepository.js  Owner-scoped Frost conversations and messages
-    _inspect.js               Schema inspection utility
 
   public/
     index.html                Main SPA entry point
@@ -3258,8 +3250,8 @@ RUNNING LOCALLY
 
 6. Configure PostgreSQL host, port, database and user in private deployment settings.
 
-7. Run data migration:
-     npm run migrate:run
+7. Database schema changes are applied by the managed install/upgrade lifecycle
+   when required. See docs/athena-lifecycle.md.
 
 
 ================================================================================
