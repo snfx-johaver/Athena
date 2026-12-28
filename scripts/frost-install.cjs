@@ -146,7 +146,12 @@ function prepareFrost(root, { model, password }) {
         browser: { enabled: true },
         'skill-workshop': {
           enabled: workshopFeatureEnabled(),
-          config: { autonomous: { mode: workshopFeatureEnabled() ? 'auto' : 'off' } },
+          config: {
+            autonomous: {
+              mode: workshopFeatureEnabled() ? 'auto' : 'off',
+              channelNotices: workshopFeatureEnabled(),
+            },
+          },
         },
         'snfx-board-publisher': {
           enabled: true,

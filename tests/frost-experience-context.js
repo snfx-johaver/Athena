@@ -78,7 +78,11 @@ const before = structuredClone(source);
 const configured = configureFrostExperiences(source);
 assert.deepEqual(source, before);
 assert.deepEqual(configured.plugins, { ...source.plugins, entries: {
-  ...source.plugins.entries, 'skill-workshop': { enabled: false },
+  ...source.plugins.entries,
+  'skill-workshop': {
+    enabled: true,
+    config: { autonomous: { mode: 'auto', channelNotices: true } },
+  },
 } });
 assert.deepEqual(configured.agents.defaults.model, source.agents.defaults.model);
 assert.deepEqual(configured.agents.defaults.compaction.memoryFlush, source.agents.defaults.compaction.memoryFlush);
@@ -128,9 +132,11 @@ const workshopSource = { agents: { entries: {
   hearth: {}, atlas: {}, nexus: {}, forge: {}, keeper: {}, unrelated: { tools: { allow: ['read'] } },
 } }, tools: { allow: ['read'], deny: ['skill_workshop'] } };
 const workshopBefore = structuredClone(workshopSource);
+process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED = 'false';
 const workshopDisabled = configureFrostWorkshopTools(workshopSource);
+delete process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
 assert.deepEqual(workshopDisabled.agents, workshopSource.agents,
-  'Workshop grants are disabled unless explicitly enabled');
+  'Workshop grants are disabled when explicitly opted out');
 assert.equal(workshopDisabled.plugins.entries['skill-workshop'].enabled, false);
 const originalWorkshopFlag = process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
 try {

@@ -23,13 +23,17 @@ Short on purpose. Reference material lives in `docs/`.
     - Owner button: owner tap, receipt bound to action + target, single use. No turn-race or language-race proofs.
     - Reports: pass / fail / not run, one-line reason. No caveat paragraphs.
 
+## Owner decisions 28-12-2026 (binding)
+15. **Workshop:** on. Skill Workshop replaces the 27-12-2026 Workshop hold.
+16. **4B model:** delete entirely. The owner approves the inventory.
+17. **Wider fast path:** greeting, time, weather, household, calendar, mail, To Do and Keeper recall use fixed app reads. The model phrases the result with zero tools.
+
 ## Authorisation
 - **GO (log one line):** code, PRs, merge on green, releases, installs, operator replacement, config/allowlists, Workshop mode, restarts, rollbacks, bookkeeping deletes, read-only calls and self-tests, smoke tests.
 - **GO WITH CHECKPOINT:** durable-data migrations/restores; the stock pre-install checkpoint counts.
 - **STOP AND ASK (`ask_user`):** deleting durable data without a checkpoint, contacting anyone but the owner, spending, exposing credentials, physical action.
 - Owner tests only via the owner's tap: calls to `owner_test_numbers` (last 3 digits only in writing); a "FROST TEST - delete me" event on the family calendar, no attendees, no recurrence.
 - Roll back only on unhealthy app/Gateway, broken Chat/Talk, or durable-data loss; otherwise fix forward.
-- Do not remove the local 4B model without owner approval of the inventory.
 
 ## Working rules
 - Work autonomously; try two different approaches before escalating.

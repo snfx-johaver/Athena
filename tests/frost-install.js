@@ -56,7 +56,7 @@ try {
   });
   const experienced = configureFrostExperiences(config);
   for (const id of Object.keys(config.agents.entries)) {
-    const expected = AGENT_CONTRACTS[id].tools.openclaw;
+    const expected = [...new Set([...AGENT_CONTRACTS[id].tools.openclaw, 'skill_workshop'])];
     assert.deepEqual(config.agents.entries[id].tools.allow, expected, id);
     assert.deepEqual(experienced.agents.entries[id].tools.allow, expected, id);
   }
@@ -99,8 +99,9 @@ try {
   assert.equal(config.skills?.workshop, undefined, 'fresh installs do not use the retired Workshop key');
   assert.equal(config.meta.migrations.skillWorkshopPlugin, true, 'stock runtime must apply the plugin policy');
   assert.deepEqual(config.plugins.entries['skill-workshop'], {
-    enabled: false, config: { autonomous: { mode: 'off' } },
-  }, 'fresh installs disable Workshop until explicitly enabled');
+    enabled: true,
+    config: { autonomous: { mode: 'auto', channelNotices: true } },
+  }, 'fresh installs enable Workshop with ATHENA channel notices');
   const optInRoot = path.join(temp, 'fresh-workshop-opt-in');
   process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED = 'true';
   try {
@@ -110,7 +111,7 @@ try {
   }
   const optIn = json(path.join(optInRoot, 'native', 'state', 'openclaw.json'));
   assert.deepEqual(optIn.plugins.entries['skill-workshop'], {
-    enabled: true, config: { autonomous: { mode: 'auto' } },
+    enabled: true, config: { autonomous: { mode: 'auto', channelNotices: true } },
   });
   assert(optIn.agents.entries.frost.tools.allow.includes('skill_workshop'));
   assert.deepEqual(config.plugins.allow, ['browser', 'snfx-board-publisher', 'skill-workshop']);

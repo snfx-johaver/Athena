@@ -169,7 +169,8 @@ function migrateWorkshopOffToAuto(candidate) {
     : object(config.autonomous, `plugins.entries.${WORKSHOP_PLUGIN_ID}.config.autonomous`);
   const pluginMode = workshopMode(autonomous.mode, `plugins.entries.${WORKSHOP_PLUGIN_ID}.config.autonomous.mode`);
   const legacyMode = workshopMode(legacyAutonomous.mode, 'skills.workshop.autonomous.mode');
-  if (pluginMode !== 'off' && legacyMode !== 'off') return;
+  if (pluginMode === 'auto' || pluginMode === 'propose'
+      || legacyMode === 'auto' || legacyMode === 'propose') return;
 
   if (plugins.enabled !== undefined && typeof plugins.enabled !== 'boolean') {
     throw new Error('plugins.enabled must be a boolean before enabling Skill Workshop learning');
@@ -198,9 +199,10 @@ function migrateWorkshopOffToAuto(candidate) {
       ...entries,
       [WORKSHOP_PLUGIN_ID]: {
         ...entry,
+        enabled: true,
         config: {
           ...config,
-          autonomous: { ...autonomous, mode: 'auto' },
+          autonomous: { ...autonomous, mode: 'auto', channelNotices: true },
         },
       },
     },
