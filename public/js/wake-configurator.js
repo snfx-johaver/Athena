@@ -264,14 +264,14 @@
   function renderGithub() {
     const box = node('section', 'wake-model-box');
     const heading = node('div', 'wake-card-header');
-    heading.append(icon('github'), node('h3', '', 'On-wake briefing'));
+    heading.append(icon('github'), node('h3', '', 'GitHub reply conditions'));
     box.append(heading);
     const toggle = node('input');
     toggle.type = 'checkbox';
     toggle.checked = state.config.github.enabled;
     toggle.addEventListener('change', () => { state.config.github.enabled = toggle.checked; preview(); });
     const label = node('label', 'checkbox-label');
-    label.append(toggle, node('span', '', 'Mention newly opened GitHub issues'));
+    label.append(toggle, node('span', '', 'Enable new GitHub issue conditions'));
     box.append(label);
     const repositories = node('div', 'wake-repositories');
     repositories.append(node('p', 'wake-field-label', 'Repositories (up to 5)'));
@@ -338,24 +338,7 @@
       } finally { check.disabled = false; }
     });
     box.append(check, accessStatus);
-    box.append(node('p', 'wake-caption', 'Public repositories can be read without a token, with lower GitHub rate limits. Private repositories use the saved GitHub token in Admin Widgets: select every briefing repository and grant read-only Issues and Metadata access (plus organization approval if required). Check access before saving. Read-only, on wake only; no idle interruptions. New means created within this window and still open, not unread since your last visit. A failed check is reported, never called zero issues.'));
-    return box;
-  }
-
-  function renderCommunication() {
-    const box = node('section', 'wake-model-box');
-    box.append(node('h3', '', 'Communication briefing'));
-    [['calendar', 'Upcoming calendar'], ['mail', 'Unread email'], ['openLoops', 'Open tasks']]
-      .forEach(([key, title]) => {
-        const toggle = node('input');
-        toggle.type = 'checkbox';
-        toggle.checked = state.config.communication[key];
-        toggle.addEventListener('change', () => { state.config.communication[key] = toggle.checked; });
-        const label = node('label', 'checkbox-label');
-        label.append(toggle, node('span', '', title));
-        box.append(label);
-      });
-    box.append(node('p', 'wake-caption', 'Selected sources are read on wake and added to the chosen reply. Clear all replies on a card to open silently.'));
+    box.append(node('p', 'wake-caption', 'Public repositories can be read without a token, with lower GitHub rate limits. Private repositories use the saved GitHub token in Admin Widgets: select every briefing repository and grant read-only Issues and Metadata access (plus organization approval if required). Check access before saving. On wake, a matching reply variant may use these results; no separate briefing is added. New means created within this window and still open, not unread since your last visit.'));
     return box;
   }
 
@@ -387,7 +370,7 @@
       button('GitHub example', 'github', () => addProfile(true)));
     cards.append(actions, node('p', 'wake-caption', 'Tokens: {name}, {assistant}, {timeOfDay}, {issueCount}, {repositories}, {hours}. Specific times and available issue briefings take priority; equally suitable replies vary randomly. Delete all replies to open without speaking.'));
     layout.append(cards, renderPreview());
-    root.append(layout, renderCommunication(), renderGithub());
+    root.append(layout, renderGithub());
     async function saveExperience() {
       if (state.saving) return;
       state.saving = true;

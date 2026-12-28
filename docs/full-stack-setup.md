@@ -460,10 +460,8 @@ an empty reply card opens the assistant without speaking. Replies at the same
 priority vary randomly. `{assistant}` follows Identity; reply templates also
 support `{name}`, `{timeOfDay}` and `{hours}`. The GitHub condition adds
 `{issueCount}` and `{repositories}`. Preview uses explicitly simulated GitHub data.
-The Communication briefing controls select upcoming calendar, unread email and
-open tasks independently. Enabled sources are read on wake and added to the
-selected reply; disabled sources are not read. Existing settings default to all
-three enabled. An empty reply card opens silently without reading briefing sources.
+Only the selected reply is displayed and spoken; calendar, mail and task
+briefings are not added on wake. An empty or ineligible reply card opens silently.
 
 Model mode runs **one active classifier**, with one selected reply card. Upload
 your own trained, self-contained openWakeWord-compatible `.onnx` classifier

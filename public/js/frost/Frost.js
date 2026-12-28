@@ -5753,24 +5753,11 @@ async function setupVoice() {
         throw new Error('Configured wake reply could not be loaded');
       }
       if (!current() || !greeting.data.greeting) return '';
-      let items = [];
-      try {
-        const response = await fetchJson('/api/instance/voice/communication-briefing', 25000);
-        if (!response.ok || response.data?.source !== 'athena-wake-communication'
-            || !Array.isArray(response.data.items) || !response.data.items.every(item => typeof item === 'string')) {
-          throw new Error('Live communication brief could not be loaded');
-        }
-        items = response.data.items;
-      } catch (error) {
-        console.warn('[Frost] Communication wake brief unavailable:', error.message);
-      }
-      const intro = [greeting.data.greeting, greeting.data.warning].filter(Boolean).join(' ');
-      const result = window.FrostWakeProfiles.assembleWakeBrief(intro, greeting.data.items, items);
-      result.text = window.FrostWakeProfiles.normalizeWakeSpeech(result.text);
-      if (wakeTrace.runId) console.info('[WAKE] assembled', JSON.stringify({ ...wakeTrace, itemCount: result.itemCount }));
+      const reply = greeting.data.greeting;
+      if (wakeTrace.runId) console.info('[WAKE] assembled', JSON.stringify({ ...wakeTrace, itemCount: 0 }));
       if (!current()) return '';
-      if (result.text && panel) appendMessageToChat(panel, 'assistant', result.text);
-      return result.text;
+      if (reply && panel) appendMessageToChat(panel, 'assistant', reply);
+      return reply;
     };
     resolveWakeGreeting.wakeTrace = wakeTrace;
     voiceController.stopNativeSpeech?.();

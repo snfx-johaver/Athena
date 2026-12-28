@@ -437,15 +437,82 @@ test('saved Admin preferences drive displayed and spoken wake output', async t =
   await task;
   assert.deepEqual(spoken, displayed);
   assert.match(spoken[0], /^Personal greeting, Reader\./);
-  assert.match(spoken[0], /unread email/);
-  assert.deepEqual(reads, ['mail']);
+  assert.doesNotMatch(spoken[0], /unread email/);
+  assert.deepEqual(reads, []);
   config.profiles[0].responses = [];
   assert.equal((await f.save(config)).status, 200);
   open('welcome');
   await task;
   assert.equal(spoken.length, 1);
   assert.equal(displayed.length, 1);
-  assert.deepEqual(reads, ['mail']);
+  assert.deepEqual(reads, []);
+});
+
+test('wake uses selected time and GitHub variants, and never substitutes an unconfigured reply', async t => {
+  for (const scenario of [
+    { hour: 9, issues: 3, expected: 'Dr. Reader, Nova: 3 issues in owner/repo over 24 hours (morning); 15:00, 10 tasks.' },
+    { hour: 15, issues: 3, expected: 'Afternoon Reader.' },
+    { hour: 9, issues: 0, expected: 'Morning fallback Reader.' },
+    { hour: 9, fail: true, expected: 'Morning fallback Reader.' },
+    { hour: 23, issues: 3, expected: '' },
+    { hour: 9, fail: true, conditionalOnly: true, expected: '' },
+    { hour: 9, issues: 3, profile: 'missing', error: true },
+  ]) {
+    const f = await fixture(t, {
+      readGithubCredentials: () => ({ repository: 'owner/repo' }),
+      fetchImpl: async url => {
+        if (scenario.fail) throw new Error('Fixture GitHub unavailable');
+        const parsed = new URL(url);
+        if (parsed.pathname.startsWith('/repos/')) return { ok: true, json: async () => [{ number: 1 }] };
+        if (parsed.pathname === '/graphql') return { ok: true, json: async () => ciResponse([]) };
+        return { ok: true, json: async () => ({ total_count: scenario.issues, incomplete_results: false }) };
+      },
+    });
+    const config = profiles.defaults();
+    config.github = { enabled: true, repositories: ['owner/repo'], hours: 24 };
+    config.profiles[0].responses = [
+      { period: 'morning', condition: 'github-issues',
+        text: 'Dr. {name}, {assistant}: {issueCount} issues in {repositories} over {hours} hours ({timeOfDay}); 15:00, 10 tasks.' },
+      ...scenario.conditionalOnly ? [] : [
+        { period: 'morning', condition: 'always', text: 'Morning fallback {name}.' },
+        { period: 'afternoon', condition: 'always', text: 'Afternoon {name}.' },
+      ],
+    ];
+    assert.equal((await f.save(config)).status, 200);
+    const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+    const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/)[0];
+    const displayed = [], spoken = [], statuses = [], requests = [];
+    let task;
+    const context = {
+      panel: { classList: { add() {}, contains() { return true; } } },
+      orb: { style: {} }, URLSearchParams, console: { error() {}, info() {} },
+      Date: class extends Date { getHours() { return scenario.hour; } },
+      setStatus: status => statuses.push(status),
+      appendMessageToChat(_panel, _role, text) { displayed.push(text); },
+      window: { FrostWakeProfiles: profiles, _frostStartWakeConversation: async () => true },
+      voiceController: { greet(resolve) {
+        task = resolve().then(text => { if (text) spoken.push(text); });
+        return task;
+      } },
+      sharedFetchWithDeadline: async (_fn, url) => {
+        requests.push(url);
+        assert.match(url, /^\/api\/instance\/voice\/greeting\?/);
+        const response = await f.request(url.replace('/api/instance/voice', ''));
+        return { ok: response.status === 200, data: response.data };
+      },
+    };
+    vm.runInNewContext(wake + '\nopenWakePanel;', context)(scenario.profile || 'welcome');
+    if (scenario.error) {
+      await assert.rejects(task, /Configured wake reply could not be loaded/);
+      assert.equal(statuses.at(-1), 'Wake greeting unavailable');
+    } else {
+      await task;
+      assert.deepEqual(spoken, scenario.expected ? [scenario.expected] : []);
+      assert.deepEqual(displayed, spoken);
+    }
+    assert.equal(requests.length, 1);
+    if (scenario.error) assert.deepEqual([...spoken, ...displayed], []);
+  }
 });
 
 test('model files use the real session guard before public static admission without a startup forward reference', async t => {
@@ -804,19 +871,17 @@ test('a failed or incomplete important-update check is spoken as unavailable, ne
   }
 });
 
-test('every wake opens a new conversation and speaks one current briefing without an acknowledgement', async () => {
+test('every wake opens a new conversation and speaks only the configured reply without an acknowledgement', async () => {
   const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
   const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
   const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/);
   const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m);
   assert(wake && greet, 'The shipped wake and speech entry points must be exercised');
   const greetImpl = vm.runInNewContext(`({${greet[0]}}).greet`);
-  for (const available of [true, false]) {
     const spoken = [];
     const wakeTraces = [];
     const openLogs = [];
     let sessions = 0;
-    let communicationReads = 0;
     let task;
     const controller = {
       beginConversation() { this.conversationActive = true; },
@@ -836,11 +901,7 @@ test('every wake opens a new conversation and speaks one current briefing withou
       voiceController: controller,
       sharedFetchWithDeadline: async (_fn, url) => {
         if (url.includes('/greeting?')) return { ok: true, data: { greeting: 'Custom hello, Reader.', items: [], warning: null } };
-        assert.equal(url, '/api/instance/voice/communication-briefing');
-        communicationReads++;
-        if (!available) throw new Error('Fixture source failure');
-        return { ok: true, data: { source: 'athena-wake-communication',
-          items: ['Planning is tomorrow at 8:00 in the morning.', 'You have two unread emails.'] } };
+        throw new Error(`Wake reply must not request extra source ${url}`);
       },
     };
     const openWakePanel = vm.runInNewContext(wake[0] + '\nopenWakePanel;', context);
@@ -849,71 +910,66 @@ test('every wake opens a new conversation and speaks one current briefing withou
     openWakePanel('welcome');
     await task;
     assert.equal(sessions, 2);
-    assert.equal(communicationReads, 2);
     assert.deepEqual(wakeTraces.map(trace => trace.mode), ['briefing', 'briefing']);
     assert.ok(wakeTraces.every(trace => trace.kind === 'briefing'));
     assert.equal(openLogs.filter(row => row[0] === '[WAKE] open').length, 2);
     assert.equal(spoken.length, 2);
     for (const text of spoken) {
       assert.match(text, /^Custom hello, Reader\./);
-      if (available) assert.match(text, /Planning is tomorrow/);
-      else assert.doesNotMatch(text, /Planning|unread emails/);
+      assert.equal(text, 'Custom hello, Reader.');
+      assert.doesNotMatch(text, /Planning|unread emails|GitHub|calendar|email|tasks/i);
     }
-  }
 });
 
-test('wake briefing remains visible after TTS failure and drops closed or superseded results', async () => {
+test('configured wake reply has no extra item assembly', async () => {
   const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
-  const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
   const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/)[0];
-  const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m)[0];
-  const greetImpl = vm.runInNewContext(`({${greet}}).greet`);
-  for (const ending of ['failure', 'closed', 'superseded', 'manual']) {
+  let task;
+  const context = {
+    panel: null, orb: null, URLSearchParams, console, setStatus() {},
+    appendMessageToChat(_panel, _role, text) { this.displayed = text; },
+    window: { FrostWakeProfiles: profiles, _frostStartWakeConversation: async () => true },
+    voiceController: { greet(resolve) { task = resolve(); return task; } },
+    sharedFetchWithDeadline: async (_fn, url) => {
+      assert.ok(url.includes('/greeting?'));
+      assert.doesNotMatch(url, /communication-briefing/);
+      return { ok: true, data: { greeting: 'Custom hello.', items: ['Do not add this item'],
+        warning: 'Do not add this warning' } };
+    },
+  };
+  vm.runInNewContext(wake + '\nopenWakePanel("welcome");', context);
+  assert.equal(await task, 'Custom hello.');
+});
+
+test('closed or superseded wake lookups cannot display a late reply', async () => {
+  const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+  const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/)[0];
+  for (const ending of ['closed', 'superseded']) {
     let open = false;
-    let sessionCurrent = true;
-    const finishCommunication = [];
-    const displayed = [], tasks = [];
-    const session = new Map();
-    const panel = { classList: { add() { open = true; }, contains() { return open; } } };
-    const controller = {
-      beginConversation() { this.conversationActive = true; },
-      _pauseTriggerSources() {}, _setState() {}, _endConversation() { this.conversationActive = false; },
-      async speak() { this.conversationActive = false; },
-      greet(resolve) { const task = greetImpl.call(this, resolve); tasks.push(task); return task; },
-    };
+    const displayed = [], tasks = [], pending = [];
     const context = {
-      panel, orb: { style: {} }, voiceController: controller, URLSearchParams, console, setStatus() {},
-      appendMessageToChat(_panel, role, text) { displayed.push({ role, text }); },
-      VOICE_CONFIG: { WAKE_PROFILES: profiles.defaults() },
-      window: { FrostWakeProfiles: profiles, _frostStartWakeConversation: async () => () => sessionCurrent,
-        SNFXAcknowledgements: { select: () => 'Acknowledged.' },
-        sessionStorage: { getItem: key => session.get(key), setItem: (key, value) => session.set(key, value) } },
-      sharedFetchWithDeadline: async (_fn, url) => url.includes('/greeting?')
-        ? { ok: true, data: { greeting: 'Custom hello.', items: [], warning: null } }
-        : new Promise(resolve => { finishCommunication.push(resolve); }),
+      panel: { classList: { add() { open = true; }, contains() { return open; } } },
+      orb: { style: {} }, URLSearchParams, console, setStatus() {},
+      appendMessageToChat(_panel, _role, text) { displayed.push(text); },
+      window: { _frostStartWakeConversation: async () => true },
+      voiceController: { greet(resolve) {
+        const task = resolve(); tasks.push(task); return task;
+      } },
+      sharedFetchWithDeadline: async () => new Promise(resolve => pending.push(resolve)),
     };
     const openWakePanel = vm.runInNewContext(wake + '\nopenWakePanel;', context);
     openWakePanel('welcome');
     await new Promise(resolve => setImmediate(resolve));
     if (ending === 'closed') open = false;
-    if (ending === 'manual') sessionCurrent = false;
-    if (ending === 'superseded') {
+    else {
       openWakePanel('welcome');
       await new Promise(resolve => setImmediate(resolve));
-      finishCommunication[1]({ ok: true, data: { source: 'athena-wake-communication', items: [] } });
-      await tasks[1];
+      pending[1]({ ok: true, data: { greeting: 'Current.', items: [] } });
+      assert.equal(await tasks[1], 'Current.');
     }
-    finishCommunication[0]({ ok: true, data: { source: 'athena-wake-communication', items: ['Fixture mail.'] } });
-    await tasks[0];
-    if (ending === 'failure') {
-      assert.equal(displayed.length, 1);
-      assert.equal(displayed[0].role, 'assistant');
-      assert.match(displayed[0].text, /Fixture mail/);
-    } else if (ending === 'closed' || ending === 'manual') assert.equal(displayed.length, 0);
-    else {
-      assert.equal(displayed.length, 1);
-      assert.doesNotMatch(displayed[0].text, /Fixture mail/);
-    }
+    pending[0]({ ok: true, data: { greeting: 'Old.', items: [] } });
+    assert.equal(await tasks[0], '');
+    assert.deepEqual(displayed, ending === 'closed' ? [] : ['Current.']);
   }
 });
 
@@ -940,63 +996,22 @@ test('wake fails closed when a fresh conversation cannot be created', async () =
   }
 });
 
-test('wake briefing deadline includes stalled response bodies', async () => {
+test('wake greeting lookup makes no communication-source request', async () => {
   const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
-  const voice = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
-  const errors = fs.readFileSync(path.join(__dirname, '../public/js/frost/errors.js'), 'utf8');
   const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/)[0];
-  const greet = voice.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m)[0];
-  const greetImpl = vm.runInNewContext(`({${greet}}).greet`);
-  const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
-  for (const stalled of ['communication']) {
-    const deadline = 25000;
-    let now = 0, next = 0, task, settled = false;
-    const timers = new Map(), spoken = [];
-    const fetchWithDeadline = vm.runInNewContext(
-      errors.replace(/^export /gm, '') + '\nfetchWithDeadline;', {
-        AbortController,
-        setTimeout(fn, ms) { const id = ++next; timers.set(id, { fn, at: now + ms }); return id; },
-        clearTimeout(id) { timers.delete(id); },
-      });
-    const controller = {
-      beginConversation() { this.conversationActive = true; },
-      _pauseTriggerSources() {}, _setState() {}, _endConversation() {},
-      async speak(text) { spoken.push(text); },
-      greet(resolve) {
-        task = greetImpl.call(this, resolve).then(() => { settled = true; });
-        return task;
-      },
-    };
-    const context = {
-      panel: null, orb: null, URLSearchParams, console: { warn() {}, error() {} }, setStatus() {},
-      window: { FrostWakeProfiles: profiles, _frostStartWakeConversation: async () => true,
-        FrostPersona: { userName: () => 'Reader', assistantName: () => 'Nova' } },
-      VOICE_CONFIG: { WAKE_PROFILES: profiles.defaults() }, voiceController: controller,
-      sharedFetchWithDeadline: fetchWithDeadline,
-      fetch: async (url, options) => {
-        if (url.includes('/greeting?')) return { ok: true, json: async () => ({ greeting: 'Custom hello.', items: [], warning: null }) };
-        assert.ok(url.endsWith('/communication-briefing'));
-        return { ok: true, json: () => new Promise((_resolve, reject) => {
-            options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
-          }) };
-      },
-    };
-    vm.runInNewContext(wake + '\nopenWakePanel("welcome");', context);
-    await flush();
-    assert.equal(timers.size, 1, `${stalled} body must remain under its deadline after headers`);
-    now = deadline - 1;
-    for (const timer of timers.values()) if (timer.at <= now) timer.fn();
-    await flush();
-    assert.equal(settled, false, 'the body must not time out before its deadline');
-    now = deadline;
-    for (const [id, timer] of timers) if (timer.at <= now) { timers.delete(id); timer.fn(); }
-    await flush();
-    assert.equal(settled, true, `${stalled} body must time out at its deadline`);
-    await task;
-    assert.equal(spoken.length, 1);
-    assert.doesNotMatch(spoken[0], /unavailable/);
-    assert.match(spoken[0], /Custom hello/);
-  }
+  let task;
+  const context = {
+    panel: null, orb: null, URLSearchParams, console: { warn() {}, error() {} }, setStatus() {},
+    window: { FrostWakeProfiles: profiles, _frostStartWakeConversation: async () => true },
+    voiceController: { greet(resolve) { task = resolve(); return task; } },
+    sharedFetchWithDeadline: async (_fn, url) => {
+      assert.ok(url.includes('/greeting?'));
+      assert.doesNotMatch(url, /communication-briefing/);
+      return { ok: true, data: { greeting: 'Custom hello.', items: [], warning: null } };
+    },
+  };
+  vm.runInNewContext(wake + '\nopenWakePanel("welcome");', context);
+  assert.equal(await task, 'Custom hello.');
 });
 
 test('wake never starts acknowledgement audio while briefing loads', async () => {
@@ -1053,11 +1068,10 @@ test('wake never starts acknowledgement audio while briefing loads', async () =>
       VOICE_CONFIG: { WAKE_PROFILES: config, WHISPER_LANGUAGE: language },
       voiceController: controller,
       sharedFetchWithDeadline: async (_fetch, url) => {
-        if (url.includes('/greeting?')) return { ok: true, data: { greeting: 'Custom hello.', items: [], warning: null } };
         calls.push('lookup');
         await lookup;
-        assert.ok(url.endsWith('/communication-briefing'));
-        return { ok: true, data: { source: 'athena-wake-communication', items: ['Live communication briefing.'] } };
+        assert.ok(url.includes('/greeting?'));
+        return { ok: true, data: { greeting: 'Custom hello.', items: [], warning: null } };
       },
     };
     vm.runInNewContext(source + '\nopenWakePanel("welcome");', context);
@@ -1080,8 +1094,8 @@ test('wake never starts acknowledgement audio while briefing loads', async () =>
     assert.ok(calls.indexOf('stop:playback') < calls.indexOf('playing'),
       'active recording must stop before briefing playback');
     assert.equal(controller._playbackCaptureGeneration, 1);
-    assert.ok(calls.some(item => typeof item === 'string' && item.includes('Live communication briefing.')),
-      'the entire briefing must reach TTS');
+    assert.ok(calls.some(item => typeof item === 'string' && item.includes('Custom hello.')),
+      'only the configured wake reply must reach TTS');
     assert.ok(traces.every(trace => trace && trace.runId === null),
       'wake speech stays private when randomUUID is unavailable');
     assert.equal(traces.at(-1).kind, 'briefing');
@@ -1190,6 +1204,9 @@ test('wake playback stays within thirty seconds with bounded timer delay and kee
 
 test('wake trigger can be saved beside its control and survives a reload', async t => {
   const f = await fixture(t);
+  const savedConfig = profiles.defaults();
+  savedConfig.communication.calendar = false;
+  f.values.set('wakeProfiles', savedConfig);
   let activeFixture = f;
   function element(tag) {
     return {
@@ -1227,10 +1244,7 @@ test('wake trigger can be saved beside its control and survives a reload', async
   });
   await window.initialize();
   assert.equal(trigger.disabled, false);
-  const calendarLabel = descendants(root).find(item => item.tag === 'label'
-    && item.children.some(child => child.textContent === 'Upcoming calendar'));
-  calendarLabel.children[0].checked = false;
-  calendarLabel.children[0].listeners.change();
+  assert.equal(descendants(root).some(item => item.textContent === 'Communication briefing'), false);
   trigger.value = 'wake-word-model';
   silence.value = '700';
   const save = top.children[0];
@@ -1243,8 +1257,7 @@ test('wake trigger can be saved beside its control and survives a reload', async
   await window.initialize();
   assert.equal(trigger.value, 'wake-word-model');
   assert.equal(silence.value, '700');
-  assert.equal(descendants(root).find(item => item.tag === 'label'
-    && item.children.some(child => child.textContent === 'Upcoming calendar')).children[0].checked, false);
+  assert.equal((await f.request('/config')).data.config.communication.calendar, false);
   activeFixture = await fixture(t, { dropTriggerWrite: true });
   await window.initialize();
   trigger.value = 'wake-word-model';
