@@ -1888,6 +1888,7 @@ snfx-online/
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
     infrastructureDevices.js Configurable NAS and UniFi resource and update evidence
     widgetLayout.js           Account-owned widget layouts and revision-checked saves
+    widgetOpenIntent.js       Catalog-bound explicit widget-open intent matching
     controlWidgetModels.js    Evidence-backed dashboard projections and shared settings validation
     controlWidgets.js         Authenticated control-widget adapters, freshness and awareness persistence
     homeAssistantTelemetryConfig.js Shared direct/fallback MCP selection for read-only HA telemetry
