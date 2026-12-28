@@ -104,6 +104,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   const readLogs = [];
   const phraseCalls = [];
   let weatherReadSignal;
+  let weatherAvailable = true;
   const account = { id: 'fixture', provider: 'microsoft', capabilities: ['mail', 'calendar', 'todo'] };
   const otherProviderAccounts = [
     { id: 'google-fixture', provider: 'google', capabilities: ['mail', 'calendar'] },
@@ -127,7 +128,8 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     now: () => new Date('2026-09-30T12:00:00Z'),
     weatherFastPath: async (_query, options) => {
       weatherReadSignal = options.signal;
-      return { text: 'Weather fixture.\nSource: https://open-meteo.com/' };
+      return weatherAvailable ? { ok: true, text: 'Weather fixture.' }
+        : { ok: false, text: 'Weather unavailable.' };
     },
     phrase: async (value, language, _signal, purpose) => {
       phraseCalls.push({ value, language, purpose });
@@ -183,12 +185,15 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     timeoutDurations.length = 0;
     for (const [prompt, language] of [["What's the weather tomorrow?", 'en'], ['Wat voor weer wordt het morgen?', 'nl']]) {
       const answer = await read(prompt, language);
-      assert.ok(answer.text.endsWith('Source: https://open-meteo.com/'),
-        `${language} weather source must end the answer`);
+      assert.equal(answer.text, 'Weather fixture.', `${language} weather comes from the fixed source`);
       assert.ok(timeoutDurations.includes(5000), `${language} weather source gets a five-second deadline`);
       assert.ok(weatherReadSignal instanceof AbortSignal);
       timeoutDurations.length = 0;
     }
+    weatherAvailable = false;
+    assert.match((await read("What's the weather tomorrow?")).text, /cannot check/i,
+      'an unavailable forecast does not become source facts');
+    weatherAvailable = true;
   } finally {
     AbortSignal.timeout = originalAbortTimeout;
   }

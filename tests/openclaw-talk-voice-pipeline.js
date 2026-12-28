@@ -95,6 +95,38 @@ async function main() {
       get resumed() { return resumed; }, get ended() { return ended; } };
   }
   const tick = () => new Promise(resolve => setImmediate(resolve));
+  for (const voiceInput of [false, true]) {
+    const f = nativeFixture();
+    const speech = f.controller.createNativeSpeech({ voiceInput });
+    const app = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+    const start = app.indexOf("          var nativeAnswerText = '';");
+    const end = app.indexOf('          function renderVisibleApproval(', start);
+    assert(start >= 0 && end > start);
+    const context = vm.createContext({
+      nativeTurn: true, nativeSpeech: speech, nativeVoiceSpokenText: '', nativeVoiceRender: null,
+      ownsConversation: () => true, turn: { generation: 1 }, clientTurnGeneration: 1,
+      clearNativeAdmissionTimer() {},
+      task: { repository_context: { nativeAgent: { runId: 'fixture' } } },
+      taskMessage: { replaceChildren() {}, appendChild() {} },
+      nativeActivity: null, cancelControl: null,
+      document: { createElement: () => ({ textContent: '', className: '' }) },
+    });
+    vm.runInContext(app.slice(start, end), context);
+    const delta = (text, holding) => context.showNativeAnswerDelta({ metadata: {
+      purpose: 'interactive_chat', callerComponent: 'openclawConversation',
+      correlationId: 'fixture', runtimeRunId: 'fixture', sequence: 1, text,
+      replace: true, holding,
+    } });
+    delta("I'm working on it. ", true);
+    await tick();
+    assert.deepStrictEqual(f.synthesized, [], 'a cold-cache status is not answer speech');
+    const forecast = 'In Fixture, it is 20 °C and clear.';
+    delta(forecast, false);
+    await speech.finish(forecast);
+    assert.strictEqual(f.played.join(' '), forecast, 'the provider forecast is spoken exactly once');
+    assert.deepStrictEqual(f.errors, [], 'replacing a status is not a revised spoken answer');
+    assert.strictEqual(f.resumed, voiceInput ? 1 : 0);
+  }
   {
     const f = nativeFixture();
     const revealed = [];

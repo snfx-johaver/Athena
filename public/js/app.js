@@ -13508,6 +13508,7 @@
             taskMessage.appendChild(cancelControl);
           }
           var nativeAnswerText = '';
+          var nativeHoldingText = '';
           var nativeAnswerPreview = null;
           var nativeAnswerLastSequence = -1;
           var nativeAnswerStreamGap = false;
@@ -13515,7 +13516,8 @@
           var nativeAnswerSpeechReady = false;
           var nativeModelDeltaObserved = false;
           function renderNativeAnswerPreview() {
-            var visibleText = nativeSpeech ? nativeVoiceSpokenText : nativeAnswerText;
+            var visibleText = nativeSpeech ? nativeVoiceSpokenText || nativeHoldingText
+              : nativeAnswerText || nativeHoldingText;
             if (!visibleText && !nativeAnswerTruncated) return;
             if (!nativeAnswerPreview) {
               nativeAnswerPreview = document.createElement('div');
@@ -13529,6 +13531,7 @@
           nativeVoiceRender = renderNativeAnswerPreview;
           function clearNativeAnswerPreview(disableStream) {
             nativeAnswerText = '';
+            nativeHoldingText = '';
             nativeAnswerPreview = null;
             nativeAnswerLastSequence = -1;
             nativeAnswerTruncated = false;
@@ -13557,6 +13560,12 @@
               nativeModelDeltaObserved = true;
               nativeSpeech?.modelDelta?.(metadata.correlationId);
             }
+            if (metadata.holding === true) {
+              nativeHoldingText = metadata.text;
+              renderNativeAnswerPreview();
+              return;
+            }
+            nativeHoldingText = '';
             if (metadata.replace) {
               nativeAnswerSpeechReady = true;
               nativeAnswerText = metadata.text.slice(0, 32000);
