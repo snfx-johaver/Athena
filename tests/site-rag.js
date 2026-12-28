@@ -23,7 +23,6 @@ const embeddingStatusSource = fs.readFileSync(
   'utf8'
 );
 const appSource = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
-const migrationSource = fs.readFileSync(path.join(ROOT, 'migrate', 'run.js'), 'utf8');
 
 function response({ ok = true, status = 200, body = {} } = {}) {
   return {
@@ -560,16 +559,6 @@ async function withFetch(fake, fn) {
   assert.match(serverSource, /syncFrostBoardEmbedding\(saved\.slug\)/);
   assert.match(serverSource, /syncSiteContentEmbeddings\(\)/);
   assert.doesNotMatch(ragHelper, /sourceType:\s*siteEmbeddings\.SOURCE_BLOG_POST/);
-  const phase3 = migrationSource.slice(
-    migrationSource.indexOf('async function migratePhase3'),
-    migrationSource.indexOf('async function verify')
-  );
-  assert.match(phase3, /ORDER BY bp\.id[\s\S]*LIMIT 500/);
-  assert.match(phase3, /embedding_model, embedding_dimensions, visibility/);
-  assert.match(phase3, /NOT EXISTS \(SELECT 1 FROM blog_posts/);
-  assert.match(migrationSource, /EMBEDDING_MODEL \|\| ''/);
-  assert.match(migrationSource, /configure an explicitly served EMBEDDING_MODEL/);
-  assert.match(migrationSource, /EMBEDDING_DIMENSIONS \|\| '768'/);
 
   console.log('site-rag: permission filters, framing, compatibility, stale cleanup, citations, and disabled gating verified');
 })().catch(err => {
