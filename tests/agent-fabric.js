@@ -1699,6 +1699,9 @@ function memoryRepository() {
       const history = createChatHistoryRepository(pool);
       const conversation = await history.create('alice', { mode: 'agent', provider: 'openclaw' });
       const timingSummaries = [];
+      const daySummaryTitles = Array.from({ length: 126 }, (_, index) =>
+        `Open task ${String(index + 1).padStart(3, '0')} with detailed acceptance criteria and context`);
+      let daySummaryText = `Calendar, mail and To Do fixture.\nYour open tasks: ${daySummaryTitles.join('; ')}.`;
       let modelCalls = 0;
       let reconciliations = 0;
       const adapters = createRuntimeAdapters({
@@ -1708,7 +1711,7 @@ function memoryRepository() {
           now: () => new Date('2026-09-30T22:00:00Z'),
         }),
         readOnlyFastPath: async (_route, objective) => ({ text: objective === 'Summarise my day'
-          ? 'Calendar, mail and To Do fixture.' : 'Dagsamenvatting onvolledig: todo ontbreekt.' }),
+          ? daySummaryText : 'Dagsamenvatting onvolledig: todo ontbreekt.' }),
         runConversation: async () => { modelCalls++; return { ok: true, text: 'Unexpected model reply' }; },
       });
       adapters.get('openclaw').reconcileNativeTurn = async () => { reconciliations++; return { ok: false }; };
@@ -1777,7 +1780,7 @@ function memoryRepository() {
       assert.equal(recovered.messages[0].metadata.answerSource, 'clock-fast-path');
       assert.equal(recovered.messages[0].metadata.runtimeId, 'athena-template');
       for (const [objective, expected] of [
-        ['Summarise my day', 'Calendar, mail and To Do fixture.'],
+        ['Summarise my day', daySummaryText],
         ['Vat mijn dag samen', 'Dagsamenvatting onvolledig: todo ontbreekt.'],
       ]) {
         const summary = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
@@ -1787,6 +1790,10 @@ function memoryRepository() {
         const settled = await service.readTask(summary.task.id, 'alice');
         assert.equal(settled.status, 'completed');
         assert.equal(settled.result_summary, expected);
+        if (objective === 'Summarise my day') {
+          assert.ok(settled.result_summary.length > 4000);
+          assert.ok(daySummaryTitles.every(title => settled.result_summary.includes(title)));
+        }
         assert.equal(settled.repository_context.answerSource, 'day-summary-fast-path');
         const historyAfterSummary = await history.get('alice', conversation.id);
         assert.equal(historyAfterSummary.messages.at(-1).content, expected);
@@ -1794,6 +1801,16 @@ function memoryRepository() {
       }
       assert.equal(modelCalls, 0);
       assert.equal(reconciliations, 0);
+      daySummaryText = 'x'.repeat(20001);
+      const oversizedSummary = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: 'Summarise my day', conversationId: conversation.id,
+        turnId: crypto.randomUUID() }, 'alice');
+      assert.equal(oversizedSummary.ok, true);
+      await service.executeTask(oversizedSummary.task.id);
+      const rejectedSummary = await service.readTask(oversizedSummary.task.id, 'alice');
+      assert.equal(rejectedSummary.status, 'failed');
+      assert.equal(rejectedSummary.error_code, 'read_result_too_large');
+      assert.match(rejectedSummary.result_summary, /Day summary incomplete/);
       const adapter = adapters.get('openclaw');
       const realStart = adapter.startNativeTurn.bind(adapter);
       for (const mutate of [

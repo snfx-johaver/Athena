@@ -399,6 +399,39 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal((await encodedListReader(classifyTurn(todoQuery), todoQuery, { language: 'en' })).text,
     'Your open tasks: First page; Second page.');
   assert.equal(continuationRequests, 2, 'the original encoded list path is used for both pages');
+  const summaryTitles = Array.from({ length: 126 }, (_, index) =>
+    `Open task ${String(index + 1).padStart(3, '0')} with detailed acceptance criteria and context`);
+  const largeSummaryReader = createFrostReadOnly({
+    accounts: { list: async () => [account],
+      withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+    phrase: async value => value,
+    logger: { warn() {} },
+    fetchImpl: async target => {
+      const url = new URL(target);
+      if (url.pathname.endsWith('/calendars')) {
+        return new Response(JSON.stringify({ value: [{ id: 'calendar' }] }));
+      }
+      if (url.pathname.endsWith('/calendarView') || url.pathname.endsWith('/messages')) {
+        return new Response(JSON.stringify({ value: [] }));
+      }
+      if (url.pathname.endsWith('/todo/lists')) {
+        return new Response(JSON.stringify({ value: [{ id: 'tasks' }] }));
+      }
+      if (url.pathname.includes('/todo/lists/')) {
+        const second = url.searchParams.has('page');
+        const titles = summaryTitles.slice(second ? 100 : 0, second ? undefined : 100);
+        return new Response(JSON.stringify({ value: titles.map(title => ({ title, status: 'notStarted' })),
+          ...(!second ? { '@odata.nextLink': `${url.origin}${url.pathname}?page=2` } : {}) }));
+      }
+      throw new Error('unexpected URL');
+    },
+  });
+  const completeSummary = await largeSummaryReader(classifyTurn('Summarise my day'),
+    'Summarise my day', { language: 'en' });
+  assert.ok(completeSummary.text.length > 4000);
+  assert.ok(summaryTitles.every(title => completeSummary.text.includes(title)),
+    'all 126 To Do titles survive day-summary construction');
   for (const badPath of [
     () => '/v1.0/me/todo/lists/other/tasks',
     path => `${path}%ZZ`,
