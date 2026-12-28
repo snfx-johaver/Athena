@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.146.4](https://github.com/snfx-johaver/Athena/compare/v5.146.3...v5.146.4) (2026-12-28)
+
+
+### Fixed
+
+* **frost:** keep weather source visible at reply end ([#1001](https://github.com/snfx-johaver/Athena/issues/1001)) ([d6617cb](https://github.com/snfx-johaver/Athena/commit/d6617cb62e7f46eb56dc50ccb5c0149c41907108))
+
 ## [5.146.3](https://github.com/snfx-johaver/Athena/compare/v5.146.2...v5.146.3) (2026-12-27)
 
 
