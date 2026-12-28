@@ -528,7 +528,7 @@ function memoryRepository() {
       const finished = await service.readTask(weather.task.id, 'alice');
       assert.equal(finished.status, 'completed');
       assert.match(finished.result_summary, /Fixture.*20 °C/);
-      assert.ok(finished.result_summary.endsWith('Source: https://open-meteo.com/'));
+      assert.doesNotMatch(finished.result_summary, /Source:|open-meteo/i);
       assert.equal(finished.repository_context.answerSource, 'weather-fast-path');
       assert.deepEqual(weatherDeltas.map(event => [event.runtimeRunId, event.holding]),
         [[weather.task.repository_context.nativeAgent.runId, true],
@@ -542,7 +542,7 @@ function memoryRepository() {
       const dutchFinished = await service.readTask(dutchWeather.task.id, 'alice');
       assert.equal(dutchFinished.status, 'completed');
       assert.match(dutchFinished.result_summary, /^In Fixture is het 20 °C/);
-      assert.ok(dutchFinished.result_summary.endsWith('Source: https://open-meteo.com/'));
+      assert.doesNotMatch(dutchFinished.result_summary, /Source:|open-meteo/i);
       assert.equal(dutchFinished.repository_context.answerSource, 'weather-fast-path');
       assert.equal(weatherCalls, 1);
       assert.equal(modelCalls, 0);

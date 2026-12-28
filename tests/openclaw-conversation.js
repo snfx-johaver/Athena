@@ -1590,6 +1590,10 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       replace: false,
       ...overrides,
     } });
+    delta(1, "I'm working on it. ", { replace: true, holding: true });
+    assert.equal(appended.at(-1).textContent, "I'm working on it. ", 'holding status remains visible');
+    assert.deepEqual(spoken, [], 'holding status must never be treated as the spoken answer');
+    appended.length = 0;
     delta(0, 'A missed prefix must not become spoken tail content.');
     assert.equal(spoken.length, 0, 'joining a transient stream late waits for an authoritative starting prefix');
     delta(1, '<img src=x onerror=alert(1)>', { replace: true });

@@ -342,6 +342,23 @@
     return box;
   }
 
+  function renderCommunication() {
+    const box = node('section', 'wake-model-box');
+    box.append(node('h3', '', 'Communication briefing'));
+    [['calendar', 'Upcoming calendar'], ['mail', 'Unread email'], ['openLoops', 'Open tasks']]
+      .forEach(([key, title]) => {
+        const toggle = node('input');
+        toggle.type = 'checkbox';
+        toggle.checked = state.config.communication[key];
+        toggle.addEventListener('change', () => { state.config.communication[key] = toggle.checked; });
+        const label = node('label', 'checkbox-label');
+        label.append(toggle, node('span', '', title));
+        box.append(label);
+      });
+    box.append(node('p', 'wake-caption', 'Selected sources are read on wake and added to the chosen reply. Clear all replies on a card to open silently.'));
+    return box;
+  }
+
   function addProfile(example) {
     if (state.config.profiles.length >= 12) return message('A maximum of 12 wake cards is supported.', true);
     const profile = example ? structuredClone(api.defaults().profiles[1])
@@ -370,7 +387,7 @@
       button('GitHub example', 'github', () => addProfile(true)));
     cards.append(actions, node('p', 'wake-caption', 'Tokens: {name}, {assistant}, {timeOfDay}, {issueCount}, {repositories}, {hours}. Specific times and available issue briefings take priority; equally suitable replies vary randomly. Delete all replies to open without speaking.'));
     layout.append(cards, renderPreview());
-    root.append(layout, renderGithub());
+    root.append(layout, renderCommunication(), renderGithub());
     async function saveExperience() {
       if (state.saving) return;
       state.saving = true;

@@ -6,6 +6,7 @@
 .frost-msg-media audio { width: 100%; }
 .frost-msg-media :is(a, figcaption, p) { overflow-wrap: anywhere; }
 .frost-native-widget { --native-accent: var(--accent, #8ccaff); }
+.frost-calendar-widget:is(.is-docked-sized, .frost-media-float):not(.is-minimized) { display: flex; flex-direction: column; }
 .frost-calendar-content { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; flex: 1; }
 .frost-calendar-host { min-height: 240px; flex: 1; display: flex; }
 .frost-calendar-frame { display: block; width: 100%; min-height: 420px; border: 0; background: transparent; flex: 1; }

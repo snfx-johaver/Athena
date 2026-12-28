@@ -922,6 +922,68 @@ test('Calls contact picker loads all provider pages, chooses an exact number and
   widget.stop();
   assert.equal(numbers.options.length, 1, 'Private contacts are cleared when the widget stops');
 });
+test('Calls polling honors 429 cooldown across refreshes and resumes without retrying actions', async () => {
+  const dom = fixtureDom();
+  let now = Date.parse('2026-12-28T12:00:00Z');
+  dom.globals.Date = class extends Date { static now() { return now; } };
+  const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);
+  const operations = [];
+  let throttled = true;
+  const widget = createCallsWidget({ document: dom.document, window: dom.globals.window,
+    conversation: () => ({ id: 'conversation' }),
+    fetch: async (_url, init) => {
+      const { operation } = JSON.parse(init.body); operations.push(operation);
+      if (throttled) return new Response(JSON.stringify({ error: 'Too many requests' }),
+        { status: 429, headers: { 'Retry-After': '45' } });
+      return new Response(JSON.stringify(operation === 'readiness'
+        ? { source: 'frost-calls', ready: true, checks: [] } : { source: 'frost-calls', calls: [] }));
+    } });
+  widget.start(); await settle();
+  assert.deepEqual(operations, ['readiness']);
+  assert.match(widget.element.textContent, /Too many requests/);
+  assert.ok([...dom.timers.values()].some(timer => timer.delay === 45000));
+  dom.button(widget.element, 'Refresh calls').fire('click');
+  widget.conversationChanged(); widget.stop(); widget.start(); await settle();
+  assert.deepEqual(operations, ['readiness']);
+  throttled = false; now += 45000;
+  const timer = [...dom.timers.values()].find(entry => entry.delay === 45000);
+  assert.ok(timer); timer.callback(); await settle();
+  assert.deepEqual(operations, ['readiness', 'readiness', 'snapshot']);
+  assert.ok([...dom.timers.values()].some(entry => entry.delay === 5000));
+  widget.stop();
+});
+test('poll backoff bounds Retry-After and ignores non-429 failures', () => {
+  const dom = fixtureDom();
+  let now = Date.parse('2026-12-28T12:00:00Z');
+  dom.globals.Date = class extends Date { static now() { return now; } };
+  const { createPollBackoff } = dom.load('callsWidget.js', ['createPollBackoff']);
+  const response = (status, value) => ({ status, headers: { get: () => value } });
+  for (const [value, expected] of [['45', 45000], ['Mon, 28 Dec 2026 12:02:00 GMT', 120000],
+    [null, 60000], ['invalid', 60000], ['9'.repeat(400), 900000], ['0', 1000]]) {
+    const backoff = createPollBackoff();
+    backoff.observe(response(429, value));
+    assert.equal(backoff.remaining(), expected, String(value));
+    now += expected;
+    assert.equal(backoff.remaining(), 0, String(value));
+    now = Date.parse('2026-12-28T12:00:00Z');
+  }
+  const backoff = createPollBackoff();
+  backoff.observe(response(503, '45'));
+  assert.equal(backoff.remaining(), 0);
+  backoff.observe(response(429, '45'));
+  backoff.observe(response(429, '1'));
+  assert.equal(backoff.remaining(), 45000, 'a later response must not shorten the cooldown');
+});
+test('Calls polling reports other failures and retains its normal interval', async () => {
+  const dom = fixtureDom();
+  const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);
+  const widget = createCallsWidget({ document: dom.document, window: dom.globals.window,
+    fetch: async () => new Response('unavailable', { status: 503, headers: { 'Retry-After': '120' } }) });
+  widget.start(); await settle();
+  assert.match(widget.element.textContent, /HTTP 503/);
+  assert.ok([...dom.timers.values()].some(timer => timer.delay === 5000));
+  widget.stop();
+});
 test('Calls widget clears a stale owner error after selecting a working conversation', async () => {
   const dom = fixtureDom();
   const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);

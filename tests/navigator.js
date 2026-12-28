@@ -2016,6 +2016,43 @@ test('fresh Navigator uses metadata-only conversation creation and snapshots bef
     assert.equal(metadata.length, 1, 'stopped initialization must not select or create a conversation after history loads');
   } finally { widget.destroy(); }
 });
+test('Navigator snapshot polling honors HTTP-date 429 across refresh and conversation changes', async () => {
+  const dom = fixtureDom(), f = fixture();
+  let now = Date.parse('2026-12-28T12:00:00Z');
+  dom.globals.Date = class extends Date { static now() { return now; } };
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const requests = [];
+  let throttled = true;
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'conversation' }),
+    fetch: async (_url, init) => {
+      const input = JSON.parse(init.body); requests.push(input.operation);
+      if (throttled) return new Response(JSON.stringify({ error: 'Too many requests' }),
+        { status: 429, headers: { 'Retry-After': 'Mon, 28 Dec 2026 12:02:00 GMT' } });
+      return new Response(JSON.stringify({ ...await f.execute(input), conversationId: 'conversation' }));
+    } });
+  widget.start(); await settle();
+  assert.deepEqual(requests, ['snapshot']);
+  assert.match(widget.element.textContent, /Too many requests/);
+  assert.ok([...dom.timers.values()].some(timer => timer.delay === 120000));
+  await widget.refresh(); widget.conversationChanged(); await settle();
+  assert.deepEqual(requests, ['snapshot']);
+  throttled = false; now += 120000;
+  const timer = [...dom.timers.values()].find(entry => entry.delay === 120000);
+  assert.ok(timer); timer.callback(); await settle();
+  assert.deepEqual(requests, ['snapshot', 'snapshot']);
+  assert.ok([...dom.timers.values()].some(entry => entry.delay === 10000));
+  widget.destroy();
+});
+test('Navigator reports unreadable 429 responses and falls back to a bounded delay', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'conversation' }),
+    fetch: async () => new Response('unavailable', { status: 429 }) });
+  widget.start(); await settle();
+  assert.match(widget.element.textContent, /HTTP 429/);
+  assert.ok([...dom.timers.values()].some(timer => timer.delay > 59000 && timer.delay <= 60000));
+  widget.destroy();
+});
 test('browser location consent reaches native state without prompt coordinates and ignores late or denied callbacks', async () => {
   const dom = fixtureDom();
   let success, failure, options;

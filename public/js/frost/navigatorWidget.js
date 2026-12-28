@@ -1,6 +1,7 @@
 import { assistantText } from './identity.js?v=4';
 import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=7';
 import { getVisualMode } from './visualMode.js?v=1';
+import { createPollBackoff } from './pollBackoff.js?v=1';
 
 export function draftNavigatorRequest(input, text) {
   if (!input || input.disabled || input.readOnly || typeof text !== 'string' || !text.trim() || input.value.trim()) return false;
@@ -42,6 +43,7 @@ export function createNavigatorWidget(options = {}) {
   const doc = options.document || document;
   const win = doc.defaultView || window;
   const fetcher = options.fetch || ((url, init) => win.snfxCsrfFetch(url, init));
+  const pollBackoff = createPollBackoff();
   const node = (tag, className = '', text = '') => {
     const element = doc.createElement(tag); element.className = className; element.textContent = text; return element;
   };
@@ -366,8 +368,10 @@ export function createNavigatorWidget(options = {}) {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
         body: JSON.stringify(input), signal: controller.signal,
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.message || 'Navigator request failed.');
+      pollBackoff.observe(response);
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.message || result?.error || `Navigator request failed (HTTP ${response.status}).`);
+      if (!result) throw new Error('The Navigator service returned an unreadable response.');
       if (current !== generation || identity.id !== conversation().id || !active) return null;
       if (result.source !== 'navigator' || result.capability !== input.operation || result.conversationId !== identity.id
           || !result.state || result.state.schemaVersion !== 1) throw new Error('Invalid Navigator receipt.');
@@ -426,6 +430,7 @@ export function createNavigatorWidget(options = {}) {
   }
   async function refresh(announce = false) {
     if (!active || busy) return false;
+    if (pollBackoff.remaining()) return false;
     busy = true;
     let current = generation;
     try {
@@ -673,7 +678,7 @@ export function createNavigatorWidget(options = {}) {
     clearTimeout(timer);
     if (!active) return;
     if (conversationId !== conversation().id) reset(conversation().id);
-    void refresh().finally(() => { if (active) timer = setTimeout(tick, 10000); });
+    void refresh().finally(() => { if (active) timer = setTimeout(tick, Math.max(10000, pollBackoff.remaining())); });
   }
   setDisplay('expanded', true);
   return {

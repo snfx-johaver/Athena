@@ -1596,12 +1596,15 @@ async function assertWakeGreeting() {
   const greeting = controllerSource.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m);
   assert(wakePanel && greeting, 'actual wake greeting entry and capture arbitration must exist');
   const greet = vm.runInNewContext(`({${greeting[0]}}).greet`);
-  let greetingOptions, greetingTask, paused = false, wakeSessions = 0;
+  let greetingOptions, greetingTask, paused = false, wakeSessions = 0, ended = 0;
+  const requests = [];
+  const spoken = [];
   const controller = {
     beginConversation() { this.conversationActive = true; },
     _pauseTriggerSources() { paused = true; },
     _setState(key, value) { this[key] = value; },
-    speak(_text, options) { greetingOptions = options; },
+    _endConversation() { ended++; this.conversationActive = false; },
+    speak(text, options) { spoken.push(text); greetingOptions = options; },
     greet(resolveGreeting) { greetingTask = greet.call(this, resolveGreeting); return greetingTask; },
   };
   vm.runInNewContext(wakePanel[0] + '\nopenWakePanel();', {
@@ -1610,13 +1613,21 @@ async function assertWakeGreeting() {
       async _frostStartWakeConversation() { wakeSessions++; return () => true; },
     }, setStatus() {}, URLSearchParams, fetch,
     VOICE_CONFIG: { WAKE_PROFILES: require('../public/js/frost/wakeProfiles').defaults() },
-    sharedFetchWithDeadline: async () => ({ ok: true,
-      data: { source: 'athena-wake-communication', items: ['One upcoming appointment.'] } }),
+    sharedFetchWithDeadline: async (_fetch, url) => {
+      requests.push(url);
+      if (url.startsWith('/api/instance/voice/greeting?')) return { ok: true,
+        data: { greeting: 'Hello, Reader.', items: [], warning: null } };
+      assert.equal(url, '/api/instance/voice/communication-briefing');
+      return { ok: true, data: { source: 'athena-wake-communication', items: ['One upcoming appointment.'] } };
+    },
     voiceController: controller,
   });
   assert(paused, 'wake capture must pause before asynchronous greeting resolution');
   await greetingTask;
   assert.equal(wakeSessions, 1, 'wake entry must open exactly one fresh conversation before greeting');
+  assert.equal(requests.length, 2, 'wake resolves the configured greeting before the communication briefing');
+  assert.deepEqual(spoken, ['Hello, Reader. One upcoming appointment.']);
+  assert.equal(ended, 0, 'a successful wake greeting must retain its conversation');
   assert.equal(greetingOptions.allowBargeIn, false, 'wake entry must disable greeting self-capture');
 }
 const cleanMethod = controllerSource.match(/^  _cleanForSpeech\(text\) \{[\s\S]*?^  \}/m);

@@ -369,6 +369,85 @@ test('communication briefing is authenticated and disabling Communication never 
   assert.doesNotMatch(result.data.text, /\b0\b/);
 });
 
+test('saved wake preferences select the spoken card and prevent disabled source reads', async t => {
+  const calls = [];
+  const read = createWakeCommunicationBrief({
+    accounts: { list: async () => [{ id: 'one', capabilities: ['mail', 'calendar', 'todo'] }] },
+    mail: { execute: async () => { calls.push('mail'); return { messages: [{ subject: 'Fixture' }] }; } },
+    calendar: { execute: async () => { calls.push('calendar'); throw new Error('disabled'); } },
+    todo: { countIncomplete: async () => { calls.push('todo'); throw new Error('disabled'); } },
+  });
+  const f = await fixture(t, { readCommunicationBrief: read });
+  const config = profiles.defaults();
+  config.profiles[0].responses = [{ text: 'Custom hello, {name}.', period: 'any', condition: 'always' }];
+  config.communication = { calendar: false, mail: true, openLoops: false };
+  assert.equal((await f.save(config)).status, 200);
+  assert.deepEqual((await f.request('/config')).data.config.communication, config.communication);
+  const greeting = await f.request('/greeting?profile=welcome&hour=14');
+  assert.equal(greeting.data.greeting, 'Custom hello, Reader.');
+  const brief = await f.request('/communication-briefing');
+  assert.deepEqual(calls, ['mail']);
+  assert.match(brief.data.text, /unread email/);
+  assert.equal(brief.data.sources.calendar.disabled, true);
+
+  config.communication.mail = false;
+  config.profiles[0].responses = [];
+  assert.equal((await f.save(config)).status, 200);
+  assert.equal((await f.request('/greeting?profile=welcome&hour=14')).data.greeting, '');
+  await f.request('/communication-briefing');
+  assert.deepEqual(calls, ['mail']);
+  const old = profiles.defaults();
+  delete old.communication;
+  assert.deepEqual(profiles.normalize(old).communication, { calendar: true, mail: true, openLoops: true });
+  assert.throws(() => profiles.normalize({ ...old, communication: { mail: 'false' } }), /Communication briefing/);
+});
+
+test('saved Admin preferences drive displayed and spoken wake output', async t => {
+  const reads = [];
+  const f = await fixture(t, { readCommunicationBrief: createWakeCommunicationBrief({
+    accounts: { list: async () => [{ id: 'one', capabilities: ['mail', 'calendar', 'todo'] }] },
+    mail: { execute: async () => { reads.push('mail'); return { messages: [{ subject: 'Fixture' }] }; } },
+    calendar: { execute: async () => { reads.push('calendar'); throw new Error('disabled'); } },
+    todo: { countIncomplete: async () => { reads.push('todo'); throw new Error('disabled'); } },
+  }) });
+  const config = profiles.defaults();
+  config.communication = { calendar: false, mail: true, openLoops: false };
+  config.profiles[0].responses = [{ text: 'Personal greeting, {name}.', period: 'any', condition: 'always' }];
+  assert.equal((await f.save(config)).status, 200);
+  const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
+  const wake = frost.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/)[0];
+  const displayed = [], spoken = [];
+  let task;
+  const panel = { classList: { add() {}, contains() { return true; } } };
+  const context = {
+    panel, orb: { style: {} }, URLSearchParams, console, setStatus() {},
+    appendMessageToChat(_panel, _role, text) { displayed.push(text); },
+    window: { FrostWakeProfiles: profiles, _frostStartWakeConversation: async () => true },
+    voiceController: { greet(resolve) {
+      task = resolve().then(text => { if (text) spoken.push(text); });
+      return task;
+    } },
+    sharedFetchWithDeadline: async (_fn, url) => {
+      const response = await f.request(url.replace('/api/instance/voice', ''));
+      return { ok: response.status === 200, data: response.data };
+    },
+  };
+  const open = vm.runInNewContext(wake + '\nopenWakePanel;', context);
+  open('welcome');
+  await task;
+  assert.deepEqual(spoken, displayed);
+  assert.match(spoken[0], /^Personal greeting, Reader\./);
+  assert.match(spoken[0], /unread email/);
+  assert.deepEqual(reads, ['mail']);
+  config.profiles[0].responses = [];
+  assert.equal((await f.save(config)).status, 200);
+  open('welcome');
+  await task;
+  assert.equal(spoken.length, 1);
+  assert.equal(displayed.length, 1);
+  assert.deepEqual(reads, ['mail']);
+});
+
 test('model files use the real session guard before public static admission without a startup forward reference', async t => {
   const f = await fixture(t);
   const uploaded = await f.request('/admin/models', { method: 'POST',
@@ -746,7 +825,7 @@ test('every wake opens a new conversation and speaks one current briefing withou
       greet(resolve) { task = greetImpl.call(this, resolve); return task; },
     };
     const context = {
-      panel: null, orb: null,
+      panel: null, orb: null, URLSearchParams,
       console: { ...console, info(...args) { openLogs.push(args); } }, setStatus() {},
       window: { FrostWakeProfiles: profiles, FrostPersona: { userName: () => 'Reader' },
         SNFXNativeAgentModeEnabled: true,
@@ -756,6 +835,7 @@ test('every wake opens a new conversation and speaks one current briefing withou
       VOICE_CONFIG: { WAKE_PROFILES: profiles.defaults() },
       voiceController: controller,
       sharedFetchWithDeadline: async (_fn, url) => {
+        if (url.includes('/greeting?')) return { ok: true, data: { greeting: 'Custom hello, Reader.', items: [], warning: null } };
         assert.equal(url, '/api/instance/voice/communication-briefing');
         communicationReads++;
         if (!available) throw new Error('Fixture source failure');
@@ -775,8 +855,7 @@ test('every wake opens a new conversation and speaks one current briefing withou
     assert.equal(openLogs.filter(row => row[0] === '[WAKE] open').length, 2);
     assert.equal(spoken.length, 2);
     for (const text of spoken) {
-      assert.match(text, /^Good (morning|afternoon|evening), Reader\./);
-      assert.match(text, /What would you like to focus on\?$/);
+      assert.match(text, /^Custom hello, Reader\./);
       if (available) assert.match(text, /Planning is tomorrow/);
       else assert.doesNotMatch(text, /Planning|unread emails/);
     }
@@ -809,7 +888,9 @@ test('wake briefing remains visible after TTS failure and drops closed or supers
       window: { FrostWakeProfiles: profiles, _frostStartWakeConversation: async () => () => sessionCurrent,
         SNFXAcknowledgements: { select: () => 'Acknowledged.' },
         sessionStorage: { getItem: key => session.get(key), setItem: (key, value) => session.set(key, value) } },
-      sharedFetchWithDeadline: async () => new Promise(resolve => { finishCommunication.push(resolve); }),
+      sharedFetchWithDeadline: async (_fn, url) => url.includes('/greeting?')
+        ? { ok: true, data: { greeting: 'Custom hello.', items: [], warning: null } }
+        : new Promise(resolve => { finishCommunication.push(resolve); }),
     };
     const openWakePanel = vm.runInNewContext(wake + '\nopenWakePanel;', context);
     openWakePanel('welcome');
@@ -893,6 +974,7 @@ test('wake briefing deadline includes stalled response bodies', async () => {
       VOICE_CONFIG: { WAKE_PROFILES: profiles.defaults() }, voiceController: controller,
       sharedFetchWithDeadline: fetchWithDeadline,
       fetch: async (url, options) => {
+        if (url.includes('/greeting?')) return { ok: true, json: async () => ({ greeting: 'Custom hello.', items: [], warning: null }) };
         assert.ok(url.endsWith('/communication-briefing'));
         return { ok: true, json: () => new Promise((_resolve, reject) => {
             options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
@@ -913,7 +995,7 @@ test('wake briefing deadline includes stalled response bodies', async () => {
     await task;
     assert.equal(spoken.length, 1);
     assert.doesNotMatch(spoken[0], /unavailable/);
-    assert.match(spoken[0], /What would you like to focus on/);
+    assert.match(spoken[0], /Custom hello/);
   }
 });
 
@@ -971,6 +1053,7 @@ test('wake never starts acknowledgement audio while briefing loads', async () =>
       VOICE_CONFIG: { WAKE_PROFILES: config, WHISPER_LANGUAGE: language },
       voiceController: controller,
       sharedFetchWithDeadline: async (_fetch, url) => {
+        if (url.includes('/greeting?')) return { ok: true, data: { greeting: 'Custom hello.', items: [], warning: null } };
         calls.push('lookup');
         await lookup;
         assert.ok(url.endsWith('/communication-briefing'));
@@ -1144,6 +1227,10 @@ test('wake trigger can be saved beside its control and survives a reload', async
   });
   await window.initialize();
   assert.equal(trigger.disabled, false);
+  const calendarLabel = descendants(root).find(item => item.tag === 'label'
+    && item.children.some(child => child.textContent === 'Upcoming calendar'));
+  calendarLabel.children[0].checked = false;
+  calendarLabel.children[0].listeners.change();
   trigger.value = 'wake-word-model';
   silence.value = '700';
   const save = top.children[0];
@@ -1156,6 +1243,8 @@ test('wake trigger can be saved beside its control and survives a reload', async
   await window.initialize();
   assert.equal(trigger.value, 'wake-word-model');
   assert.equal(silence.value, '700');
+  assert.equal(descendants(root).find(item => item.tag === 'label'
+    && item.children.some(child => child.textContent === 'Upcoming calendar')).children[0].checked, false);
   activeFixture = await fixture(t, { dropTriggerWrite: true });
   await window.initialize();
   trigger.value = 'wake-word-model';
