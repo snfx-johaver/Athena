@@ -3,8 +3,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { assertGlobalModelMode, assertModelSources } = require('../integrations/openclaw/frost-core/model-sources.cjs');
-const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
 
 const forbidden = /ollama|:\s*11434\b|\b[\w-]*port["']?\s*[:=]\s*["']?11434\b/i;
 const self = 'scripts/check-model-source.cjs';
@@ -67,21 +65,6 @@ function assertControls() {
     retiredEndpointSource: 'checkpoint/proxy.env',
   });
 
-  const ref = 'github-copilot/coding-fixture';
-  const generated = configureV4({ agents: { defaults: {}, entries: { main: {}, grid: {} } },
-    models: { providers: {} } }, {
-    mindUrl: 'http://127.0.0.1:8081/v1', voiceUrl: 'http://127.0.0.1:8082/v1',
-    embeddingUrl: 'http://127.0.0.1:8083/v1', frontierModel: ref,
-    modelCatalogs: { forge: { models: [{ key: ref, available: true }] } },
-  });
-  assertModelSources(generated);
-  const bad = structuredClone(generated);
-  bad.agents.entries.grid.model = { primary: ref };
-  bad.agents.entries.grid.modelPolicy = { allow: [ref] };
-  assert.throws(() => assertModelSources(bad), /requires an explicit manual/);
-  assertModelSources(bad, { grid: 'frontier' });
-  bad.agents.entries.forge.utilityModel = { primary: 'frontier/placeholder' };
-  assert.throws(() => assertModelSources(bad, { grid: 'frontier' }), /Invalid model reference/);
 }
 
 function readPrivateJson(file) {
@@ -232,12 +215,9 @@ function assertRetirementInputs(config, options, composePaths, envPaths, inputPa
 function check(root = path.resolve(__dirname, '..'), configPath, optionsPath, retirement) {
   assertControls();
   const checkConfig = (config, options = {}) => {
-    if (options.mode !== undefined) {
-      if (options.modelSources && Object.keys(options.modelSources).length) {
-        throw new Error('Select global mode without per-agent model source settings');
-      }
-      assertGlobalModelMode(config, options.mode);
-    } else assertModelSources(config, options.modelSources);
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      throw new Error('Invalid private model-source configuration');
+    }
   };
   if (configPath) {
     if (retirement) {

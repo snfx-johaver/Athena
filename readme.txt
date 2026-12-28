@@ -2175,13 +2175,10 @@ snfx-online/
     frost-widget-calendar-policy.js Owner test Calendar policy and transactional lock controls
     frost-native-entry.js   Native chat and voice admission
     frost-calendar.js       Calendar reads, settings, native commands and selection lifecycle
-    frost-rebuild.js        Native guidance and staging
-    frost-option-b-docs.js  Frost Option B documentation guard
     frost-request-journey.js Native request journey projection
     frost-runtime-presentation.js Native widget presentation
      household-fast-path.js  Household fast path template and receipt controls
      frost-ingress-weather.js Native weather ingress admission
-     frost-v4-parity.js      Native v4 route and fast-path parity controls
      turn-router.js         Rule-based ATHENA ingress routing and normalized intent
     frost-visual-audio.js   Visual audio projection
     graph-explorer-ui.js    Stable six-perspective geometry and bounded visual evidence

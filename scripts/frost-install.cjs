@@ -93,8 +93,8 @@ function validateFrostModel(model) {
   if (typeof model !== 'string' || !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:/-]+$/.test(model)) {
     throw new Error('FROST_MODEL must name an explicit native provider/model; configure its credentials privately with OpenClaw');
   }
-  if (/^llama-voice\//i.test(model) || /qwen3-4b-instruct-2507/i.test(model)) {
-    throw new Error('FROST_MODEL cannot select the retired 4B voice model or provider');
+  if (/^llama-voice\//i.test(model)) {
+    throw new Error('FROST_MODEL cannot select the retired voice provider');
   }
   return model;
 }

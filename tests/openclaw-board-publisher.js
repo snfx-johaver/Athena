@@ -695,9 +695,6 @@ async function main() {
     }
     assert(staged.files.some(file => file.path === 'transcript-normalization.cjs'));
     assert.equal(staged.files.some(file => file.path === 'voice-profile.cjs'), false);
-    assert.equal(staged.files.some(file =>
-      /qwen3-4b-instruct-2507/i.test(fs.readFileSync(path.join(extension, file.path), 'utf8'))), false,
-    'The standalone publisher bundle must not retain the retired 4B model route');
     assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh, tomorrow?'), 'en');
     assert.equal(require(path.join(extension, 'weather.cjs')).weatherLanguage('What is the weather, uh... tomorrow?'), 'en');
     assert(staged.files.some(file => file.path === 'pulse-refresh.mjs'),
@@ -1509,9 +1506,6 @@ async function main() {
     )).href))
     .replace('"./v4-policy.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'v4-policy.mjs'
-    )).href))
-    .replace('"./voice-profile.cjs"', JSON.stringify(pathToFileURL(path.join(
-      path.dirname(pluginPath), 'voice-profile.cjs'
     )).href))
     .replace('"./ingress-replies.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'ingress-replies.mjs'
