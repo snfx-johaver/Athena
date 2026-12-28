@@ -412,6 +412,15 @@ the view. Arbitrary HTML, unknown or disabled
 widgets and foreign-run results are not presentation actions. Existing explicit
 widget controls and layout preferences remain available.
 
+Exact display requests for weather, calendar, To Do and lights on a fixed
+read-only Chat or Talk turn also request their corresponding enabled widget.
+The source read remains tool-free and returns its normal result or named
+failure; presentation uses the same server-bound task/run/request identity and
+browser currency checks, and does not prove that the widget rendered.
+Calendar display requests use the fixed reader's current-day scope. The home
+reader requires a specific mapped area, so a generic lights display request
+can return a named read failure even when presentation was requested.
+
 Voice uses the same durable task transport, selected native model, approvals and
 cancellation as typed chat. A completed native answer is spoken through the
 existing speech pipeline without duplicating its persisted chat message. A

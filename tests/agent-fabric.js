@@ -1973,6 +1973,60 @@ function memoryRepository() {
     assert.deepEqual(persistedAnswers, conversations.map(conversationId => ['alice', conversationId]));
   });
 
+  await check('explicit read widget requests use bound presentation and never submit a model turn', async () => {
+    const crypto = require('crypto');
+    const repository = memoryRepository();
+    let enabled = ['weather', 'calendar', 'lights', 'microsoft-todo'];
+    let modelCalls = 0;
+    const reads = [];
+    const adapter = require('../lib/agentRuntimeAdapters').createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: async route => { reads.push(route.reason); return { text: 'Read result.' }; },
+      runConversation: async () => { modelCalls++; throw new Error('Unexpected model call'); },
+    });
+    const service = createAgentFabric({ env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+      readConversation: async () => ({ mode: 'agent' }), readEnabledWidgets: () => enabled,
+      persistNativeAnswers: async () => {}, adapters: new Map([['openclaw', adapter]]) });
+    service.setDispatcher({ enqueue: async () => {}, cancel: async () => false });
+    for (const [objective, widgetId, reason, surface] of [
+      ['Show the weather', 'weather', 'weather'], ['Open mijn agenda widget', 'calendar', 'calendar-read'],
+      ['Laat de lampen zien', 'lights', 'household-state', 'voice'],
+      ['Open my to do widget', 'microsoft-todo', 'todo-read', 'voice'],
+    ]) {
+      const turnId = crypto.randomUUID();
+      const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', surface: surface || 'text', objective, conversationId: crypto.randomUUID(), turnId }, 'alice');
+      assert.equal(created.ok, true, objective);
+      await service.executeTask(created.task.id);
+      const task = await service.readTask(created.task.id, 'alice');
+      assert.equal(task.result_summary, 'Read result.');
+      const event = repository.events.find(item => item.task_id === task.id && item.event_type === 'task.presentation_requested');
+      assert.ok(event, `${objective}: ${JSON.stringify(repository.events.filter(item => item.task_id === task.id))}`);
+      assert.equal(event.metadata.presentation.widgetId, widgetId);
+      assert.equal(event.metadata.presentation.requestId, turnId);
+      assert.equal(event.metadata.presentation.taskId, task.id);
+      assert.equal(event.metadata.presentation.runId, task.repository_context.nativeAgent.runId);
+      assert.equal(reads.at(-1), reason);
+    }
+    enabled = [];
+    const created = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+      experience: 'chat', objective: 'Show the weather', conversationId: crypto.randomUUID(),
+      turnId: crypto.randomUUID() }, 'alice');
+    await service.executeTask(created.task.id);
+    const task = await service.readTask(created.task.id, 'alice');
+    assert.equal(task.result_summary, 'Read result.');
+    assert.ok(repository.events.some(event => event.task_id === task.id && event.event_type === 'task.presentation_unavailable'));
+    assert.ok(!repository.events.some(event => event.task_id === task.id && event.event_type === 'task.presentation_requested'));
+    enabled = ['weather'];
+    const question = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+      experience: 'chat', surface: 'voice', objective: "What's the weather?",
+      conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() }, 'alice');
+    await service.executeTask(question.task.id);
+    assert.ok(!repository.events.some(event => event.task_id === question.task.id
+      && event.event_type.startsWith('task.presentation_')));
+    assert.equal(modelCalls, 0);
+  });
+
   await check('Keeper recall template persists as local evidence without a native submission', async () => {
     const repository = memoryRepository();
     const persistedAnswers = [];
