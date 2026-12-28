@@ -23,6 +23,15 @@ Short on purpose. Reference material lives in `docs/`.
     - Owner button: owner tap, receipt bound to action + target, single use. No turn-race or language-race proofs.
     - Reports: pass / fail / not run, one-line reason. No caveat paragraphs.
 
+## Owner decisions 28-12-2026 (binding)
+11. **Read verification and owner-gate tests:**
+    - The session performs all read verification: lights against HA `/api/states`, calendar/day summary/mail/To Do against direct Graph reads, and weather `Source` in the rendered DOM. Never hand read checks to the owner; fix the baseline read.
+    - For these two owner-gate tests only, the session may act as owner in Edge using the signed-in Athena session:
+      - Calendar: open the review for "FROST TEST - delete me" on Haverkort - Family Calendar; confirm title, time, no attendees, and no recurrence; approve; verify the event through Graph; delete it and verify deletion.
+      - Calls: open the review for a test call to `***049`; confirm the target; approve; verify call initiation in logs; end the call.
+      - Record receipts and timings for both tests.
+    - This exception does not relax the gate for any other target, event, or message. Production use still requires Joris's own tap.
+
 ## Authorisation
 - **GO (log one line):** code, PRs, merge on green, releases, installs, operator replacement, config/allowlists, Workshop mode, restarts, rollbacks, bookkeeping deletes, read-only calls and self-tests, smoke tests.
 - **GO WITH CHECKPOINT:** durable-data migrations/restores; the stock pre-install checkpoint counts.
