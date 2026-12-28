@@ -4996,7 +4996,9 @@ async function httpTurnFixture(options = {}) {
       const result = await createOpenClawRuntimeAdapter({
         ...options,
         runConversation: input => {
-          input.onLifecycleEvent({ type: 'runtime.answer_delta', text });
+          input.onLifecycleEvent({ type: 'runtime.answer_delta', purpose: 'interactive_chat',
+            callerComponent: 'openclawConversation', correlationId: input.reservedRunId,
+            runtimeRunId: input.reservedRunId, sequence: 1, text, replace: true });
           return Promise.resolve({ ok: true, text, nativeSubmission: { state: 'terminal' } });
         },
       }).startNativeTurn(taskFor('What is the project status?'), {
@@ -5006,6 +5008,38 @@ async function httpTurnFixture(options = {}) {
       assert.equal(result.text, text);
       assert.equal(result.responseLanguageValidation, 'match');
       assert.equal(events.at(-1).text, text);
+    }
+    for (const finalText of ['The project is progressing well.', 'The project is progressing well. '.repeat(140)]) {
+      const events = [];
+      const result = await createOpenClawRuntimeAdapter({
+        ...options,
+        runConversation: input => {
+          const event = { type: 'runtime.answer_delta', purpose: 'interactive_chat',
+            callerComponent: 'openclawConversation', correlationId: input.reservedRunId,
+            runtimeRunId: input.reservedRunId, sequence: 1, replace: true, observedModelDelta: true };
+          input.onLifecycleEvent({ ...event, text: "I'm working on it. " });
+          input.onLifecycleEvent({ ...event, sequence: 2, text: "I'm working on it. " + finalText });
+          return Promise.resolve({ ok: true, text: finalText, nativeSubmission: { state: 'terminal' } });
+        },
+      }).startNativeTurn(taskFor('How is the project going?'), { onLifecycleEvent: event => events.push(event) });
+      assert.equal(result.text, finalText);
+      const answerEvents = events.filter(event => !event.holding);
+      assert.deepEqual(answerEvents.map(event => event.text), finalText.length <= 4096 ? [finalText] : []);
+      if (answerEvents.length) assert.equal(answerEvents[0].observedModelDelta, true);
+    }
+    {
+      const events = [];
+      await createOpenClawRuntimeAdapter({
+        ...options,
+        runConversation: input => {
+          input.onLifecycleEvent({ type: 'runtime.answer_delta', purpose: 'interactive_chat',
+            callerComponent: 'openclawConversation', correlationId: crypto.randomUUID(),
+            runtimeRunId: input.reservedRunId, sequence: 1, text: 'Wrong run.', replace: true });
+          return Promise.resolve({ ok: true, text: 'The answer is ready.' });
+        },
+      }).startNativeTurn(taskFor('How is the project going?'), { onLifecycleEvent: event => events.push(event) });
+      assert.equal(events.filter(event => !event.holding).length, 0,
+        'a foreign draft cannot create an authorized answer event');
     }
     const mixed = await createOpenClawRuntimeAdapter({
       ...options,
