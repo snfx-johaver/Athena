@@ -170,4 +170,13 @@ function allowDestination(number, config) {
     fail('destination-not-approved', 'This destination is blocked by the operator.', 403);
   }
 }
-module.exports = { E164, UUID, POLICY, APPROVALS, requestSchema, validateRequest, toBrief, allowDestination, fail };
+function ownerTestNumber(config) {
+  const values = config.ownerTestNumbers;
+  if (!Array.isArray(values) || values.length !== 1) return null;
+  const number = values[0];
+  if (!E164.test(number) || !number.endsWith('049') || !(config.allowedNumbers || []).includes(number)
+      || (config.blockedPrefixes || []).some(prefix => typeof prefix === 'string' && number.startsWith(prefix))) return null;
+  return number;
+}
+module.exports = { E164, UUID, POLICY, APPROVALS, requestSchema, validateRequest, toBrief, allowDestination,
+  ownerTestNumber, fail };

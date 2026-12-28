@@ -19,6 +19,7 @@ const request = { objective: 'Ask about availability', destinationName: 'Synthet
 function engineFixture(options = {}) {
   const rows = new Map(), versions = new Map(), effects = [];
   const activeIdentity = options.identity || identity;
+  const historySessions = new Set([activeIdentity.sessionId, ...(options.historySessionIds || [])]);
   let version = 0, state = 'active';
   const store = {
     async registerIfAbsent(key, value) { if (rows.has(key)) return false; rows.set(key, structuredClone(value)); versions.set(key, ++version); return true; },
@@ -35,8 +36,9 @@ function engineFixture(options = {}) {
   const engine = createCallEngine({ store, historyAgentId: activeIdentity.agentId,
     effects: options.ledger, readProviderEvidence: options.readProviderEvidence,
     assertHistoryCurrent: options.assertHistoryCurrent,
-    authorizeHistory: async row => { if (row.sessionId !== activeIdentity.sessionId) throw new Error('call-session-retired'); },
-    config: { allowedNumbers: [request.telephoneNumber], retentionDays: 7, maxCallsPerHour: 1 },
+    authorizeHistory: async row => { if (!historySessions.has(row.sessionId)) throw new Error('call-session-retired'); },
+    config: { allowedNumbers: [request.telephoneNumber, ...(options.ownerTestNumbers || [])],
+      ownerTestNumbers: options.ownerTestNumbers || [], retentionDays: 7, maxCallsPerHour: 1 },
     readiness: async () => ({ ready: true }), summarize: async () => { throw new Error('No synthetic report'); },
     rpc: async (method, input) => {
       effects.push(method);
@@ -143,6 +145,28 @@ test('configured NEXUS agent retains Calls history in the administrator Calls wi
   assert.equal(projected.body.calls[0].origin.agentId, 'nexus');
   assert.equal(projected.body.calls[0].origin.sessionKey, nexus.sessionKey);
   assert.deepEqual(f.effects, [], 'Showing NEXUS call history does not start or poll a provider call');
+});
+test('administrator retained Calls history masks owner-test targets in list and detail responses', async () => {
+  const nexus = { agentId: 'nexus', sessionKey: 'agent:nexus:dashboard-fixture', sessionId: randomUUID() };
+  const frost = { agentId: 'frost', sessionKey: 'agent:frost:owner-widget', sessionId: randomUUID() };
+  const target = '+15555555049';
+  const f = engineFixture({ identity: nexus, ownerTestNumbers: [target], historySessionIds: [frost.sessionId] });
+  const brief = await f.engine.prepareOwnerTest(frost);
+  const router = createCommunicationCallsHistoryRouter({ enabled: () => true,
+    connect: async () => ({ methods: ['snfx.calls.history'],
+      async request(_method, input) {
+        const { operation, ...query } = input;
+        return operation === 'list' ? f.engine.retainedHistory(query)
+          : f.engine.retainedDetail(input.id);
+      }, async stop() {} }) });
+  const listed = await routeRequest(router, { operation: 'list', limit: 10 });
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.calls[0].request.telephoneNumber, '***049');
+  assert.doesNotMatch(JSON.stringify(listed.body), /\+15555555049/);
+  const detail = await routeRequest(router, { operation: 'detail', id: brief.id });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.call.request.telephoneNumber, '***049');
+  assert.doesNotMatch(JSON.stringify(detail.body), /\+15555555049/);
 });
 test('NEXUS administrator can read Frost and legacy origins without acquiring their action or removal authority', async () => {
   const nexus = { agentId: 'nexus', sessionKey: 'agent:nexus:dashboard-fixture', sessionId: randomUUID() };
@@ -713,7 +737,8 @@ test('Messaging conversation changes reject late history/draft projections from 
 });
 const settingsFixture = (overrides = {}) => ({ revision: 'fixture-revision', configured: true,
   signalRead: true, whatsappRead: false, signalSend: true, whatsappSend: false, personalChats: false,
-  callerCount: 1, signalSourceCount: 1, signalRecipientCount: 1, draftCount: 0, attemptCount: 0, ...overrides });
+  callerCount: 1, signalSourceCount: 1, signalRecipientCount: 1, workerRootCount: 0,
+  draftCount: 0, attemptCount: 0, ...overrides });
 test('Messaging loads genuine configuration without a conversation and rebinds when an active page gains one', async () => {
   const dom = domFixture(), requests = [];
   let id = '';

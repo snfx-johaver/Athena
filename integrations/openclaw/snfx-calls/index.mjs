@@ -21,7 +21,7 @@ export default definePluginEntry({
   id: 'snfx-calls', name: 'Frost Calls',
   description: 'Authenticated Frost call briefs and projections over the stock Voice Call plugin.',
   register(api) {
-    const config = { allowedNumbers: [], allowedPrefixes: [], blockedPrefixes: [],
+    const config = { allowedNumbers: [], allowedPrefixes: [], blockedPrefixes: [], ownerTestNumbers: [],
       maxCallsPerHour: 5, retentionDays: 7, ...api.pluginConfig };
     const consults = new Map();
     const cfg = () => api.runtime.config.current();
@@ -65,10 +65,13 @@ export default definePluginEntry({
       check('session', voice.sessionScope === 'per-call', 'Use isolated per-call sessions.');
       check('consult', voice.realtime?.toolPolicy === 'owner' && voice.realtime?.consultPolicy === 'substantive',
         'Enable substantive consults with the owning agent tool policy.');
-      check('reports', voice.reports?.enabled === true && voice.reports?.includeTranscript === true
-        && voice.live?.transcript === true, 'Enable stock reports and live transcript delivery.');
-      check('report-generation', voice.agentId !== 'nexus',
-        'NEXUS calling is held until report delivery can be bound to the original requester session generation.');
+      const ownerTestNumber = requests.ownerTestNumber(config);
+      check('reports', voice.agentId === 'nexus' || voice.reports?.enabled === true && voice.reports?.includeTranscript === true
+        && voice.live?.transcript === true, voice.agentId === 'nexus'
+        ? 'NEXUS test-call reports are not run; the Calls history records that status.'
+        : 'Enable stock reports and live transcript delivery.');
+      check('report-generation', voice.agentId !== 'nexus' || Boolean(ownerTestNumber),
+        'Configure one private owner-test number ending in 049 and include it in the exact allowed-number list.');
       check('outbound', voice.outbound?.defaultMode === 'conversation', 'Use outbound conversation mode.');
       check('inbound', voice.inboundPolicy === 'allowlist', 'Use an inbound allowlist; leave it empty unless callbacks are authorized.');
       check('recording', voice.twilio?.record !== true, 'Raw audio recording must remain disabled for this integration.');
@@ -101,6 +104,7 @@ export default definePluginEntry({
         } catch { check('runtime', false, 'The stock Voice Call service is unavailable. Run openclaw voicecall setup.'); }
       }
       return { source: 'frost-calls', ready: checks.every(row => row.ok), checks,
+        ownerTestTarget: ownerTestNumber ? '***049' : null,
         outboundNumber: requests.E164.test(from) ? `${from.slice(0, 3)}${'*'.repeat(from.length - 5)}${from.slice(-2)}` : null,
         capabilities: { steer: true, transcript: true, mute: false, monitor: false },
         note: 'Configuration and runtime checks do not verify carrier reachability. Complete the documented dry run and explicitly authorized smoke call.' };
@@ -290,11 +294,8 @@ export default definePluginEntry({
         assertCurrent();
         if (!params || Object.keys(params).some(key => !['identity', 'operation', 'request', 'id', 'revision', 'message',
           'carrierVerifiedEnded', 'records', 'confirmLocalRemoval', 'approvalClaim'].includes(key))
-            || !['prepare', 'start', 'snapshot', 'detail', 'end', 'steer', 'reconcile', 'remove-local'].includes(params.operation)) {
+            || !['prepare', 'prepare-owner-test', 'start', 'snapshot', 'detail', 'end', 'steer', 'reconcile', 'remove-local'].includes(params.operation)) {
           requests.fail('invalid-call-operation', 'Choose a supported call operation.');
-        }
-        if (params.operation === 'start' && voiceConfig().agentId === 'nexus') {
-          requests.fail('call-report-binding-unavailable', 'NEXUS calls are held until exact requester-generation delivery is supported.', 409);
         }
         if (params.operation === 'start' && (!params.approvalClaim || typeof params.approvalClaim !== 'object'
             || Array.isArray(params.approvalClaim) || params.approvalClaim.origin?.kind !== 'calls-widget')) {
@@ -307,6 +308,7 @@ export default definePluginEntry({
         if (operation === 'reconcile' && params.carrierVerifiedEnded !== true) requests.fail('carrier-verification-required', 'Verify in Twilio that no carrier call remains.');
         if (operation === 'remove-local' && params.confirmLocalRemoval !== true) requests.fail('call-removal-confirmation-required', 'Confirm removal of these local Athena records only.');
         const result = operation === 'remove-local' ? await engine.removeLocal(params.records, identity)
+          : operation === 'prepare-owner-test' ? await engine.prepareOwnerTest(identity)
           : operation === 'prepare' ? await engine.prepare(params.request, identity)
           : operation === 'start' ? await engine.start(params.id, params.revision, identity, params.approvalClaim)
             : operation === 'end' ? await engine.end(params.id, identity)
@@ -356,7 +358,11 @@ export default definePluginEntry({
         const engine = createEngine(call, assertCurrent);
         const result = input.operation === 'prepare' ? await engine.prepare(input.request, identity)
           : await engine.snapshot(identity);
-        const receipt = { source: 'frost-calls', ...result };
+        const redact = call => call?.ownerTest === true
+          ? { ...call, request: { ...call.request, telephoneNumber: '***049' } } : call;
+        const projected = input.operation === 'snapshot'
+          ? { ...result, calls: result.calls.map(redact) } : redact(result);
+        const receipt = { source: 'frost-calls', ...projected };
         return { structuredContent: receipt, content: [{ type: 'text', text: JSON.stringify(receipt) }] };
       },
     });

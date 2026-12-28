@@ -53,6 +53,7 @@
           "allowedNumbers": [],
           "allowedPrefixes": [],
           "blockedPrefixes": [],
+          "ownerTestNumbers": [],
           "maxCallsPerHour": 5,
           "retentionDays": 7
         }

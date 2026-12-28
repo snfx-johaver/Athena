@@ -5,7 +5,7 @@ import { readSessionTranscriptCatalogPage } from 'openclaw/plugin-sdk/session-tr
 import { getRuntimeConfig } from 'openclaw/plugin-sdk/runtime-config-snapshot';
 import { normalizeChannelId } from 'openclaw/plugin-sdk/channel-targets';
 import { withFileLock } from 'openclaw/plugin-sdk/file-lock';
-import { assertCaller, createAccessStore, fail, personalCaller, sameBinding } from './access.mjs';
+import { assertCaller, createAccessStore, fail, personal, personalCaller, sameBinding } from './access.mjs';
 import { createSignalReader, HISTORY_SCHEMA, isSignalSource } from './history.mjs';
 import { bindMessagingSendTool, createMessagingSender, createMessagingEffects } from './send-policy.mjs';
 import { createMessagingSources } from './sources.mjs';
@@ -174,6 +174,10 @@ export default definePluginEntry({
               if (!sameBinding(binding, entry) || !isSignalSource(entry, sessionDeliveryChannel, sessionDeliveryOrigin)) {
                 fail('invalid-personal-signal-source');
               }
+            }
+            for (const binding of grant.workerRoots || []) {
+              const entry = getEntry(binding.agentId, binding.sessionKey);
+              if (!sameBinding(binding, entry) || !personal(entry)) fail('invalid-worker-root');
             }
           });
           assertCurrent();

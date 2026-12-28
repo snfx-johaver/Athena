@@ -73,7 +73,7 @@ async function main() {
         if (url.endsWith('/get')) return new Response(JSON.stringify({ source: 'communications-settings',
           revision: 'fixture-revision', configured: true, signalRead: true, whatsappRead: false,
           signalSend: false, whatsappSend: false, callerCount: 1, signalSourceCount: 1,
-          signalRecipientCount: 0, draftCount: 0 }));
+          signalRecipientCount: 0, workerRootCount: 0, draftCount: 0 }));
         return new Response(JSON.stringify({ message: 'Fixture stale grant' }), { status: 409 });
       },
     });

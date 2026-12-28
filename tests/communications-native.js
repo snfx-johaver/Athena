@@ -1183,16 +1183,21 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
 test('NEXUS messaging consumes its exact approval receipt before source dispatch and never retries unknown delivery', async () => {
   const { bindNexusMessageTool, createNexusMessageSender } = await load('nexus-send.mjs');
   const rootKey = 'agent:frost:owner-chat', childKey = 'agent:nexus:fixture-child';
-  const rootEntry = { sessionId: '00000000-0000-4000-8000-000000000031' };
-  const childEntry = { sessionId: '00000000-0000-4000-8000-000000000032', parentSessionKey: rootKey };
+  const rootEntry = { sessionId: '00000000-0000-4000-8000-000000000031',
+    lifecycleRevision: 'root-generation', chatType: 'direct' };
+  const childEntry = { sessionId: '00000000-0000-4000-8000-000000000032',
+    lifecycleRevision: 'child-generation', parentSessionKey: rootKey };
   const getEntry = (agentId, key) => key === childKey && agentId === 'nexus' ? childEntry
     : key === rootKey && agentId === 'frost' ? rootEntry : undefined;
   const context = { agentId: 'nexus', sessionKey: childKey, sessionId: childEntry.sessionId,
     assertInvocationCurrent() {} };
   const grant = { agentId: 'nexus', signalSend: true, whatsappSend: true,
-    signalRecipients: ['+15555550123'] };
-  const store = { read: () => ({ revision: 'grant-v1', grant }) };
-  const calls = [], id = '00000000-0000-4000-8000-000000000033';
+    signalRecipients: ['+15555550123'], workerRoots: [{ agentId: 'frost', sessionKey: rootKey,
+      sessionId: rootEntry.sessionId, lifecycleRevision: rootEntry.lifecycleRevision }] };
+  let currentGrant = grant;
+  const store = { read: () => ({ revision: 'grant-v1', grant: currentGrant }) };
+  const calls = [];
+  let id = '00000000-0000-4000-8000-000000000033', replaceRootAtClaim = false;
   let effect;
   const effects = {
     async get(key) { calls.push('effect-read'); return effect?.idempotency_key === key ? effect : null; },
@@ -1222,6 +1227,7 @@ test('NEXUS messaging consumes its exact approval receipt before source dispatch
     async claim(input) {
       calls.push('claim');
       assert.equal(input.origin, canonicalOrigin);
+      if (replaceRootAtClaim) rootEntry.lifecycleRevision = 'root-replaced';
       const argsHash = (await load('access.mjs')).effectHash(input.action);
       effect = { action_id: id, idempotency_key: 'b'.repeat(64), tool: 'messaging.send',
         state: 'attempting', args_hash: argsHash };
@@ -1245,6 +1251,20 @@ test('NEXUS messaging consumes its exact approval receipt before source dispatch
   const sender = createNexusMessageSender({ store, effects, approvals, sources, getEntry,
     waitMs: 100, pollMs: 1 });
   const input = { channel: 'signal', recipient: '+15555550123', message: 'Fixture message' };
+  currentGrant = { ...grant, workerRoots: [] };
+  await assert.rejects(sender.send({ ...context, runId: '00000000-0000-4000-8000-000000000035',
+    toolCallId: 'native-tool-call' }, input), { code: 'nexus-message-worker-not-authorized' });
+  assert.deepEqual(calls, [], 'An unlisted NEXUS worker cannot stage an owner receipt');
+  currentGrant = grant;
+  replaceRootAtClaim = true;
+  await assert.rejects(sender.send({ ...context, runId: '00000000-0000-4000-8000-000000000035',
+    toolCallId: 'native-tool-call' }, input), { code: 'nexus-message-worker-authority-changed' });
+  assert.equal(calls.includes('dispatch'), false, 'A replaced worker root cannot dispatch after receipt claim');
+  rootEntry.lifecycleRevision = 'root-generation';
+  replaceRootAtClaim = false;
+  calls.length = 0;
+  effect = null;
+  id = '00000000-0000-4000-8000-000000000036';
   const bound = bindNexusMessageTool({ execute: (params, boundContext) => sender.send(boundContext, params) }, context);
   const hookContext = { agentId: context.agentId, sessionKey: context.sessionKey,
     sessionId: context.sessionId, runId: '00000000-0000-4000-8000-000000000035' };

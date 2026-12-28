@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomUUID, createHash } = require('node:crypto');
-const { UUID, validateRequest, toBrief, allowDestination, APPROVALS, fail } = require('./request.cjs');
+const { UUID, validateRequest, toBrief, allowDestination, ownerTestNumber, APPROVALS, fail } = require('./request.cjs');
 const { effectKey, argsHash } = require('./effect-key.cjs');
 const TERMINAL = new Set(['completed', 'hangup-user', 'hangup-bot', 'timeout', 'error', 'failed', 'no-answer', 'busy', 'voicemail']);
 const STATES = new Set(['initiated', 'ringing', 'answered', 'active', 'speaking', 'listening', ...TERMINAL]);
@@ -9,6 +9,7 @@ const hash = value => createHash('sha256').update(JSON.stringify(value)).digest(
 const HISTORY_SCOPE = 'configured-agent-retained-local';
 const PROVIDER_HISTORY = Object.freeze({ available: false, providerWide: false,
   reason: 'Provider-wide Twilio logs are unavailable through the qualified official Voice Call interface. These are local Athena records only; use the Twilio console for carrier-wide reports.' });
+const NEXUS_REPORT_NOT_RUN = 'NEXUS owner-test report not run: requester delivery is suppressed to avoid mutable session routing.';
 function transcriptLines(messages, callId) {
   const full = messages.findLast(text => text.startsWith(`Voice call ${callId}\n`) && text.includes('\nTranscript:\n'));
   return full ? full.split('\nTranscript:\n')[1].split('\n').filter(line => /^(Assistant|Callee): /.test(line))
@@ -111,13 +112,30 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       fail('call-review-conflict', 'The manually resolved call lock could not be released.', 409);
     }
   }
-  async function prepare(input, identity) {
+  async function prepare(input, identity, { ownerTest = false } = {}) {
     const request = validateRequest(input);
     allowDestination(request.telephoneNumber, config);
+    if (ownerTest && (historyAgentId !== 'nexus' || ownerTestNumber(config) !== request.telephoneNumber)) {
+      fail('owner-test-target-unavailable', 'The configured owner-test target is unavailable.', 409);
+    }
     const id = randomUUID();
-    const row = { id, ...identity, request, revision: hash(request), createdAt: now(), phase: 'prepared' };
+    const row = { id, ...identity, request, revision: hash(request), createdAt: now(), phase: 'prepared',
+      ...(ownerTest ? { ownerTest: true, reportStatus: 'not-run', reportReason: NEXUS_REPORT_NOT_RUN } : {}) };
     if (!await store.registerIfAbsent(id, row, { ttlMs })) fail('call-review-conflict', 'Call preparation conflicted.', 409);
     return view(row);
+  }
+  async function prepareOwnerTest(identity) {
+    const telephoneNumber = ownerTestNumber(config);
+    if (historyAgentId !== 'nexus' || identity?.agentId !== 'frost' || !telephoneNumber) {
+      fail('owner-test-target-unavailable', 'The configured NEXUS owner-test target is unavailable for this conversation.', 409);
+    }
+    return prepare({
+      objective: 'Verify the owner-approved NEXUS call lane; end after the connection check.',
+      destinationName: 'Owner test number',
+      telephoneNumber,
+      category: 'other',
+      openingMessage: 'Hello, I am Frost, an AI assistant. This is a brief owner-approved test call to verify the phone connection; please acknowledge and the owner will end the call.',
+    }, identity, { ownerTest: true });
   }
   function view(row, call, report = row.report) {
     const terminal = call && TERMINAL.has(call.state);
@@ -129,7 +147,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       durationSeconds: call && (!terminal || Number.isFinite(call.endedAt))
         ? Math.max(0, Math.floor(((call.endedAt || now()) - call.startedAt) / 1000)) : null,
       terminal: Boolean(terminal), report: report || null,
-      reportStatus: row.reportStatus || 'pending', cancelledByUser: row.cancelledByUser === true, ledger: null };
+      reportStatus: row.reportStatus || 'pending', reportReason: row.reportReason || null,
+      ownerTest: row.ownerTest === true, cancelledByUser: row.cancelledByUser === true, ledger: null };
   }
   async function withLedger(row, receipt) {
     const key = row.effectIdempotencyKey;
@@ -172,6 +191,10 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     let row = observation.value;
     if (row.revision !== revision) fail('call-review-conflict', 'The reviewed brief changed. Refresh before starting.', 409);
     if (row.phase !== 'prepared') return snapshotOne(row, identity);
+    if (historyAgentId === 'nexus'
+        && (!row.ownerTest || ownerTestNumber(config) !== row.request.telephoneNumber)) {
+      fail('call-report-binding-unavailable', 'NEXUS calls are restricted to the configured owner-test target until report routing is qualified.', 409);
+    }
     const ready = await readiness();
     if (!ready.ready) fail('calls-not-ready', 'Calling is not ready. Resolve the connection checks first.', 503);
     allowDestination(row.request.telephoneNumber, config);
@@ -250,7 +273,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       await assertCallCurrent(identity);
       result = await rpc('voicecall.initiate', {
         to: row.request.telephoneNumber, mode: 'conversation', message: row.request.openingMessage,
-        brief: toBrief(row.request), sessionKey: dispatched.callSessionKey, requesterSessionKey: identity.sessionKey,
+        brief: toBrief(row.request), sessionKey: dispatched.callSessionKey,
+        ...(row.ownerTest ? {} : { requesterSessionKey: identity.sessionKey }),
       });
     } catch (error) {
       if (effects) await effects.settle(effectKeyValue, 'unknown', {
@@ -335,7 +359,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     let messages = [];
     let complete = true;
-    if (includeTranscript || TERMINAL.has(call.state) && !row.reportStatus) {
+    if (row.reportStatus !== 'not-run' && (includeTranscript || TERMINAL.has(call.state) && !row.reportStatus)) {
       const delivered = await history(row);
       messages = delivered.messages; complete = delivered.complete;
       const reportText = messages.findLast(text => text.startsWith(`Voice call ${row.callId}\n`));
@@ -362,7 +386,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
         fallbackOutcome: row.cancelledByUser ? 'cancelled' : ['error', 'failed'].includes(call.state) ? 'failed'
           : ['no-answer', 'busy', 'voicemail'].includes(call.state) ? 'unavailable' : 'follow-up-needed',
       } : {}),
-      transcriptNotice: 'Final speech arrives in native batches, not word by word. Missing delivery is not silence.' });
+      transcriptNotice: row.reportStatus === 'not-run' ? row.reportReason
+        : 'Final speech arrives in native batches, not word by word. Missing delivery is not silence.' });
   }
   async function snapshot(identity) {
     const rows = (await store.entries()).map(entry => entry.value).filter(row => matches(row, identity) && row.phase !== 'removed')
@@ -437,7 +462,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       ...(row.phase === 'started' && !row.terminalCall ? { state: 'unknown',
         error: 'This retained record has no confirmed terminal state. Open detail for current native status; no redial is authorized.' } : {}),
       transcript: [], transcriptComplete: false,
-      transcriptNotice: 'Retained local metadata only. Open this record for an exact-bound native transcript; missing delivery is not silence.' };
+      transcriptNotice: row.reportStatus === 'not-run' ? row.reportReason
+        : 'Retained local metadata only. Open this record for an exact-bound native transcript; missing delivery is not silence.' };
   }
   async function retainedRow(id, readOnly = true) {
     retainedScope();
@@ -610,7 +636,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     return { source: 'frost-calls-history', operation: 'remove-local', scope,
       ...await redactRecords(records, id => retainedRow(id, false), true) };
   }
-  return { prepare, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, retainedProviderEvidence, removeHistory, detail: async (id, identity) =>
+  return { prepare, prepareOwnerTest, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, retainedProviderEvidence, removeHistory, detail: async (id, identity) =>
     snapshotOne((await owned(id, identity)).value, identity, true) };
 }
 module.exports = { createCallEngine, deliveredMessages, projectReport, TERMINAL, HISTORY_SCOPE };

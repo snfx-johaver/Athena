@@ -1,4 +1,4 @@
-import { effectHash, fail, object, within } from './access.mjs';
+import { effectHash, fail, object, personal, sameBinding, within } from './access.mjs';
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const TOOL = 'messaging.send';
@@ -38,21 +38,26 @@ function validAction(input, grant) {
   return { channel, recipient, message };
 }
 
-function nativeOrigin(context, runId, toolCallId, getEntry) {
+function nativeOrigin(context, runId, toolCallId, getEntry, grant) {
   const child = getEntry(context.agentId, context.sessionKey);
   const parentSessionKey = child?.parentSessionKey;
   const match = /^agent:([a-z0-9_-]{1,80}):/.exec(parentSessionKey || '');
   const root = match && getEntry(match[1], parentSessionKey);
   if (context.agentId !== 'nexus' || !UUID.test(context.sessionId || '') || !UUID.test(child?.sessionId || '')
       || child.sessionId !== context.sessionId || !UUID.test(root?.sessionId || '')
+      || !textField(root?.lifecycleRevision) || !textField(child?.lifecycleRevision)
       || !textField(runId) || !textField(toolCallId) || !textField(parentSessionKey)) {
     fail('nexus-message-origin-unavailable');
   }
+  const rootBinding = grant?.workerRoots?.find(binding => binding.agentId === match[1]
+    && binding.sessionKey === parentSessionKey);
+  if (!rootBinding || !sameBinding(rootBinding, root) || !personal(root)) fail('nexus-message-worker-not-authorized');
   return {
-    root: { agentId: match[1], sessionKey: parentSessionKey, sessionId: root.sessionId },
+    root: { agentId: match[1], sessionKey: parentSessionKey, sessionId: root.sessionId,
+      lifecycleRevision: root.lifecycleRevision },
     child: { agentId: context.agentId, sessionKey: context.sessionKey,
-      sessionId: context.sessionId, runId },
-    toolCallId,
+      sessionId: context.sessionId, lifecycleRevision: child.lifecycleRevision, runId },
+    toolCallId, rootBinding,
   };
 }
 
@@ -133,7 +138,9 @@ export function createNexusMessageSender({ store, effects, approvals, sources, g
         || !UUID.test(context.runId || '') || !textField(context.toolCallId)) fail('nexus-message-invocation-required');
     const initial = store.read();
     const action = validAction(input, initial.grant);
-    const origin = nativeOrigin(context, context.runId, context.toolCallId, getEntry);
+    const origin = nativeOrigin(context, context.runId, context.toolCallId, getEntry, initial.grant);
+    const rootBinding = origin.rootBinding;
+    delete origin.rootBinding;
     const source = sources.describe(action.channel, context, initial.grant);
     const draft = { ...action, sourceHash: source.hash };
     const check = () => {
@@ -144,6 +151,10 @@ export function createNexusMessageSender({ store, effects, approvals, sources, g
           || sources.describe(action.channel, context, state.grant).hash !== source.hash) {
         fail('nexus-message-authority-changed');
       }
+      const child = getEntry('nexus', origin.child.sessionKey);
+      const root = getEntry(origin.root.agentId, origin.root.sessionKey);
+      if (!sameBinding(origin.child, child) || child.parentSessionKey !== origin.root.sessionKey
+          || !sameBinding(rootBinding, root) || !personal(root)) fail('nexus-message-worker-authority-changed');
     };
     await sources.validateDraft?.(source, draft, check);
     check();
