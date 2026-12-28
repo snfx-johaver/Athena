@@ -503,7 +503,7 @@ const weatherSourceCache = createWeatherSourceCache({
 const weatherFastPath = createWeatherFastPath({
   loadForecast: (signal, { waitForRefresh, onWaiting }) => waitForRefresh
     ? weatherSourceCache.readWhenReady(signal, onWaiting) : weatherSourceCache.read(),
-  timeoutMs: 9000, logger,
+  timeoutMs: 5000, logger,
 });
 const readOnlyFastPath = require('./lib/frostReadOnly').createFrostReadOnly({
   accounts: () => communicationAccounts,

@@ -101,6 +101,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   const requests = [];
   const readLogs = [];
   const phraseCalls = [];
+  let weatherReadSignal;
   const account = { id: 'fixture', provider: 'microsoft', capabilities: ['mail', 'calendar', 'todo'] };
   const otherProviderAccounts = [
     { id: 'google-fixture', provider: 'google', capabilities: ['mail', 'calendar'] },
@@ -121,7 +122,10 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
       mapping: { badges: [{ entity: 'light.office', name: 'Office' }] } }),
     settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
     now: () => new Date('2026-09-30T12:00:00Z'),
-    weatherFastPath: async () => ({ text: 'Weather fixture.\nSource: https://open-meteo.com/' }),
+    weatherFastPath: async (_query, options) => {
+      weatherReadSignal = options.signal;
+      return { text: 'Weather fixture.\nSource: https://open-meteo.com/' };
+    },
     phrase: async (value, language, _signal, purpose) => {
       phraseCalls.push({ value, language, purpose });
       if (phraseFailure) throw new Error('fixture phrase failure');
@@ -148,6 +152,8 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
       }
       else if (url.pathname.endsWith('/todo/lists')) payload = { value: [{ id: todoListId }] };
       else if (url.pathname.endsWith(`/todo/lists/${encodeURIComponent(todoListId)}/tasks`)) {
+        assert.equal(url.searchParams.get('$select'), null, 'Graph task reads omit the rejected $select projection');
+        assert.equal(url.searchParams.get('$top'), '100');
         payload = { value: [{ title: 'Fixture', status: 'notStarted' }] };
       }
       else throw new Error('unexpected URL');
@@ -159,7 +165,29 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal((await read('Are the lights on in my office?')).text, 'Office is on.');
   assert.equal((await read('Zijn de lampen aan in mijn kantoor?', 'nl')).text, 'Office staat aan.');
   assert.equal(phraseCalls.length, 0, 'household reads do not invoke model phrasing');
-  assert.equal((await read('Any unread email from today?')).text, 'You have 1 unread email from today in your inbox.');
+  const timeoutDurations = [];
+  const originalAbortTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = function timeout(ms) {
+    timeoutDurations.push(ms);
+    return originalAbortTimeout.call(this, ms);
+  };
+  try {
+    assert.equal((await read('Any unread email from today?')).text,
+      'You have 1 unread email from today in your inbox.');
+    assert.ok(timeoutDurations.includes(5000), 'fixed Graph reads receive a five-second request deadline');
+    assert.ok(timeoutDurations.includes(20000), 'the read turn keeps its separate overall deadline');
+    timeoutDurations.length = 0;
+    for (const [prompt, language] of [["What's the weather tomorrow?", 'en'], ['Wat voor weer wordt het morgen?', 'nl']]) {
+      const answer = await read(prompt, language);
+      assert.ok(answer.text.endsWith('Source: https://open-meteo.com/'),
+        `${language} weather source must end the answer`);
+      assert.ok(timeoutDurations.includes(5000), `${language} weather source gets a five-second deadline`);
+      assert.ok(weatherReadSignal instanceof AbortSignal);
+      timeoutDurations.length = 0;
+    }
+  } finally {
+    AbortSignal.timeout = originalAbortTimeout;
+  }
   const calendarAnswer = await read("What's on my calendar today?");
   assert.equal(calendarAnswer.text, 'Today on your calendar: Fixture; Other.');
   assert.ok(calendarAnswer.calendarStages.calendarGetMs > 0);
@@ -177,10 +205,6 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     });
     assert.equal(phraseCalls.at(-1).language, language);
     assert.equal(phraseCalls.at(-1).purpose, 'summary');
-  }
-  for (const [prompt, language] of [["What's the weather tomorrow?", 'en'], ['Wat voor weer wordt het morgen?', 'nl']]) {
-    const answer = await read(prompt, language);
-    assert.ok(answer.text.endsWith('Source: https://open-meteo.com/'), `${language} weather source must end the answer`);
   }
   const beforeUnsupported = requests.length;
   assert.match((await read('What meetings are on my calendar next week?')).text, /calendar.*unavailable/);

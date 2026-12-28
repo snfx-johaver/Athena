@@ -620,12 +620,18 @@ async function main() {
     params: { persona: 'grid', boardId: 'boundary-watch', create_only: true, body_md: 'fixture' } };
   const boardApproval = frostEffectPolicy(createBoard, { ...invocation, agentId: 'frost' }).requireApproval;
   assert.deepEqual(boardApproval.allowedDecisions, ['allow-once', 'deny']);
-  assert.match(boardApproval.description, /Create-only board "grid"\/"boundary-watch"/);
+  assert.match(boardApproval.description, /Board create-only "grid"\/"boundary-watch"/);
   assert.match(boardApproval.description, /SHA-256 [a-f0-9]{64}/);
   assert.notEqual(frostEffectPolicy({ ...createBoard, params: { ...createBoard.params, body_md: 'changed' } },
     { ...invocation, agentId: 'frost' }).requireApproval.description, boardApproval.description);
   assert.equal(frostEffectPolicy(createBoard, { agentId: 'frost' }).block, true);
-  assert.equal(frostEffectPolicy({ ...createBoard, params: { ...createBoard.params, create_only: false } },
+  const upsertBoard = { ...createBoard, params: { ...createBoard.params } };
+  delete upsertBoard.params.create_only;
+  const upsertApproval = frostEffectPolicy(upsertBoard, { ...invocation, agentId: 'frost' }).requireApproval;
+  assert.match(upsertApproval.description, /Board upsert "grid"\/"boundary-watch"/);
+  assert.notEqual(upsertApproval.description, boardApproval.description,
+    'the complete create-only/upsert input remains bound to its approval');
+  assert.equal(frostEffectPolicy({ ...upsertBoard, params: { ...upsertBoard.params, validate_only: true } },
     { ...invocation, agentId: 'frost' }), undefined);
   const dependencyStageArg = process.argv.indexOf('--hearth-dependency-stage');
   if (dependencyStageArg !== -1) {

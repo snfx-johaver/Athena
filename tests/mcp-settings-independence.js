@@ -217,6 +217,8 @@ ok(resolveTimeoutMs({}) === Number(defaults.mcpTimeoutMs),
 ok(resolveTimeoutMs({ mcpTimeoutMs: '' }) > 0, 'an empty timeout resolves to the default');
 ok(resolveTimeoutMs({ mcpTimeoutMs: 'abc' }) > 0, 'a non-numeric timeout resolves to the default');
 ok(resolveTimeoutMs({ mcpTimeoutMs: '999999' }) === MAX_TIMEOUT_MS, 'an oversized timeout is clamped');
+ok(resolveTimeoutMs({ mcpTimeoutMs: '45000' }) === 45000,
+  'an explicit 45-second MCP timeout remains unchanged');
 ok(applyMcpSettings({}, { mcpTimeoutMs: '-5' }).mcpTimeoutMs === String(defaults.mcpTimeoutMs),
   'a negative timeout falls back to the default rather than being stored');
 

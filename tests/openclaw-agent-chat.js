@@ -1600,39 +1600,35 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(result.timings.totalMs, 53200, 'a valid49s-class model turn is not capped globally at30s');
   });
 
-  await check('tool and synthesis deadlines start from actual progress, stop the run once and clear timers', async () => {
-    for (const stage of ['tool', 'synthesis']) {
-      const timers = new Map();
-      let sequence = 0;
-      const scenario = {
-        waitPromise: new Promise(() => {}),
-        agentEvents: stage === 'tool'
-          ? [{ stream: 'tool', data: { phase: 'start', name: 'network__readiness', toolCallId: 'one' } }]
-          : [{ stream: 'assistant', data: {} }, { stream: 'assistant', data: {} }],
-      };
-      const pending = runOpenclawAgentTurn(optionsFor(scenario, {
-        schedule(fn, delay) { timers.set(++sequence, { fn, delay }); return sequence; },
-        cancelSchedule(id) { timers.delete(id); },
-      }));
-      await new Promise(resolve => setImmediate(resolve));
-      assert.strictEqual(timers.size, 1, 'repeated synthesis progress cannot extend its deadline');
-      const timer = [...timers.values()][0];
-      assert.strictEqual(timer.delay, 30000);
-      timer.fn();
-      const result = await pending;
-      assert.strictEqual(result.code, `${stage}_timeout`);
-      assert.strictEqual(result.stage, stage, 'timeout diagnostics retain the actual stage');
-      assert.ok(scenario.sessionAbortParams);
-      assert.strictEqual(timers.size, 0);
-      assert.strictEqual(scenario.agentCalls.length, 1);
-    }
-    const timers = [];
+  await check('synthesis deadline starts from actual progress, stops once and clears timers', async () => {
+    const timers = new Map();
+    let sequence = 0;
+    const scenario = {
+      waitPromise: new Promise(() => {}),
+      agentEvents: [{ stream: 'assistant', data: {} }, { stream: 'assistant', data: {} }],
+    };
+    const pending = runOpenclawAgentTurn(optionsFor(scenario, {
+      schedule(fn, delay) { timers.set(++sequence, { fn, delay }); return sequence; },
+      cancelSchedule(id) { timers.delete(id); },
+    }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(timers.size, 1, 'repeated synthesis progress cannot extend its deadline');
+    const timer = [...timers.values()][0];
+    assert.strictEqual(timer.delay, 30000);
+    timer.fn();
+    const result = await pending;
+    assert.strictEqual(result.code, 'synthesis_timeout');
+    assert.strictEqual(result.stage, 'synthesis');
+    assert.ok(scenario.sessionAbortParams);
+    assert.strictEqual(timers.size, 0);
+    assert.strictEqual(scenario.agentCalls.length, 1);
+    const noToolsTimers = [];
     const noTools = {};
-    await runOpenclawAgentTurn(optionsFor(noTools, { schedule(fn) { timers.push(fn); } }));
-    assert.strictEqual(timers.length, 0, 'queued/model time is not charged to the tool deadline');
+    await runOpenclawAgentTurn(optionsFor(noTools, { schedule(fn) { noToolsTimers.push(fn); } }));
+    assert.strictEqual(noToolsTimers.length, 0, 'queued/model time is not charged to a phase deadline');
   });
 
-  await check('approval waits suspend the tool deadline without resetting its remaining budget, and denial/expiry stay explicit', async () => {
+  await check('approval waits do not create a whole-run tool deadline, and denial/expiry stay explicit', async () => {
     for (const decision of ['approve', 'deny', 'expire']) {
       let resolveWait;
       const timers = new Map();
@@ -1657,7 +1653,7 @@ async function httpTurnFixture(options = {}) {
           request: { command: 'bounded operation', sessionKey: params.sessionKey, runId: params.idempotencyKey },
         },
       });
-      assert.strictEqual(timers.size, 1, 'only approval expiry remains while waiting for the human');
+      assert.strictEqual(timers.size, 1, 'only approval expiry is scheduled while waiting for the human');
       assert.strictEqual([...timers.values()][0].delay, 90000);
       scenario.clock = 45000;
       if (decision === 'expire') {
@@ -1670,9 +1666,7 @@ async function httpTurnFixture(options = {}) {
         });
       }
       if (decision === 'approve') {
-        assert.strictEqual(timers.size, 1);
-        assert.strictEqual([...timers.values()][0].delay, 25000,
-          '>30s human wait is not tool execution, and approval does not reset spent execution time');
+        assert.strictEqual(timers.size, 0, 'approval resolution does not arm a whole-run tool watchdog');
         scenario.clock = 45500;
         client.options.onEvent({
           event: 'agent', payload: {
@@ -1680,6 +1674,8 @@ async function httpTurnFixture(options = {}) {
             data: { phase: 'result', name: 'network__readiness', toolCallId: 'waiting' },
           },
         });
+        assert.strictEqual(timers.size, 1, 'result synthesis still receives its bounded phase deadline');
+        assert.strictEqual([...timers.values()][0].delay, 30000);
         resolveWait({ status: 'ok' });
       }
       const result = await pending;
@@ -3839,44 +3835,93 @@ async function httpTurnFixture(options = {}) {
     assert.match(result.summary, /requires owner approval/i);
   });
 
-  await check('stalled tool timeout preserves tool stage and sanitized progress', async () => {
+  await check('a timed-out tool can be synthesized without the whole-run tool watchdog', async () => {
     const lifecycle = [];
+    let resolveWait;
     const scenario = {
-      agentEvents: [{
-        stream: 'tool',
-        data: {
-          phase: 'start',
-          toolName: 'public.web',
-          args: { query: 'PRIVATE CONTENT MUST NOT LEAK' },
-        },
-      }],
-      terminal: {
-        status: 'timeout',
-        timeoutPhase: 'tool_execution',
-        providerStarted: true,
-      },
+      clock: 0,
+      waitPromise: new Promise(resolve => { resolveWait = resolve; }),
+      agentEvents: [],
     };
-    const result = await runOpenclawAgentTurn({
+    scenario.afterMessages = () => [{
+      role: 'assistant',
+      content: 'public.web timed out; its result is unavailable.',
+      __openclaw: { runId: scenario.agentParams.idempotencyKey, seq: 3 },
+    }];
+    const activeTimers = new Map();
+    const scheduledDelays = [];
+    let timerId = 0;
+    const pending = runOpenclawAgentTurn({
       env: {
         OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
         OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
         OPENCLAW_AGENT_TIMEOUT_MS: '120000',
       },
-      timeoutMs: 45000,
+      timeoutMs: 90000,
+      now: () => scenario.clock,
+      schedule: (callback, delay) => {
+        const id = ++timerId;
+        scheduledDelays.push(delay);
+        activeTimers.set(id, { callback, delay });
+        return id;
+      },
+      cancelSchedule: id => activeTimers.delete(id),
       messages: [{ role: 'user', content: 'Research a public protocol version.' }],
       sessionId: 'tool-timeout',
       clientPackages: fakePackages(scenario),
       deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-tool-timeout-'))),
       onLifecycleEvent(event) { lifecycle.push(event); },
     });
-    assert.strictEqual(result.code, 'tool_timeout');
-    assert.strictEqual(result.stage, 'tool');
-    assert.strictEqual(scenario.agentParams.timeout, 45);
-    const wait = scenario.clients[0].calls.find((call) => call.method === 'agent.wait');
-    assert(wait.params.timeoutMs > 0 && wait.params.timeoutMs <= 45000);
-    assert.strictEqual(lifecycle.some((event) =>
-      event.stage === 'tool' && event.tool === 'public.web'), true);
+    await new Promise(resolve => setImmediate(resolve));
+    const client = scenario.clients[0];
+    const params = scenario.agentParams;
+    client.options.onEvent({ event: 'agent', payload: {
+      runId: params.idempotencyKey, sessionKey: params.sessionKey, seq: 1, stream: 'tool',
+      data: { phase: 'start', toolName: 'public.web', toolCallId: 'private-tool-call-1',
+        args: { query: 'PRIVATE CONTENT MUST NOT LEAK' } },
+    } });
+    const watchdogDuringTool = [...activeTimers.values()].some(timer => timer.delay === 30000);
+    if (watchdogDuringTool) throw new Error(`tool watchdog unexpectedly active: ${JSON.stringify([...activeTimers.values()])}`);
+    scenario.clock = 45005;
+    client.options.onEvent({ event: 'agent', payload: {
+      runId: params.idempotencyKey, sessionKey: params.sessionKey, seq: 2, stream: 'tool',
+      data: { phase: 'result', toolName: 'public.web', toolCallId: 'private-tool-call-1',
+        status: 'failed', result: { ok: false, code: 'tool_timeout' } },
+    } });
+    const synthesisWatchdog = [...activeTimers.values()].some(timer => timer.delay === 30000);
+    if (!synthesisWatchdog) {
+      throw new Error(`synthesis watchdog missing: ${JSON.stringify({ scheduledDelays, lifecycle })}`);
+    }
+    resolveWait({ runId: params.idempotencyKey, status: 'ok' });
+    const finished = await pending;
+    if (!finished.ok) throw new Error(`unexpected timeout synthesis result: ${JSON.stringify(finished)}`);
+    assert.strictEqual(finished.ok, true, JSON.stringify(finished));
+    assert.match(finished.text, /public\.web timed out/i);
+    assert.strictEqual(finished.timings.toolMs, 45005);
+    assert.strictEqual(scenario.sessionAbortParams, undefined);
+    assert.strictEqual(scheduledDelays.filter(delay => delay === 30000).length, 1);
+    assert.strictEqual(activeTimers.size, 0, 'phase timers are cleared after synthesis');
+    assert.ok(lifecycle.some(event =>
+      event.code === 'tool_timeout' && event.tool === 'public.web'),
+    JSON.stringify(lifecycle));
     assert.doesNotMatch(JSON.stringify(lifecycle), /PRIVATE CONTENT MUST NOT LEAK/);
+
+    const nonTimeoutFailure = await runOpenclawAgentTurn({
+      env: {
+        OPENCLAW_GATEWAY_URL: 'ws://192.0.2.10:10003',
+        OPENCLAW_GATEWAY_PASSWORD: 'fixture-password',
+      },
+      messages: [{ role: 'user', content: 'Use one bounded tool.' }],
+      sessionId: 'ordinary-tool-failure',
+      clientPackages: fakePackages({
+        agentEvents: [{
+          stream: 'tool',
+          data: { phase: 'result', toolName: 'public.web', status: 'failed' },
+        }],
+      }),
+      deviceStore: createDeviceStore(fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-ordinary-tool-failure-'))),
+    });
+    assert.strictEqual(nonTimeoutFailure.code, 'tool_failed');
   });
 
   await check('post-tool terminal failures retain tool and synthesis attribution', async () => {

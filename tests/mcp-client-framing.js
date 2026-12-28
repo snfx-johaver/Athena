@@ -37,6 +37,7 @@
 // Run: node tests/mcp-client-framing.js
 
 const {
+  DEFAULT_TIMEOUT_MS,
   callTool,
   clearCatalogueCache,
   initialize,
@@ -61,6 +62,7 @@ function throws(fn, name) {
 }
 
 console.log('\nMCP framing\n');
+ok(DEFAULT_TIMEOUT_MS === 20000, 'the MCP client default is twenty seconds');
 
 // --- the shape the live hub actually returns ------------------------------
 const LIVE = 'event: message\ndata: {"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},'
