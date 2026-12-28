@@ -420,6 +420,10 @@ browser currency checks, and does not prove that the widget rendered.
 Calendar display requests use the fixed reader's current-day scope. The home
 reader requires a specific mapped area, so a generic lights display request
 can return a named read failure even when presentation was requested.
+Other explicit open requests match catalog IDs and titles and use the same
+bound presentation request without a model or tools. Unknown, ambiguous and
+disabled targets are reported instead of guessing; an accepted request does
+not confirm that the browser rendered it.
 
 Voice uses the same durable task transport, selected native model, approvals and
 cancellation as typed chat. A completed native answer is spoken through the

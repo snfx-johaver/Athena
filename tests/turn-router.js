@@ -196,7 +196,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     ['Open my to do widget', 'Your open tasks: Fixture.'],
   ]) {
     const result = await adapter.startNativeTurn({ objective, repository_context: { nativeAgent: native } },
-      { currentTurnLanguage: 'en' });
+      { currentTurnLanguage: 'en', onLifecycleEvent: event => event.presentation ? { ok: true } : undefined });
     assert.equal(result.text, expected, objective);
   }
   assert.equal(weatherReadQuery, 'weather');
