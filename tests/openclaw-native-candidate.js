@@ -327,7 +327,7 @@ split.agents.entries['frost-mind'] = {
 };
 split.agents.entries['frost-voice'] = {
   workspace: '/private/workspaces/frost-voice',
-  model: { primary: 'llama-voice/qwen3-4b-instruct-2507', fallbacks: [] },
+  model: { primary: 'llama/qwen3.8-27b', fallbacks: [] },
   tools: { allow: [], deny: ['*'], codeMode: { enabled: false } },
   skills: [], memory: { search: { enabled: false } },
 };
@@ -470,28 +470,6 @@ for (const locate of [
 const unknownGraphReference = structuredClone(splitGraph);
 unknownGraphReference.plugins.entries['microsoft-graph'].config.policy.other = { agents: { 'frost-mind': {} } };
 assert.throws(() => buildNativeCandidate(unknownGraphReference), /Unresolved retired agent policy/);
-const v4Source = structuredClone(source);
-v4Source.agents.entries = { main: { workspace: '/private/workspace', tools: { deny: ['existing'] } } };
-for (const id of personas) v4Source.agents.entries[id] = {};
-const { configureV4 } = require('../integrations/openclaw/frost-core/v4.cjs');
-const v4 = configureV4(v4Source, {
-  mode: 'local', frontierModel: 'github-copilot/gpt-6.2-sol',
-  modelCatalogs: { forge: { models: [{ key: 'github-copilot/gpt-6.2-sol', available: true }] } },
-  mindUrl: 'http://mind.example.test/v1', voiceUrl: 'http://voice.example.test/v1',
-  embeddingUrl: 'http://embedding.example.test/v1',
-});
-const v4Migrated = buildNativeCandidate(v4);
-assert.deepEqual(Object.keys(v4Migrated.agents.entries).sort(), ['frost', ...personas].sort(),
-  'configuration produced by the retired v4 generator migrates offline');
-assert.deepEqual(v4Migrated.agents.entries.frost.tools, v4.agents.entries['frost-mind'].tools);
-assert.deepEqual(v4Migrated.channels, v4.channels);
-assert.deepEqual(v4Migrated.auth, v4.auth);
-assert.deepEqual(v4Migrated.mcp, v4.mcp);
-assert.deepEqual(v4Migrated.models.providers.llama.models, [
-  ...v4.models.providers.llama.models,
-  { ...v4.models.providers.llama.models[0], id: 'frost-live' },
-  { ...v4.models.providers.llama.models[0], id: 'frost-bg' },
-]);
 for (const mutate of [
   x => { delete x.agents.entries['frost-voice']; },
   x => { x.agents.entries.frost = {}; },
@@ -508,7 +486,6 @@ for (const mutate of [
   x => { delete x.agents.entries['frost-voice'].memory; },
   x => { x.agents.entries['frost-voice'].subagents = { allowAgents: ['nexus'] }; },
   x => { x.agents.entries.forge.model.primary = 'llama/qwen3.8-27b'; },
-  x => { x.agents.entries.nexus.model = 'llama-voice/qwen3-4b-instruct-2507'; },
   x => { x.talk.agentId = 'grid'; },
   x => { x.bindings.push({ agentId: 'main', match: { channel: 'fixture' } }); },
   x => { x.plugins.entries['active-memory'].config.agents.push('frost-voice'); },

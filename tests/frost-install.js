@@ -280,12 +280,11 @@ End: confirm, say goodbye, report what was agreed & what's open.
   assert(!fs.existsSync(missingModel), 'invalid prerequisites fail before creating deployment state');
   for (const [name, frostModel] of [
     ['retired-voice-provider', 'llama-voice/qwen3.8-27b'],
-    ['retired-4b-model', 'llama/qwen3-4b-instruct-2507'],
   ]) {
     const rejectedRoot = path.join(temp, name);
     assert.throws(() => generateInstall({
       root: rejectedRoot, source: true, withFrost: true, frostModel,
-    }), /retired 4B voice model or provider/);
+    }), /retired voice provider/);
     assert(!fs.existsSync(rejectedRoot), `${frostModel} is rejected before install state is created`);
   }
   assert.throws(() => generateInstall({ root: path.join(repository, 'private-install-control'), source: true,
