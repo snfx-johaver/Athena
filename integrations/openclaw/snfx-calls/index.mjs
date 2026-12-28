@@ -1,12 +1,14 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';
 import { callGatewayTool } from 'openclaw/plugin-sdk/agent-harness-runtime';
+import { getSessionEntry } from 'openclaw/plugin-sdk/session-store-runtime';
 import { resolveConfiguredRealtimeVoiceProviderAsync } from 'openclaw/plugin-sdk/realtime-voice';
 import { isBlockedHostnameOrIp } from 'openclaw/plugin-sdk/ssrf-runtime';
 import requests from './request.cjs';
 import engines from './engine.cjs';
 import effectKeys from './effect-key.cjs';
 import twilioReconciliation from './twilioReconciliation.cjs';
+import { createOwnerApprovalClient } from '../owner-approval.mjs';
 
 export const FROST_EFFECTS_BRIDGE_STATUS = 'runtime-http-postgresql';
 
@@ -108,6 +110,8 @@ export default definePluginEntry({
     };
     const effectsBaseUrl = api.pluginConfig.effectsBaseUrl || process.env.ATHENA_EFFECTS_BASE_URL;
     const effectsBearer = api.pluginConfig.effectsBearer || process.env.ATHENA_CALL_EFFECTS_BEARER;
+    const approvals = createOwnerApprovalClient({ baseUrl: effectsBaseUrl, bearer: effectsBearer,
+      tool: 'twilio.call', getEntry: (agentId, sessionKey) => getSessionEntry({ agentId, sessionKey }) });
     const effects = {
       async request(operation, input) {
         if (!/^https?:\/\//.test(effectsBaseUrl || '') || typeof effectsBearer !== 'string' || !effectsBearer) {
@@ -357,7 +361,7 @@ export default definePluginEntry({
     const callTool = (context, name) => ({
       name, description: name === 'nexus_call'
         ? 'Prepare a call or start one immediately through the configured Twilio and destination permissions when the user explicitly requested it. '
-          + 'No owner approval receipt or worker-root grant is required. Use only supplied/authorized facts; resolve the real business and E.164 number, '
+          + 'Starting requires a one-use owner receipt for this exact Chat/Talk turn and call target. Use only supplied/authorized facts; resolve the real business and E.164 number, '
           + 'ask for missing consequential details and never invent dates or identity. Unknown dial outcomes are never retried automatically. '
           + 'Calls remain visible in the originating conversation and use the stock requester-session report path. ' + requests.POLICY
         : 'Prepare a telephone-call brief for the existing Calls widget, or inspect recent calls. '
@@ -384,8 +388,21 @@ export default definePluginEntry({
         const assertCurrent = () => { signal?.throwIfAborted(); invocation.assertInvocationCurrent(); };
         const call = async (method, params) => {
           assertCurrent();
-          const result = await callGatewayTool(method, { timeoutMs: 60000 }, params,
-            { requireAgentRuntimeIdentity: true, signal });
+          const stage = method === 'voicecall.status' ? 'voice-status'
+            : method === 'chat.history' ? 'session-history' : null;
+          let result;
+          try {
+            result = await callGatewayTool(method, { timeoutMs: 60000 }, params,
+              { requireAgentRuntimeIdentity: true, signal });
+          } catch (error) {
+            if (!stage || signal?.aborted || error?.name === 'AbortError') throw error;
+            const code = ['INVALID_REQUEST', 'UNAVAILABLE', 'UNAUTHORIZED', 'NOT_FOUND'].includes(error?.code)
+              ? error.code : 'OTHER';
+            api.logger.warn(`Frost Calls native read failed: ${stage} ${code}`);
+            throw Object.assign(new Error('Native call operation was not confirmed.'), {
+              code: 'native-call-unconfirmed', status: 502,
+            });
+          }
           assertCurrent();
           return result;
         };
@@ -398,7 +415,9 @@ export default definePluginEntry({
         const result = input.operation === 'prepare' ? await engine.prepare(input.request, identity)
           : input.operation === 'start' ? await (async () => {
             const brief = await engine.prepare(input.request, identity);
-            return engine.start(brief.id, brief.revision, identity);
+            const action = await engine.approvalAction(brief.id, brief.revision, identity);
+            const approval = await approvals.claim({ action, context: invocation, signal, check: assertCurrent });
+            return engine.start(brief.id, brief.revision, identity, approval);
           })()
             : await engine.snapshot(identity);
         const redact = call => call?.ownerTest === true

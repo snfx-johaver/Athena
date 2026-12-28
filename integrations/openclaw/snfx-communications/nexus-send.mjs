@@ -1,4 +1,4 @@
-import { digest, effectHash, fail, object } from './access.mjs';
+import { assertCaller, fail, object } from './access.mjs';
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -22,16 +22,6 @@ function validAction(input, grant) {
 
 const textField = value => typeof value === 'string' && value.trim() === value && value.length > 0
   && value.length <= 255 && !/[\u0000-\u001f\u007f]/.test(value);
-
-const maskedRecipient = recipient => {
-  const digits = recipient.replace(/\D/g, '');
-  return '+' + '*'.repeat(Math.max(3, digits.length - 4)) + digits.slice(-4);
-};
-
-function actionIdFromKey(key) {
-  return `${key.slice(0, 8)}-${key.slice(8, 12)}-5${key.slice(13, 16)}`
-    + `-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
-}
 
 export function bindNexusMessageTool(tool, context) {
   const prepared = new WeakMap(), finalized = new WeakMap();
@@ -70,13 +60,14 @@ export function bindNexusMessageTool(tool, context) {
   };
 }
 
-export function createNexusMessageSender({ store, sources, effects }) {
+export function createNexusMessageSender({ store, getEntry, sources, effects, approvals }) {
   async function send(context, input) {
     context.abortSignal?.throwIfAborted();
     context.assertInvocationCurrent();
     if (context.agentId !== 'nexus' || !UUID.test(context.sessionId || '')
         || !UUID.test(context.runId || '') || !textField(context.toolCallId)) fail('nexus-message-invocation-required');
     const initial = store.read();
+    assertCaller(context, initial, getEntry);
     const draft = validAction(input, initial.grant);
     const source = sources.describe(draft.channel, context, initial.grant);
     const signal = context.abortSignal;
@@ -85,31 +76,26 @@ export function createNexusMessageSender({ store, sources, effects }) {
       context.assertInvocationCurrent();
       const current = store.read();
       if (current.revision !== initial.revision) fail('nexus-message-authority-changed');
+      assertCaller(context, current, getEntry);
       validAction(draft, current.grant);
       if (sources.describe(draft.channel, context, current.grant).hash !== source.hash) {
         fail('nexus-message-source-changed');
       }
     };
-    let prepared;
+    let prepared, idempotencyKey;
     let attempted = false;
     try {
       await sources.validateDraft?.(source, draft, check);
       check();
       prepared = await sources.prepare(source, draft, context, signal, check);
       check();
-      if (!effects || ['begin', 'attempting', 'settle'].some(method => typeof effects[method] !== 'function')) {
+      if (!effects || typeof effects.settle !== 'function') {
         fail('message-effects-ledger-required');
       }
+      if (!approvals || typeof approvals.claim !== 'function') fail('message-owner-approval-required');
       const effectArgs = { channel: draft.channel, recipient: draft.recipient, message: draft.message };
-      const idempotencyKey = digest(['messaging.send', context.runId, context.toolCallId]);
-      await effects.begin({
-        actionId: actionIdFromKey(idempotencyKey), idempotencyKey,
-        taskId: context.runId, toolCallId: context.toolCallId, tool: 'messaging.send',
-        argsHash: effectHash(effectArgs), args: effectArgs,
-        audit: { workerAgentId: context.agentId, maskedRecipient: maskedRecipient(draft.recipient),
-          channel: draft.channel },
-      });
-      await effects.attempting(idempotencyKey);
+      const approval = await approvals.claim({ action: effectArgs, context, signal, check });
+      idempotencyKey = approval.idempotencyKey;
       attempted = true;
       check();
       const receipt = await prepared.dispatch(check);
@@ -126,7 +112,6 @@ export function createNexusMessageSender({ store, sources, effects }) {
     } catch (error) {
       if (attempted) {
         const rejected = error.code === 'message-source-rejected';
-        const idempotencyKey = digest(['messaging.send', context.runId, context.toolCallId]);
         try {
           await effects.settle(idempotencyKey, rejected ? 'failed' : 'unknown', {
             lastError: rejected ? 'The configured source explicitly rejected the message'

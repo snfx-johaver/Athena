@@ -6,6 +6,7 @@ const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
 const { MESSAGING_DISCOVERY_POINTER, MESSAGING_TOOL_GUIDANCE } = require('../integrations/openclaw/snfx-communications/guidance.cjs');
 const { MESSAGING_CORE_DENY, MESSAGING_MCP_INCLUDE, hasCoreMessagingDenials } = require('../integrations/openclaw/snfx-communications/boundary.cjs');
+const { argsHash } = require('../integrations/openclaw/snfx-calls/effect-key.cjs');
 const root = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-communications');
 const load = name => import(pathToFileURL(path.join(root, name)).href);
 const stamp = '2026-11-11T10:00:00.000Z', now = Date.parse(stamp);
@@ -55,11 +56,22 @@ async function fixture() {
     prepare: async () => ({ async dispatch(check) { check(); sent++; return { messageId: 'synthetic-message' }; },
       async close() {} }) };
   const effects = { async begin() {}, async attempting() {}, async settle() {} };
+  let approvalClaims = 0;
+  const approvals = { async claim({ action, context, check, beforeClaim }) {
+    check();
+    await beforeClaim?.();
+    check();
+    approvalClaims++;
+    return { idempotencyKey: `${approvalClaims}`.padStart(64, '0'), tool: 'messaging.send',
+      argsHash: argsHash(action), taskId: context.runId, toolCallId: context.toolCallId, state: 'attempting' };
+  } };
   return { entries, getEntry, store, grant, context, reader, pages, sources, config,
     setPage(value) { readPage = value; }, invalidate() { current = false; },
     advance(ms) { clock += ms; }, corrupt(value) { state = value; }, saves: () => saves,
     sent: () => sent, changeSource() { sourceHash = 'fixture-source-v2'; },
-    sender: options => createMessagingSender({ store, getEntry, sources, effects, now: () => clock, ...options }),
+    sender: options => createMessagingSender({ store, getEntry, sources, effects, approvals,
+      now: () => clock, ...options }),
+    approvals, approvalClaims: () => approvalClaims,
   };
 }
 test('bounded Signal reader returns only authorized projected text and honest missing coverage', async () => {
@@ -348,32 +360,33 @@ test('persisted draft is side-effect-free and send admission preserves the exact
   await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
   await assert.rejects(sender.draft(f.context, { ...draftInput(), message: 'x'.repeat(600) }), /complete-preview-limit/);
 });
-test('messaging persists before transport and audits a source-accepted message without retry authority', async () => {
+test('message dispatch is refused without a one-use owner receipt', async () => {
+  const f = await fixture(), sender = f.sender({ approvals: null }), { draft, event } = await staged(f, sender);
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), { code: 'message-owner-approval-required' });
+  assert.equal(f.sent(), 0);
+  assert.equal(f.store.status().attemptCount, 0);
+  assert.ok(f.store.read().drafts[draft.draftId]);
+});
+test('message dispatch requires and consumes a matching owner receipt before source I/O', async () => {
   const f = await fixture(), calls = [];
   const effects = {
-    async begin(input) { calls.push(['begin', input]); return input; },
-    async attempting(key) { calls.push(['attempting', key]); },
     async settle(key, state, options) { calls.push(['settle', key, state, options]); },
   };
   const sender = f.sender({ effects }), { draft, event } = await staged(f, sender);
   assert.equal(sender.evaluate(event, f.context), undefined);
   f.sources.prepare = async () => ({ async dispatch(check) {
     check();
-    assert.deepEqual(calls.map(call => call[0]), ['begin', 'attempting']);
+    assert.equal(f.approvalClaims(), 1);
     return { messageId: 'provider-message-1' };
   }, async close() {} });
   const receipt = await sender.send(f.context, event.params, f.context.toolCallId);
   assert.equal(receipt.status, 'submitted');
   assert.match(receipt.notice, /Recipient delivery is not independently confirmed/);
-  assert.equal(calls[0][0], 'begin');
-  assert.equal(calls[0][1].taskId, f.context.runId);
-  assert.equal(calls[0][1].toolCallId, f.context.toolCallId);
-  assert.notEqual(calls[0][1].actionId, draft.draftId);
-  assert.equal(calls[1][0], 'attempting');
-  assert.equal(calls[2][0], 'settle');
-  assert.equal(calls[2][2], 'succeeded');
-  assert.equal(calls[2][3].auditOutcome, 'submitted');
-  assert.equal(calls[2][3].externalRef, 'provider-message-1');
+  assert.equal(calls[0][0], 'settle');
+  assert.equal(calls[0][2], 'succeeded');
+  assert.equal(calls[0][3].auditOutcome, 'submitted');
+  assert.equal(calls[0][3].externalRef, 'provider-message-1');
+  assert.equal(draft.status, 'draft-only');
 });
 test('messaging without a ledger fails before consuming the draft or sending', async () => {
   const f = await fixture(), sender = f.sender({ effects: null }), { draft, event } = await staged(f, sender);
@@ -383,25 +396,10 @@ test('messaging without a ledger fails before consuming the draft or sending', a
   assert.ok(f.store.read().drafts[draft.draftId]);
   assert.equal(f.sent(), 0);
 });
-test('success-shaped invalid ledger receipts cannot authorize message dispatch', async () => {
-  const { createMessagingEffects } = await load('send-policy.mjs');
-  for (const invalidOperation of ['begin', 'attempting']) {
-    const f = await fixture();
-    const effects = createMessagingEffects({ baseUrl: 'https://ledger.fixture', bearer: 'fixture',
-      fetchImpl: async (_url, options) => {
-        const input = JSON.parse(options.body);
-        const effect = input.operation === invalidOperation ? null : {
-          action_id: input.actionId, idempotency_key: input.idempotencyKey, tool: input.tool,
-          state: 'intended', args_hash: input.argsHash, task_id: input.taskId,
-          tool_call_id: input.toolCallId, approval_receipt: input.approvalReceipt,
-        };
-        return { ok: true, json: async () => ({ source: 'frost-effects', effect }) };
-      } });
-    const sender = f.sender({ effects }), { event } = await staged(f, sender);
-    assert.equal(sender.evaluate(event, f.context), undefined);
-    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /effects-bridge-invalid-receipt/);
-    assert.equal(f.sent(), 0);
-  }
+test('an absent receipt bridge cannot reach message transport', async () => {
+  const f = await fixture(), sender = f.sender({ approvals: null }), { event } = await staged(f, f.sender());
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), { code: 'message-owner-approval-required' });
+  assert.equal(f.sent(), 0);
 });
 test('messaging tool binds the stock per-call turn and rejects changed or replayed invocations', async () => {
   const { bindMessagingSendTool } = await load('send-policy.mjs');
@@ -453,11 +451,18 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
   const { createCommunicationBridge } = require('../lib/communicationBridge');
   const { createFrostEffectsHttpRouter } = require('../lib/frostEffectsHttp');
   const { createFrostEffectsStore } = require('../lib/frostEffects');
+  const { createFrostApprovalReceipts, createFrostApprovalEffectsRouter } = require('../lib/frostApprovalReceipts');
+  const { createOwnerApprovalClient } = await import(pathToFileURL(path.join(__dirname,
+    '../integrations/openclaw/owner-approval.mjs')).href);
   const { createMessagingEffects } = await load('send-policy.mjs');
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/017_frost_effect_approval_receipts.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/019_frost_approval_receipts.sql'), 'utf8'));
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
   let unavailable = false, sends = 0;
   const query = (...args) => {
     if (unavailable) throw new Error('isolated store unavailable');
@@ -466,14 +471,44 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
   const pool = { query, connect: async () => ({ query, release() {} }) };
   const store = createFrostEffectsStore(() => pool);
   const bearer = 'b'.repeat(43), tokenHash = createHash('sha256').update(bearer).digest('hex');
+  const approvalBearer = 'a'.repeat(43);
+  const ownerSession = { userId: 'admin:00000000-0000-4000-8000-000000000101',
+    username: 'owner', credentialVersion: 3 };
+  const approvalStore = createFrostApprovalReceipts({ getPool: () => pool,
+    ownerPrincipal: () => ownerSession.userId, verifyOrigin: async () => true,
+    verifySessionGeneration: async ({ role, generation, origin }) => {
+      const actual = fFixture.getEntry(origin.root.agentId, origin.root.sessionKey);
+      return role === 'root' && generation.sessionId === actual?.sessionId
+        && generation.lifecycleRevision === actual?.lifecycleRevision
+        && generation.runId === fFixture.context.runId;
+    } });
+  let fFixture;
   const bridge = createCommunicationBridge({ repository: { get: async (_scope, key) =>
     key === 'nativeEffects-messaging' ? { tokenHash } : null } });
   const app = express(); app.use(express.json());
   app.use('/api/communication/native/frost-effects', bridge.authorizeEffects, createFrostEffectsHttpRouter({ store }));
+  app.use('/api/communication/native/frost-approval-receipts', async (req, res, next) => {
+    req.effectsTool = 'messaging.send';
+    req.communicationAuthority = () => req.get('authorization') === 'Bearer ' + approvalBearer;
+    if (!req.communicationAuthority()) return res.status(401).json({ code: 'approval-tool-scope-mismatch' });
+    next();
+  }, createFrostApprovalEffectsRouter({ store: approvalStore, resolveToolOrigin: async origin => origin }));
   const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
   try {
     const effects = createMessagingEffects({ baseUrl: `http://127.0.0.1:${server.address().port}`, bearer });
-    const f = await fixture(), sender = f.sender({ effects }), { event } = await staged(f, sender);
+    const f = fFixture = await fixture();
+    const approvals = createOwnerApprovalClient({ baseUrl: `http://127.0.0.1:${server.address().port}`,
+      bearer: approvalBearer, tool: 'messaging.send', getEntry: f.getEntry, pollIntervalMs: 1,
+      fetchImpl: async (url, options) => {
+        const response = await fetch(url, options);
+        const request = JSON.parse(options.body);
+        if (response.ok && request.operation === 'stage') {
+          const { intent } = await response.clone().json();
+          await approvalStore.decide(ownerSession, { id: intent.id, briefHash: intent.brief_hash, decision: 'approve' });
+        }
+        return response;
+      } });
+    const sender = f.sender({ effects, approvals }), { event } = await staged(f, sender);
     const missingAudit = await fetch(`http://127.0.0.1:${server.address().port}/api/communication/native/frost-effects`, {
       method: 'POST', headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
       body: JSON.stringify({ operation: 'begin', actionId: '00000000-0000-4000-8000-000000000099',
@@ -490,9 +525,16 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
         tool: 'messaging.send', argsHash: 'b'.repeat(64), args: { channel: 'whatsapp', to: '15555550123@s.whatsapp.net' },
         audit: { workerAgentId: 'nexus', maskedRecipient: '+*******0123', channel: 'whatsapp' } }),
     });
-    assert.equal(direct.status, 200, 'A direct NEXUS message effect does not require an owner approval receipt');
+    assert.equal(direct.status, 200, 'An intended audit row may be recorded before approval');
     const directEffect = (await direct.json()).effect;
-    assert.equal(directEffect.approval_receipt, undefined);
+    assert.equal(directEffect.state, 'intended');
+    const unapprovedAttempt = await fetch(`http://127.0.0.1:${server.address().port}/api/communication/native/frost-effects`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'attempting', idempotencyKey: 'nexus-direct-no-receipt' }),
+    });
+    const unapprovedBody = await unapprovedAttempt.json();
+    assert.equal(unapprovedAttempt.status, 409, JSON.stringify(unapprovedBody));
+    assert.equal(unapprovedBody.code, 'frost-effect-owner-receipt-required');
     assert.equal(directEffect.worker_agent_id, 'nexus');
     assert.equal(directEffect.masked_recipient, '+*******0123');
     assert.equal(directEffect.channel, 'whatsapp');
@@ -508,14 +550,14 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
     assert.equal((await db.query('SELECT state FROM frost_effects WHERE tool_call_id=$1',
       [f.context.toolCallId])).rows[0].state, 'unknown');
     await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
-    const replay = await fixture(), replaySender = replay.sender({ effects }), replayDraft = await staged(replay, replaySender);
+    const replay = await fixture(), replaySender = replay.sender({ effects, approvals }), replayDraft = await staged(replay, replaySender);
     assert.equal(replaySender.evaluate(replayDraft.event, replay.context), undefined);
     replay.sources.prepare = async () => ({ async dispatch() { sends++; }, async close() {} });
     await assert.rejects(replaySender.send(replay.context, replayDraft.event.params, replay.context.toolCallId));
     assert.equal(sends, 1, 'The same turn and tool call cannot dispatch a second draft');
     const accepted = await fixture();
     accepted.context.toolCallId = 'accepted-call';
-    const acceptedSender = accepted.sender({ effects }), acceptedDraft = await staged(accepted, acceptedSender);
+    const acceptedSender = accepted.sender({ effects, approvals }), acceptedDraft = await staged(accepted, acceptedSender);
     assert.equal(acceptedSender.evaluate(acceptedDraft.event, accepted.context), undefined);
     accepted.sources.prepare = async () => ({ async dispatch(check) {
       check(); sends++; return { messageId: 'source-only-receipt' };
@@ -527,12 +569,13 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
     assert.equal(acceptedRow.state, 'succeeded');
     assert.equal(acceptedRow.task_id, accepted.context.runId);
     assert.equal(acceptedRow.tool_call_id, accepted.context.toolCallId);
-    assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_effect_approval_receipts WHERE action_id=$1',
-      [effect.action_id])).rows[0].count, 0, 'Direct send records no owner approval receipt');
+    assert.equal((await db.query(`SELECT count(*)::int AS count FROM frost_approval_receipts
+      WHERE intent_id=$1 AND consumed_at IS NOT NULL`, [effect.action_id])).rows[0].count, 1,
+    'A successful send consumes its one-use owner approval receipt');
     await assert.rejects(acceptedSender.send(accepted.context, acceptedDraft.event.params, accepted.context.toolCallId));
     const next = await fixture();
     next.context.toolCallId = 'unavailable-call';
-    const nextSender = next.sender({ effects }), stagedNext = await staged(next, nextSender);
+    const nextSender = next.sender({ effects, approvals }), stagedNext = await staged(next, nextSender);
     assert.equal(nextSender.evaluate(stagedNext.event, next.context), undefined);
     next.sources.prepare = async () => ({ async dispatch() { sends++; }, async close() {} });
     unavailable = true;
@@ -627,7 +670,7 @@ test('receipt-free canonical messaging contract preserves source and recipient c
   assert.match(MESSAGING_TOOL_GUIDANCE, /unlinked native WhatsApp channel.*does not establish/);
   assert.match(MESSAGING_TOOL_GUIDANCE, /signal__fetch_messages.*does not fetch history/);
   assert.match(MESSAGING_TOOL_GUIDANCE, /messaging_draft.*messaging_send/);
-  assert.match(MESSAGING_TOOL_GUIDANCE, /no owner approval receipt is required/);
+  assert.match(MESSAGING_TOOL_GUIDANCE, /one-use owner receipt/);
   assert.match(MESSAGING_TOOL_GUIDANCE, /edits require a new draft/);
 });
 test('actual messaging prompt hook loads the sole contract only for currently authorized personal callers', async () => {
@@ -1082,6 +1125,8 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
   };
   let sourceText = fs.readFileSync(path.join(root, 'index.mjs'), 'utf8')
     .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = value => value;')
+    .replace("import { createOwnerApprovalClient } from '../owner-approval.mjs';",
+      `import { createOwnerApprovalClient } from '${pathToFileURL(path.join(root, '..', 'owner-approval.mjs')).href}';`)
     .replace(/import \{([^}]+)\} from 'openclaw\/plugin-sdk\/[^']+';/g, (_line, names) =>
       `const {${names}} = globalThis.${secretKey};`)
     .replace(/from '\.\/([^']+)'/g, (_line, file) => `from '${pathToFileURL(path.join(root, file)).href}'`);
@@ -1141,8 +1186,8 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
     const stagedDraft = await tools.get('messaging_draft').execute('draft', draftInput());
     const sendInput = { draftId: stagedDraft.structuredContent.draftId };
     assert.equal(policies[0].evaluate({ toolName: 'messaging_send', params: sendInput }, f.context), undefined,
-      'A permitted exact draft does not wait for an owner approval receipt');
-    assert.match(sendTool.description, /No owner approval receipt is required/i);
+      'A permitted draft passes preflight; execution still requires the owner receipt');
+    assert.match(sendTool.description, /one-use owner receipt/i);
     assert.equal(writes, 2);
     const ui = { sessionKey: 'agent:main:snfx-web-plugin-fixture', sessionId: '00000000-0000-4000-8000-000000000004',
       lifecycleRevision: 'plugin-ui-v1' };
@@ -1185,26 +1230,22 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
   } finally { delete globalThis[secretKey]; }
 });
 
-test('NEXUS messaging uses bound invocation without an owner receipt or worker-root grant', async () => {
+test('spawned NEXUS workers are refused messaging without the existing caller grant boundary', async () => {
   const { bindNexusMessageTool, createNexusMessageSender } = await load('nexus-send.mjs');
   const context = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture',
-    sessionId: '00000000-0000-4000-8000-000000000032', assertInvocationCurrent() {} };
+    sessionId: '00000000-0000-4000-8000-000000000032', senderIsOwner: true, assertInvocationCurrent() {},
+    runId: '00000000-0000-4000-8000-000000000035', toolCallId: 'native-tool-call' };
+  const entry = { sessionId: context.sessionId, lifecycleRevision: 'worker-v1',
+    parentSessionKey: 'agent:frost:parent', spawnedBy: 'agent:frost:parent',
+    createdVia: 'run', spawnDepth: 1, chatType: 'direct' };
+  const getEntry = (agentId, key) => agentId === 'nexus' && key === context.sessionKey ? entry : undefined;
   const grant = { agentId: 'nexus', signalSend: true, whatsappSend: true,
-    signalRecipients: ['+15555550123'] };
+    signalRecipients: ['+15555550123'], callers: [{ sessionKey: context.sessionKey,
+      sessionId: context.sessionId, lifecycleRevision: entry.lifecycleRevision }], personalChats: true };
   const store = { read: () => ({ revision: 'grant-v1', grant }) };
-  const rows = new Map(), dispatches = [];
+  const dispatches = [];
   const effects = {
-    async begin(input) {
-      assert.equal(input.approvalReceipt, undefined);
-      rows.set(input.idempotencyKey, { state: rows.get(input.idempotencyKey)?.state || 'intended', ...input });
-    },
-    async attempting(key) {
-      const row = rows.get(key);
-      if (row.state === 'unknown') throw Object.assign(new Error('unknown'), { code: 'frost-effect-unknown' });
-      if (row.state !== 'intended') throw new Error('effect already attempted');
-      row.state = 'attempting';
-    },
-    async settle(key, state, options) { Object.assign(rows.get(key), { state, ...options }); },
+    async settle() {},
   };
   const sources = {
     describe(channel, _context, current) {
@@ -1220,33 +1261,22 @@ test('NEXUS messaging uses bound invocation without an owner receipt or worker-r
       }, async close() {} };
     },
   };
-  const sender = createNexusMessageSender({ store, sources, effects });
+  const sender = createNexusMessageSender({ store, getEntry, sources, effects,
+    approvals: { async claim() { throw new Error('a spawned worker must not reach receipt staging'); } } });
   const input = { channel: 'signal', recipient: '+15555550123', message: 'Fixture message' };
-  const contextWithRun = { ...context, runId: '00000000-0000-4000-8000-000000000035',
-    toolCallId: 'native-tool-call' };
-  const result = await sender.send(contextWithRun, input);
-  assert.equal(result.status, 'submitted');
-  assert.equal(rows.values().next().value.auditOutcome, 'submitted');
-  assert.equal(rows.values().next().value.audit.workerAgentId, 'nexus');
-  assert.equal(dispatches.length, 1);
-  await assert.rejects(sender.send({ ...contextWithRun, toolCallId: 'wrong-recipient' },
-    { ...input, recipient: '+15555550999' }), { code: 'nexus-message-recipient-not-authorized' });
+  await assert.rejects(sender.send(context, input), { code: 'communications-caller-not-authorized' });
+  assert.equal(dispatches.length, 0);
   const denied = createNexusMessageSender({ store: { read: () => ({ revision: 'grant-v2',
-    grant: { ...grant, signalSend: false } }) }, sources, effects });
-  await assert.rejects(denied.send({ ...contextWithRun, toolCallId: 'denied-channel' }, input),
-    { code: 'nexus-message-channel-not-authorized' });
-  const uncertain = { ...contextWithRun, toolCallId: 'uncertain-call' };
-  await assert.rejects(sender.send(uncertain, { ...input, message: 'uncertain' }),
-    { code: 'nexus-message-outcome-unknown-do-not-retry' });
-  await assert.rejects(sender.send(uncertain, { ...input, message: 'uncertain' }));
-  assert.equal(dispatches.length, 2, 'An unknown delivery is never automatically repeated');
+    grant: { ...grant, signalSend: false } }) }, getEntry, sources, effects });
+  await assert.rejects(denied.send(context, input),
+    { code: 'communications-caller-not-authorized' });
   const bound = bindNexusMessageTool({ execute: (params, boundContext) => sender.send(boundContext, params) }, context);
   const hookContext = { agentId: context.agentId, sessionKey: context.sessionKey,
     sessionId: context.sessionId, runId: '00000000-0000-4000-8000-000000000035' };
   const prepared = bound.prepareBeforeToolCallParams(input, { toolCallId: 'native-tool-call', hookContext });
   const finalized = bound.finalizeBeforeToolCallParams(prepared, prepared);
-  await assert.rejects(bound.execute('native-tool-call', finalized), /effect already attempted/,
-    'The repeated tool-call identity cannot start a second dispatch');
+  await assert.rejects(bound.execute('native-tool-call', finalized), /communications-caller-not-authorized/,
+    'A bound spawned-worker invocation still cannot send');
   await assert.rejects(bound.execute('native-tool-call', finalized), /invocation-required/);
   assert.throws(() => bound.prepareBeforeToolCallParams(input, {
     toolCallId: 'wrong-tool-call', hookContext: { ...hookContext, sessionId: 'retired' },

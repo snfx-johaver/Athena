@@ -119,6 +119,18 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     if (!await store.registerIfAbsent(id, row, { ttlMs })) fail('call-review-conflict', 'Call preparation conflicted.', 409);
     return view(row);
   }
+  async function approvalAction(id, revision, identity) {
+    await assertCallCurrent(identity);
+    const observation = await owned(id, identity);
+    const row = observation.value;
+    if (row.revision !== revision || row.phase !== 'prepared') {
+      fail('call-review-conflict', 'The reviewed brief changed. Refresh before approving.', 409);
+    }
+    return { callId: row.id, revision: row.revision, effectArgs: {
+      to: row.request.telephoneNumber, mode: 'conversation',
+      message: row.request.openingMessage, brief: toBrief(row.request),
+    } };
+  }
   function view(row, call, report = row.report) {
     const terminal = call && TERMINAL.has(call.state);
     return { id: row.id, revision: row.revision, request: row.request, approvalBoundaries: APPROVALS,
@@ -156,7 +168,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     return result;
   }
-  async function start(id, revision, identity) {
+  async function start(id, revision, identity, approvalClaim) {
     await assertCallCurrent(identity);
     let observation = await owned(id, identity);
     let row = observation.value;
@@ -173,20 +185,23 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       step: 'voicecall.initiate',
       args: effectArgs,
     }) : null;
-    if (effects) {
-      const digits = row.request.telephoneNumber.replace(/\D/g, '');
-      await effects.begin({
-        actionId: id, idempotencyKey: effectKeyValue, taskId: id,
-        ...(identity.toolCallId ? { toolCallId: identity.toolCallId } : {}),
-        tool: 'twilio.call', argsHash: argsHash(effectArgs),
-        audit: { workerAgentId: historyAgentId || identity.agentId,
-          maskedRecipient: '+' + '*'.repeat(Math.max(3, digits.length - 4)) + digits.slice(-4), channel: 'voice' },
-      });
-      await change(id, observation, { ...row, effectIdempotencyKey: effectKeyValue });
-      observation = await owned(id, identity);
-      row = observation.value;
-      await effects.attempting(effectKeyValue);
+    if (!effects || !approvalClaim || approvalClaim.tool !== 'twilio.call'
+        || approvalClaim.actionId !== id || approvalClaim.idempotencyKey !== effectKeyValue
+        || approvalClaim.argsHash !== argsHash(effectArgs) || approvalClaim.state !== 'attempting'
+        || approvalClaim.taskId !== identity.runId || approvalClaim.toolCallId !== identity.toolCallId
+        || typeof identity.toolCallId !== 'string') {
+      fail('call-owner-approval-required', 'A one-use owner receipt for this exact Chat/Talk turn is required.', 403);
     }
+    const effect = await effects.get(effectKeyValue);
+    if (!effect || effect.action_id !== id || effect.idempotency_key !== effectKeyValue
+        || effect.tool !== 'twilio.call' || effect.state !== 'attempting'
+        || effect.args_hash !== argsHash(effectArgs) || effect.task_id !== identity.runId
+        || effect.tool_call_id !== identity.toolCallId || effect.attempt_count !== 1) {
+      fail('call-owner-approval-unavailable', 'The one-use owner receipt could not be verified.', 409);
+    }
+    await change(id, observation, { ...row, effectIdempotencyKey: effectKeyValue });
+    observation = await owned(id, identity);
+    row = observation.value;
     // Atomic global admission is retained across restarts and uncertain RPC receipts.
     // Never expire/replay an unknown dial; an operator must reconcile it explicitly.
     if (!await store.registerIfAbsent('dial-lock', id)) {
@@ -600,7 +615,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     return { source: 'frost-calls-history', operation: 'remove-local', scope,
       ...await redactRecords(records, id => retainedRow(id, false), true) };
   }
-  return { prepare, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, retainedProviderEvidence, removeHistory, detail: async (id, identity) =>
+  return { prepare, approvalAction, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, retainedProviderEvidence, removeHistory, detail: async (id, identity) =>
     snapshotOne((await owned(id, identity)).value, identity, true) };
 }
 module.exports = { createCallEngine, deliveredMessages, projectReport, TERMINAL, HISTORY_SCOPE };

@@ -6,6 +6,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { PGlite } = require('@electric-sql/pglite');
 const { effectKey, argsHash, createFrostEffectsStore } = require('../lib/frostEffects');
+const { createFrostApprovalReceipts } = require('../lib/frostApprovalReceipts');
 const { createFrostTodoReconciler } = require('../lib/frostEffectsHttp');
 
 async function applyAuditMigration(db) {
@@ -98,8 +99,7 @@ async function checkOwnerReview() {
   const id = '00000000-0000-4000-8000-000000000102';
   await store.begin({ actionId: id, idempotencyKey: 'owner-review', taskId: 'turn', tool: 'twilio.call',
     audit: { workerAgentId: 'nexus', maskedRecipient: '+*******1111', channel: 'voice' } });
-  await store.attempting('owner-review');
-  await store.settle('owner-review', 'unknown');
+  await db.query("UPDATE frost_effects SET state='unknown',attempt_count=1 WHERE idempotency_key='owner-review'");
   let actor = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
   let owner = actor.userId;
   const app = express(); app.use(express.json());
@@ -137,7 +137,7 @@ async function checkOwnerReview() {
     assert.equal((await post(input)).status, 200);
     assert.equal((await store.get('owner-review')).state, 'failed');
     assert.equal((await post(input)).status, 409, 'A decision cannot be replayed');
-    await assert.rejects(store.attempting('owner-review'), { code: 'frost-effect-already-attempted' });
+    await assert.rejects(store.attempting('owner-review'), { code: 'frost-effect-owner-receipt-required' });
     const audit = (await db.query('SELECT action,details FROM audit_log')).rows[0];
     assert.equal(audit.action, 'frost.effect.resolve');
     assert.equal(audit.details.note, 'Checked provider status');
@@ -153,7 +153,7 @@ async function checkOwnerReview() {
         version: intended.version, decision: 'succeeded', note: 'Verified completion separately',
         confirmation: 'I VERIFIED THIS EFFECT IS NOT RUNNING' }) });
     assert.equal(done.status, 200);
-    await assert.rejects(store.attempting('review-intended'), { code: 'frost-effect-already-attempted' });
+    await assert.rejects(store.attempting('review-intended'), { code: 'frost-effect-owner-receipt-required' });
     assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effect_resolutions')).rows[0].n, 2);
     await db.query(`INSERT INTO frost_effects(action_id,idempotency_key,tool,args_hash,state)
       SELECT gen_random_uuid(), 'page-' || n, 'messaging.send', 'fixture', 'unknown'
@@ -310,14 +310,6 @@ async function checkApprovalReceipts() {
     const callAction = { callId, revision: callRevision, effectArgs };
     const callOrigin = { kind: 'calls-widget', conversationId: 'owner-conversation', callId,
       callRevision, requestId, root: widgetRoot };
-    await assert.rejects(store.stage({ session, tool: 'twilio.call', action: callAction, origin }),
-      { code: 'call-widget-required' });
-    await assert.rejects(store.stageFromTool({ service: 'twilio.call', tool: 'twilio.call', action: callAction, origin }),
-      { code: 'call-widget-required' });
-    await assert.rejects(store.statusFromTool({ service: 'twilio.call', tool: 'twilio.call',
-      id: requestId, action: callAction, origin }), { code: 'call-widget-required' });
-    await assert.rejects(store.claimFromTool({ service: 'twilio.call', tool: 'twilio.call',
-      id: requestId, action: callAction, origin: callOrigin }), { code: 'call-widget-required' });
     const callIntent = await store.stage({ session, tool: 'twilio.call', action: callAction, origin: callOrigin });
     assert.equal((await decision(callIntent.id, { briefHash: callIntent.brief_hash, decision: 'approve' })).status, 200);
     await assert.rejects(store.claim({ session, id: callIntent.id, tool: 'twilio.call',
@@ -1193,48 +1185,70 @@ async function main() {
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));
   await applyAuditMigration(db);
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '017_frost_effect_approval_receipts.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '019_frost_approval_receipts.sql'), 'utf8'));
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
+    INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
   const query = (...args) => db.query(...args);
   const pool = { query, connect: async () => ({ query, release() {} }) };
   const store = createFrostEffectsStore(() => pool);
+  const ownerSession = { userId: 'admin:00000000-0000-4000-8000-000000000101',
+    username: 'owner', credentialVersion: 3 };
+  const approvals = createFrostApprovalReceipts({ getPool: () => pool,
+    ownerPrincipal: () => ownerSession.userId, verifyOrigin: async () => true,
+    verifySessionGeneration: async () => true });
 
-  const messageKeys = [];
+  const receipts = [];
   for (let index = 0; index < 21; index++) {
-    const idempotencyKey = `message-rate-${index}`;
-    messageKeys.push(idempotencyKey);
-    await store.begin({ actionId: randomUUID(), idempotencyKey, taskId: 'message-rate-test',
-      toolCallId: `message-tool-${index}`, tool: 'messaging.send',
-      args: { channel: 'whatsapp', recipient: '+15555550123', message: `fixture ${index}` },
-      audit: { workerAgentId: 'nexus', maskedRecipient: '+*******0123', channel: 'whatsapp' } });
+    const runId = randomUUID();
+    const action = { channel: 'whatsapp', recipient: '15555550123@s.whatsapp.net', message: `fixture ${index}` };
+    const origin = { conversationId: 'fixture-conversation',
+      root: { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: randomUUID(),
+        lifecycleRevision: 'root-generation', runId: randomUUID() },
+      child: { agentId: 'nexus', sessionKey: `agent:nexus:fixture-${index}`, sessionId: randomUUID(),
+        lifecycleRevision: `child-generation-${index}`, runId }, toolCallId: `message-tool-${index}` };
+    const intent = await approvals.stage({ session: ownerSession, tool: 'messaging.send', action, origin });
+    await approvals.decide(ownerSession, { id: intent.id, briefHash: intent.brief_hash, decision: 'approve' });
+    receipts.push({ intent, action, origin });
+    if (index < 20) {
+      await approvals.claim({ session: ownerSession, id: intent.id, tool: 'messaging.send', action, origin });
+    }
   }
-  for (const idempotencyKey of messageKeys.slice(0, 20)) await store.attempting(idempotencyKey);
-  const audited = await store.get(messageKeys[0]);
+  const firstEffect = (await db.query('SELECT idempotency_key FROM frost_effects WHERE tool_call_id=$1',
+    ['message-tool-0'])).rows[0];
+  const audited = await store.get(firstEffect.idempotency_key);
   assert.equal(audited.worker_agent_id, 'nexus');
   assert.equal(audited.masked_recipient, '+*******0123');
   assert.equal(audited.channel, 'whatsapp');
   assert.equal(audited.audit_outcome, 'attempting');
   assert.ok(audited.attempted_at);
-  await store.settle(messageKeys[0], 'unknown', { auditOutcome: 'unknown' });
-  await assert.rejects(store.attempting(messageKeys[0]), { code: 'frost-effect-unknown' },
+  await store.settle(firstEffect.idempotency_key, 'unknown', { auditOutcome: 'unknown' });
+  await assert.rejects(approvals.claim({ session: ownerSession, id: receipts[0].intent.id,
+    tool: 'messaging.send', action: receipts[0].action, origin: receipts[0].origin }),
+  { code: 'approval-receipt-unavailable' },
     'An unknown messaging outcome cannot be dispatched again');
-  await assert.rejects(store.attempting(messageKeys[20]), { code: 'frost-message-rate-limited' },
+  await assert.rejects(approvals.claim({ session: ownerSession, id: receipts[20].intent.id,
+    tool: 'messaging.send', action: receipts[20].action, origin: receipts[20].origin }),
+  { code: 'frost-message-rate-limited' },
     'The 21st outbound messaging attempt within the rolling hour is refused');
 
-  const args = { to: '+15550001111', body: 'short test brief' };
-  const key = effectKey({ taskId: 'task-1', step: 'twilio.call', args });
-  await store.begin({
-    actionId: '00000000-0000-4000-8000-000000000001',
-    idempotencyKey: key,
-    taskId: 'task-1',
-    tool: 'twilio.call',
-    args,
-    audit: { workerAgentId: 'main', maskedRecipient: '+*******1111', channel: 'voice' },
-  });
-  const attempting = await store.attempting(key);
+  const args = { callId: randomUUID(), revision: 'a'.repeat(64),
+    effectArgs: { to: '+15550001111', mode: 'conversation', message: 'short test brief', brief: {} } };
+  const callOrigin = { kind: 'owner-turn', conversationId: randomUUID(), root: {
+    agentId: 'main', sessionKey: 'agent:main:personal', sessionId: randomUUID(),
+    lifecycleRevision: 'personal-generation', runId: randomUUID(),
+  }, toolCallId: 'owner-call-tool' };
+  const callIntent = await approvals.stage({ session: ownerSession, tool: 'twilio.call', action: args, origin: callOrigin });
+  await approvals.decide(ownerSession, { id: callIntent.id, briefHash: callIntent.brief_hash, decision: 'approve' });
+  const callClaim = await approvals.claim({ session: ownerSession, id: callIntent.id,
+    tool: 'twilio.call', action: args, origin: callOrigin });
+  const key = callClaim.idempotencyKey;
+  const attempting = await store.get(key);
   assert.equal(attempting.state, 'attempting');
 
   const secondProcess = createFrostEffectsStore(() => pool);
   assert.equal((await secondProcess.get(key)).state, 'attempting');
-  await assert.rejects(secondProcess.attempting(key), { code: 'frost-effect-in-progress' });
+  await assert.rejects(secondProcess.attempting(key), { code: 'frost-effect-owner-receipt-required' });
   assert.equal((await secondProcess.reconcile(key, async () => null)).state, 'attempting');
   assert.equal((await secondProcess.reconcile(key, async () => ({ confirmed: false }))).state, 'attempting');
   assert.equal((await store.get(key)).state, 'attempting', 'Another process must not recover a live attempt without evidence');
@@ -1249,33 +1263,39 @@ async function main() {
   });
   const invocation = { actionId: '00000000-0000-4000-8000-000000000008',
     idempotencyKey: 'invocation-key', taskId: '00000000-0000-4000-8000-000000000115', toolCallId: 'call-1', tool: 'messaging.send',
-    args: messageArgs, audit: { workerAgentId: 'main', maskedRecipient: '+*******1111', channel: 'whatsapp' },
+    args: messageArgs, guardArgs: messageArgs,
+    audit: { workerAgentId: 'main', maskedRecipient: '+*******1111', channel: 'whatsapp' },
     approvalReceipt: messageReceipt('call-1') };
   const approvedMessage = await store.begin(invocation);
   assert.equal(approvedMessage.approval_receipt.receiptId, invocation.approvalReceipt.receiptId);
   assert.equal((await db.query("SELECT receipt->>'decision' AS decision FROM frost_effect_approval_receipts WHERE action_id=$1",
     [invocation.actionId])).rows[0].decision, 'allow-once');
+  const directMessageArgs = { body: 'unapproved intent' };
   const directMessage = await store.begin({ ...invocation, actionId: '00000000-0000-4000-8000-000000000116',
-    idempotencyKey: 'no-receipt', toolCallId: 'call-no-receipt', approvalReceipt: undefined });
+    idempotencyKey: 'no-receipt', taskId: 'task-no-receipt', toolCallId: 'call-no-receipt',
+    args: directMessageArgs, guardArgs: directMessageArgs, approvalReceipt: undefined });
   assert.equal(directMessage.approval_receipt, undefined,
-    'The ledger accepts a direct NEXUS message without an owner receipt');
+    'An intent may be recorded before dispatch approval is claimed');
+  await assert.rejects(store.attempting('no-receipt'), { code: 'frost-effect-owner-receipt-required' });
   await assert.rejects(store.begin({ ...invocation, idempotencyKey: 'wrong-args',
-    args: { changed: true } }), { code: 'frost-effect-approval-required' });
+    args: { changed: true }, guardArgs: { changed: true } }), { code: 'frost-effect-approval-required' });
   await assert.rejects(store.begin({ ...invocation, actionId: '00000000-0000-4000-8000-000000000009',
-    idempotencyKey: 'different-key' }), { code: 'frost-effect-conflict' });
+    idempotencyKey: 'different-key', guardArgs: { changed: true } }), { code: 'frost-effect-conflict' });
   const distinct = { ...invocation, actionId: '00000000-0000-4000-8000-000000000010',
     idempotencyKey: 'other-invocation-key', toolCallId: 'call-2', approvalReceipt: {
       ...messageReceipt('call-2'), receiptId: '00000000-0000-4000-8000-000000000113',
-    } };
+    }, guardArgs: { call: 2 } };
   assert.equal((await store.begin(distinct)).tool_call_id, 'call-2',
     'Different tool calls in the same turn remain distinct actions');
   await assert.rejects(store.begin({ ...distinct, actionId: '00000000-0000-4000-8000-000000000114',
     idempotencyKey: 'replayed-approval', toolCallId: 'call-3',
+    guardArgs: { call: 3 },
     approvalReceipt: { ...distinct.approvalReceipt, binding: { ...distinct.approvalReceipt.binding, toolCallId: 'call-3' } } }),
   { code: 'frost-effect-approval-reused' });
   await assert.rejects(store.begin({ ...invocation, taskId: null }), /valid turn and tool call/);
   await store.settle(key, 'unknown');
-  await assert.rejects(store.attempting(key), { code: 'frost-effect-unknown' });
+  await assert.rejects(approvals.claim({ session: ownerSession, id: callIntent.id,
+    tool: 'twilio.call', action: args, origin: callOrigin }), { code: 'approval-receipt-unavailable' });
 
   assert.equal((await store.reconcile(key, async () => null)).state, 'unknown');
   await assert.rejects(store.reconcile(key, async () => ({ confirmed: true, state: 'pending' })),
@@ -1286,18 +1306,17 @@ async function main() {
   const reconciled = await store.get(key);
   assert.equal(reconciled.state, 'succeeded');
   assert.equal(reconciled.external_ref, 'CA0123456789abcdef0123456789abcdef');
-  await assert.rejects(store.attempting(key), { code: 'frost-effect-already-attempted' });
+  await assert.rejects(store.attempting(key), { code: 'frost-effect-owner-receipt-required' });
   await assert.rejects(store.settle(key, 'failed'), { code: 'frost-effect-conflict' });
 
-  const secondArgs = { to: '+15550002222', body: 'second action' };
-  const secondKey = effectKey({ taskId: 'task-1', step: 'twilio.call', args: secondArgs });
+  const secondArgs = { to: 'recipient@example.test', body: 'second action' };
+  const secondKey = effectKey({ taskId: 'task-1', step: 'send', args: secondArgs });
   await store.begin({
     actionId: '00000000-0000-4000-8000-000000000002',
     idempotencyKey: secondKey,
     taskId: 'task-1',
-    tool: 'twilio.call',
+    tool: 'send',
     args: secondArgs,
-    audit: { workerAgentId: 'main', maskedRecipient: '+*******2222', channel: 'voice' },
   });
   await store.attempting(secondKey);
   await store.settle(secondKey, 'succeeded', { externalRef: 'CA22222222222222222222222222222222' });
@@ -1306,14 +1325,12 @@ async function main() {
     actionId: '00000000-0000-4000-8000-000000000002',
     idempotencyKey: secondKey,
     taskId: 'task-1',
-    tool: 'twilio.call',
+    tool: 'send',
     args: secondArgs,
-    audit: { workerAgentId: 'main', maskedRecipient: '+*******2222', channel: 'voice' },
   });
   assert.equal(duplicate.action_id, '00000000-0000-4000-8000-000000000002');
   await assert.rejects(store.begin({ actionId: '00000000-0000-4000-8000-000000000003',
-    idempotencyKey: secondKey, taskId: 'task-1', tool: 'twilio.call', args: secondArgs,
-    audit: { workerAgentId: 'main', maskedRecipient: '+*******2222', channel: 'voice' } }),
+    idempotencyKey: secondKey, taskId: 'task-1', tool: 'send', args: secondArgs }),
   { code: 'frost-effect-conflict' });
   await assert.rejects(store.attempting(secondKey), { code: 'frost-effect-already-attempted' });
   await assert.rejects(store.begin({ idempotencyKey: secondKey, tool: 'different', args: secondArgs }),

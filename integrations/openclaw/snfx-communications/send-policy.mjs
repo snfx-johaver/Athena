@@ -13,11 +13,6 @@ const exactId = input => {
       || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.draftId || '')) fail('exact-message-draft-id-required');
   return input.draftId;
 };
-const maskedRecipient = recipient => {
-  const digits = recipient.replace(/\D/g, '');
-  return '+' + '*'.repeat(Math.max(3, digits.length - 4)) + digits.slice(-4);
-};
-
 export function bindMessagingSendTool(tool, context) {
   const prepared = new WeakMap(), finalized = new WeakMap();
   function verify(bound, toolCallId, signal) {
@@ -113,7 +108,7 @@ export function createMessagingEffects({ baseUrl, bearer, fetchImpl = globalThis
   };
 }
 
-export function createMessagingSender({ store, effects = null, getEntry, sources, now = Date.now,
+export function createMessagingSender({ store, effects = null, approvals = null, getEntry, sources, now = Date.now,
   consumeTimeoutMs = 2000, normalizeChannel }) {
   function current(context, signal, requireOwner = true) {
     signal?.throwIfAborted();
@@ -211,11 +206,11 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
       if (typeof context?.assertInvocationCurrent !== 'function') fail('native-invocation-required');
       context.assertInvocationCurrent();
       const { id, draft, source } = readDraft(context, input, signal);
-      if (!effects || ['begin', 'attempting', 'settle'].some(method => typeof effects[method] !== 'function')) {
+      if (!effects || typeof effects.settle !== 'function') {
         fail('message-effects-ledger-required');
       }
       const deadline = new AbortController();
-      const activeSignal = AbortSignal.any([deadline.signal, AbortSignal.timeout(25000), signal,
+      const activeSignal = AbortSignal.any([deadline.signal, AbortSignal.timeout(130000), signal,
         context.abortSignal].filter(Boolean));
       const check = () => {
         activeSignal.throwIfAborted();
@@ -223,29 +218,22 @@ export function createMessagingSender({ store, effects = null, getEntry, sources
         if (live.state.revision !== draft.grantRevision || draft.expiresAt <= now()
             || sources.describe(draft.channel, context, live.grant).hash !== draft.sourceHash) fail('message-approval-stale');
       };
-      let prepared, attempted = false;
+      let prepared, approval, effectKeyValue, attempted = false;
       const effectArgs = { draftId: id, channel: draft.channel, recipient: draft.recipient, message: draft.message };
-      const effectKeyValue = digest(['messaging.send', context.runId, callId]);
-      const actionId = `${effectKeyValue.slice(0, 8)}-${effectKeyValue.slice(8, 12)}-5${effectKeyValue.slice(13, 16)}`
-        + `-8${effectKeyValue.slice(17, 20)}-${effectKeyValue.slice(20, 32)}`;
       try {
         prepared = await within(sources.prepare(source, draft, context, activeSignal, check),
           8000, 'message-source-prepare-timeout');
         check();
-        await within(store.consumeDraft(id, draft.fingerprint, check, now()), consumeTimeoutMs, 'message-consumption-timeout');
-        check();
-        await effects.begin({
-          actionId,
-          idempotencyKey: effectKeyValue,
-          taskId: context.runId,
-          toolCallId: callId,
-          tool: 'messaging.send',
-          argsHash: effectHash(effectArgs),
-          args: effectArgs,
-          audit: { workerAgentId: context.agentId, maskedRecipient: maskedRecipient(draft.recipient),
-            channel: draft.channel },
+        if (!approvals || typeof approvals.claim !== 'function') fail('message-owner-approval-required');
+        approval = await approvals.claim({
+          action: effectArgs, context: { ...context, toolCallId: callId }, signal: activeSignal, check,
+          beforeClaim: async () => {
+            await within(store.consumeDraft(id, draft.fingerprint, check, now()),
+              consumeTimeoutMs, 'message-consumption-timeout');
+            check();
+          },
         });
-        await effects.attempting(effectKeyValue);
+        effectKeyValue = approval.idempotencyKey;
         attempted = true;
         // This is the tool's own awaited execution boundary, not a best-effort hook.
         const dispatchReceipt = await prepared.dispatch(check);
