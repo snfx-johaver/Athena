@@ -1187,7 +1187,7 @@ async function voiceTransportControl(source, native) {
     callback('task.progress', browserResult);
     context.clientTurnGeneration--;
     assert.equal(browserRefreshes, 1, 'Only the current owned browser-tool result refreshes the window');
-    for (const type of ['widget.update', 'widget.clear']) {
+    for (const type of ['widget.present', 'widget.update', 'widget.clear']) {
       callback('task.presentation_requested', { metadata: { presentation: { ...action, type } } });
       const detail = dispatched.at(-1).detail;
       assert.equal(detail.presentation.type, type);

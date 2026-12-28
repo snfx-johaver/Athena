@@ -13927,8 +13927,7 @@
                 if (presentation && presentation.taskId === task.id
                     && presentation.runId === task.repository_context?.nativeAgent?.runId
                     && presentation.requestId === task.correlation_id) {
-                  window.dispatchEvent(new CustomEvent('frost:native-presentation', { detail:
-                    presentation.type === 'widget.present' ? presentation : {
+                  window.dispatchEvent(new CustomEvent('frost:native-presentation', { detail: {
                       presentation: presentation,
                       isCurrent: function() {
                         return !turn.interrupted && ownsConversation() && turn.generation === clientTurnGeneration;

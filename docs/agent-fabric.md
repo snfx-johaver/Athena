@@ -406,7 +406,9 @@ bindings, validates the existing widget schema and enabled catalog, and persists
 `task.presentation_requested`. This event requests presentation; it is not a
 receipt that the browser rendered anything. The current owning browser forwards
 it through `frost:native-presentation` to the existing widget coordinator, which
-retains its catalog and authorization checks. Arbitrary HTML, unknown or disabled
+retains its catalog and authorization checks. Present, refresh and dismiss all
+require the originating conversation and turn to remain current before changing
+the view. Arbitrary HTML, unknown or disabled
 widgets and foreign-run results are not presentation actions. Existing explicit
 widget controls and layout preferences remain available.
 

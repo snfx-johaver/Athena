@@ -320,11 +320,13 @@ async function main() {
   const mutationStart = frost.indexOf('    async function applyNativeWidgetAction(action, isCurrent) {');
   assert.ok(mutationStart > 0 && mutationStart < start);
   const sourceReads = [], sourceRenders = [], dismissed = [];
+  const opened = [];
   const panel = { dataset: {} };
   const live = vm.createContext({
     restoreGeneration: 1, widgetPreferencesReady: true, enabledWidgetIds: new Set(['github', 'agent-grid']),
     widgetRegistry: new Map([['github', panel], ['agent-grid', panel]]), nativeActivityEnabled: true,
     activityWidgetId: id => id, widgetConnected: () => true,
+    presentWidgetAction: action => { opened.push(action.widgetId); return { label: action.widgetId }; },
     cancelWidgetPresentation: id => dismissed.push(['cancel-highlight', id]),
     removeWidget: (node, persist) => {
       assert.equal(node, panel);
@@ -341,6 +343,10 @@ async function main() {
   });
   vm.runInContext(frost.slice(mutationStart, start), live);
   const applyLive = action => live.applyNativeWidgetAction(action, () => true);
+  assert.equal((await applyLive(action)).label, 'browser-tasks');
+  await assert.rejects(live.applyNativeWidgetAction(action), /no longer current/);
+  await assert.rejects(live.applyNativeWidgetAction(action, () => false), /no longer current/);
+  assert.deepEqual(opened, ['browser-tasks'], 'Retired or unbound requests cannot open widgets');
   assert.equal((await applyLive({ ...mutation, widgetId: 'github' })).status, 'rendered');
   assert.equal(sourceReads[0].url, '/api/frost/widgets/data');
   assert.equal(sourceReads[0].options.credentials, 'same-origin');
