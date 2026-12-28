@@ -12939,17 +12939,16 @@
           toolTimers.clear();
         }
         var nativeVoiceSpokenText = '';
-        var nativeTerminalBody = null;
         var nativeVoiceRender = null;
         var nativeSpeech = nativeTurn && !recoveredTask && !backgroundMode && window.Frost?.voiceController?.createNativeSpeech
           && (surface === 'voice' || window.Frost.voiceController.outputMuted !== true)
           ? window.Frost.voiceController.createNativeSpeech({
             voiceInput: surface === 'voice', timing: voiceTiming,
             onReveal: function(chunk) {
-              if (!nativeSpeech || !ownsConversation() || turn.interrupted || turn.generation !== clientTurnGeneration) return;
+              if (!nativeSpeech || nativeTaskFinished || !ownsConversation()
+                  || turn.interrupted || turn.generation !== clientTurnGeneration) return;
               nativeVoiceSpokenText += chunk;
-              if (nativeTerminalBody) nativeTerminalBody.textContent = nativeVoiceSpokenText;
-              else if (nativeVoiceRender) nativeVoiceRender();
+              if (nativeVoiceRender) nativeVoiceRender();
             },
           }) : null;
         var settleVoiceTask;
@@ -12966,12 +12965,6 @@
           playback = playback.catch(function(error) {
             console.error('[Frost] Native speech failed:', error);
             window.Frost.voiceController.onError('Voice response could not be played. Read the answer in chat.');
-          });
-          playback = playback.then(function() {
-            if (nativeTerminalBody && result?.status === 'completed' && ownsConversation()
-                && !turn.interrupted && turn.generation === clientTurnGeneration) {
-              nativeTerminalBody.innerHTML = formatMarkdown(result.result_summary || 'No reply was returned.', 'assistant');
-            }
           });
           if (!settleVoiceTask) return;
           var settle = settleVoiceTask;
@@ -14042,13 +14035,7 @@
                   : '**' + agentLabel + ' ' + latest.status + '**'
                     + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
-                if (nativeTurn && nativeSpeech && latest.status === 'completed') {
-                  nativeTerminalBody = document.createElement('div');
-                  nativeTerminalBody.textContent = nativeVoiceSpokenText;
-                  taskMessage.replaceChildren(nativeTerminalBody);
-                } else {
-                  taskMessage.innerHTML = formatMarkdown(body, 'assistant');
-                }
+                taskMessage.innerHTML = formatMarkdown(body, 'assistant');
                 var templateReply = ['greeting-template-v1', 'clock-fast-path', 'weather-fast-path']
                   .includes(latest.repository_context?.answerSource);
                 if (nativeTurn && !templateReply) {

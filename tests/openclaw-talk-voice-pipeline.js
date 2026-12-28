@@ -95,6 +95,60 @@ async function main() {
       get resumed() { return resumed; }, get ended() { return ended; } };
   }
   const tick = () => new Promise(resolve => setImmediate(resolve));
+  for (const surface of ['text', 'voice']) {
+    const app = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+    const speechStart = app.indexOf("        var nativeVoiceSpokenText = '';");
+    const speechEnd = app.indexOf('        var turn = beginClientTurn(', speechStart);
+    const terminal = app.match(/onTerminal: function\(latest\) \{([\s\S]*?)\n            \},/);
+    assert(speechStart >= 0 && speechEnd > speechStart && terminal);
+    const answer = Array.from({ length: 125 }, (_, i) =>
+      `- Fixture task ${i + 1}: ${'Read-only task details. '.repeat(2)}`).join('\n');
+    assert(answer.length > 7394, 'exercise a complete answer larger than the live failing payload');
+    let reveal, releaseSpeech, unlocked = 0, finished = 0, previewRenders = 0;
+    const speechPending = new Promise(resolve => { releaseSpeech = resolve; });
+    const task = { id: 'fixture-task', correlation_id: 'fixture-request' };
+    const latest = { ...task, status: 'completed', result_summary: answer,
+      repository_context: { nativeAgent: { conversationId: 'fixture-conversation', runId: 'fixture-run' } } };
+    const context = vm.createContext({
+      surface, nativeTurn: true, recoveredTask: null, backgroundMode: false,
+      unconfirmedOutcomeReported: false, taskExperience: 'agent', voiceTiming: null,
+      ownsConversation: () => true, turn: { generation: 1, interrupted: false }, clientTurnGeneration: 1,
+      nativeTaskFinished: false, nativeActivity: null, task,
+      clearNativeAdmissionTimer() {}, clearNativeToolTimers() {}, clearNativeAnswerPreview() {},
+      updateRequestPath() {}, requestPath: { id: 'request' }, agentLabel: 'Frost',
+      taskMessage: { innerHTML: '', appendChild() {}, replaceChildren(node) { this.innerHTML = node.textContent; } },
+      formatMarkdown: text => text, document: { createElement: () => ({}) },
+      window: {
+        Frost: { voiceController: { outputMuted: false,
+          createNativeSpeech(options) {
+            reveal = options.onReveal;
+            return { finish(text) { assert.equal(text, answer); finished++; return speechPending; },
+              stop() { assert.fail('completion must not cancel answer speech'); } };
+          } } },
+        SNFXNativeReplyMedia: { append() {} }, SNFXNativeExecutionDetails: { append() {} },
+      },
+      chatHistory: [], persistDurableMessage() {}, taskExecution: {}, taskRuntime: 'openclaw',
+      forgeTask: null, conversationGeneration: 0, currentConversationId: 'fixture-conversation',
+      clearGeneration: 0, historyClearGeneration: 0, endChatTurn() { unlocked++; },
+      console,
+    });
+    vm.runInContext(app.slice(speechStart, speechEnd), context);
+    context.nativeVoiceRender = () => { previewRenders++; };
+    reveal('Still working. ');
+    assert.equal(previewRenders, 1, 'speech can still reveal previews before completion');
+    vm.runInContext(`(function(latest) { ${terminal[1]} })`, context)(latest);
+    assert.equal(context.taskMessage.innerHTML, answer,
+      `${surface}: the entire final answer must render while speech remains pending`);
+    assert.equal(finished, 1);
+    assert.equal(unlocked, 1, 'the completed task releases the composer independently of speech');
+    reveal('Late spoken chunk. ');
+    assert.equal(context.taskMessage.innerHTML, answer, 'late speech must not replace the completed answer');
+    assert.equal(previewRenders, 1, 'late reveals cannot revive the answer preview');
+    releaseSpeech();
+    if (context.voiceTaskCompletion) await context.voiceTaskCompletion;
+    await tick();
+    assert.equal(context.taskMessage.innerHTML, answer, 'speech completion preserves the final answer');
+  }
   for (const voiceInput of [false, true]) {
     const f = nativeFixture();
     const speech = f.controller.createNativeSpeech({ voiceInput });
