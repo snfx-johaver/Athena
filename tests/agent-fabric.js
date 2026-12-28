@@ -1684,6 +1684,7 @@ function memoryRepository() {
     const path = require('node:path');
     const { PGlite } = require('@electric-sql/pglite');
     const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+    const { TRUSTED_TURN_LANGUAGE } = require('../lib/nativeAgentMode');
     const { createAgentRouter } = require('../lib/agentRouter');
     const { createRuntimeAdapters } = require('../lib/agentRuntimeAdapters');
     const { createClockFastPath } = require('../lib/frostClock');
@@ -1702,6 +1703,8 @@ function memoryRepository() {
       const daySummaryTitles = Array.from({ length: 126 }, (_, index) =>
         `Open task ${String(index + 1).padStart(3, '0')} with detailed acceptance criteria and context`);
       let daySummaryText = `Calendar, mail and To Do fixture.\nYour open tasks: ${daySummaryTitles.join('; ')}.`;
+      let todoReadText = `Your open To Do tasks:\n${daySummaryTitles.join('\n')}`;
+      let dutchTodoReadText = `Je open taken:\n${daySummaryTitles.join('\n')}`;
       let modelCalls = 0;
       let reconciliations = 0;
       const adapters = createRuntimeAdapters({
@@ -1711,7 +1714,12 @@ function memoryRepository() {
           now: () => new Date('2026-09-30T22:00:00Z'),
         }),
         readOnlyFastPath: async (_route, objective) => ({ text: objective === 'Summarise my day'
-          ? daySummaryText : 'Dagsamenvatting onvolledig: todo ontbreekt.' }),
+          ? daySummaryText
+          : objective === "What's on my To Do list?"
+            ? todoReadText
+            : objective === 'Wat staat er op mijn takenlijst?'
+              ? dutchTodoReadText
+            : 'Dagsamenvatting onvolledig: todo ontbreekt.' }),
         runConversation: async () => { modelCalls++; return { ok: true, text: 'Unexpected model reply' }; },
       });
       adapters.get('openclaw').reconcileNativeTurn = async () => { reconciliations++; return { ok: false }; };
@@ -1779,12 +1787,13 @@ function memoryRepository() {
       assert.equal(recovered.messages[0].content, task.result_summary);
       assert.equal(recovered.messages[0].metadata.answerSource, 'clock-fast-path');
       assert.equal(recovered.messages[0].metadata.runtimeId, 'athena-template');
-      for (const [objective, expected] of [
-        ['Summarise my day', daySummaryText],
-        ['Vat mijn dag samen', 'Dagsamenvatting onvolledig: todo ontbreekt.'],
+      for (const [objective, expected, language] of [
+        ['Summarise my day', daySummaryText, 'en'],
+        ['Vat mijn dag samen', 'Dagsamenvatting onvolledig: todo ontbreekt.', 'nl'],
       ]) {
         const summary = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat',
-          objective, conversationId: conversation.id, turnId: crypto.randomUUID() }, 'alice');
+          objective, conversationId: conversation.id, turnId: crypto.randomUUID(),
+          [TRUSTED_TURN_LANGUAGE]: language }, 'alice');
         assert.equal(summary.ok, true);
         await service.executeTask(summary.task.id);
         const settled = await service.readTask(summary.task.id, 'alice');
@@ -1799,6 +1808,58 @@ function memoryRepository() {
         assert.equal(historyAfterSummary.messages.at(-1).content, expected);
         assert.equal(historyAfterSummary.messages.at(-1).metadata.answerSource, 'day-summary-fast-path');
       }
+      const todoObjective = "What's on my To Do list?";
+      const todoTask = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: todoObjective, conversationId: conversation.id,
+        turnId: crypto.randomUUID() }, 'alice');
+      assert.equal(todoTask.ok, true);
+      await service.executeTask(todoTask.task.id);
+      const settledTodo = await service.readTask(todoTask.task.id, 'alice');
+      assert.equal(settledTodo.status, 'completed');
+      assert.equal(settledTodo.result_summary, todoReadText);
+      assert.ok(settledTodo.result_summary.length > 4000);
+      assert.ok(daySummaryTitles.every(title => settledTodo.result_summary.includes(title)));
+      assert.equal(settledTodo.repository_context.answerSource, 'todo-read-fast-path');
+      const historyAfterTodo = await history.get('alice', conversation.id);
+      assert.equal(historyAfterTodo.messages.at(-1).content, todoReadText);
+      assert.equal(historyAfterTodo.messages.at(-1).metadata.answerSource, 'todo-read-fast-path');
+      const dutchTodoObjective = 'Wat staat er op mijn takenlijst?';
+      const dutchTodoTask = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: dutchTodoObjective, conversationId: conversation.id,
+        turnId: crypto.randomUUID(), [TRUSTED_TURN_LANGUAGE]: 'nl' }, 'alice');
+      assert.equal(dutchTodoTask.ok, true);
+      await service.executeTask(dutchTodoTask.task.id);
+      const settledDutchTodo = await service.readTask(dutchTodoTask.task.id, 'alice');
+      assert.equal(settledDutchTodo.status, 'completed');
+      assert.equal(settledDutchTodo.result_summary, dutchTodoReadText);
+      assert.ok(settledDutchTodo.result_summary.length > 4000);
+      assert.ok(daySummaryTitles.every(title => settledDutchTodo.result_summary.includes(title)));
+      assert.equal(settledDutchTodo.repository_context.answerSource, 'todo-read-fast-path');
+      const historyAfterDutchTodo = await history.get('alice', conversation.id);
+      assert.equal(historyAfterDutchTodo.messages.at(-1).content, dutchTodoReadText);
+      assert.equal(historyAfterDutchTodo.messages.at(-1).metadata.answerSource, 'todo-read-fast-path');
+      todoReadText = 'x'.repeat(20001);
+      const oversizedTodo = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: todoObjective, conversationId: conversation.id,
+        turnId: crypto.randomUUID() }, 'alice');
+      assert.equal(oversizedTodo.ok, true);
+      await service.executeTask(oversizedTodo.task.id);
+      const rejectedTodo = await service.readTask(oversizedTodo.task.id, 'alice');
+      assert.equal(rejectedTodo.status, 'failed');
+      assert.equal(rejectedTodo.error_code, 'read_result_too_large');
+      assert.equal(rejectedTodo.repository_context.answerSource, 'todo-read-fast-path');
+      assert.match(rejectedTodo.result_summary, /To Do list incomplete/);
+      dutchTodoReadText = 'x'.repeat(20001);
+      const oversizedDutchTodo = await service.createTask({ mode: 'native-agent', runtimeId: 'openclaw',
+        experience: 'chat', objective: dutchTodoObjective, conversationId: conversation.id,
+        turnId: crypto.randomUUID(), [TRUSTED_TURN_LANGUAGE]: 'nl' }, 'alice');
+      assert.equal(oversizedDutchTodo.ok, true);
+      await service.executeTask(oversizedDutchTodo.task.id);
+      const rejectedDutchTodo = await service.readTask(oversizedDutchTodo.task.id, 'alice');
+      assert.equal(rejectedDutchTodo.status, 'failed');
+      assert.equal(rejectedDutchTodo.error_code, 'read_result_too_large');
+      assert.equal(rejectedDutchTodo.repository_context.answerSource, 'todo-read-fast-path');
+      assert.match(rejectedDutchTodo.result_summary, /Takenlijst onvolledig/);
       assert.equal(modelCalls, 0);
       assert.equal(reconciliations, 0);
       daySummaryText = 'x'.repeat(20001);
@@ -1810,6 +1871,7 @@ function memoryRepository() {
       const rejectedSummary = await service.readTask(oversizedSummary.task.id, 'alice');
       assert.equal(rejectedSummary.status, 'failed');
       assert.equal(rejectedSummary.error_code, 'read_result_too_large');
+      assert.equal(rejectedSummary.repository_context.answerSource, 'day-summary-fast-path');
       assert.match(rejectedSummary.result_summary, /Day summary incomplete/);
       const adapter = adapters.get('openclaw');
       const realStart = adapter.startNativeTurn.bind(adapter);

@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const crypto = require('node:crypto');
 const { classifyTurn, normalize, createFastPathHandler, READ_REASONS } = require('../lib/turnRouter');
 const { createClockFastPath } = require('../lib/frostClock');
-const { resolveResponseLanguage } = require('../lib/responseLanguage');
+const { resolveResponseLanguage, validateResponseLanguage } = require('../lib/responseLanguage');
 
 assert.match(normalize(' Frost, uh WHAT’S THE WEATHER, please! '), /^what.s the weather$/);
 assert.equal(classifyTurn('Hello').route, 'fast-path');
@@ -21,6 +21,8 @@ assert.equal(classifyTurn('What is the temperature in the office?').route, 'fast
 assert.equal(classifyTurn('Are the lights on in my office?').reason, 'household-state');
 assert.equal(classifyTurn('Zijn de lampen aan in mijn kantoor?').reason, 'household-state');
 assert.equal(classifyTurn('Are the lights on in my offkce?').reason, 'household-state');
+assert.equal(classifyTurn('How many lights are on in my office?').reason, 'household-state');
+assert.equal(classifyTurn('Hoeveel lampen staan aan in mijn kantoor?').reason, 'household-state');
 assert.equal(classifyTurn('Wat voor weer wordt het morgen?').reason, 'weather');
 assert.equal(classifyTurn('What time is it and what is the weather?').reason, 'weather');
 assert.equal(classifyTurn('Unread email today').reason, 'mail-read');
@@ -273,6 +275,38 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     { path: '/api/states/light.office_ceiling', method: 'GET' },
   ]);
 
+  const officeLightIds = Array.from({ length: 14 }, (_, index) => `light.office_${index + 1}`);
+  const officeLightStates = new Map(officeLightIds.map(entity => [entity, 'off']));
+  const countReads = [];
+  const countReader = createFrostReadOnly({
+    homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+      mapping: {
+        badges: officeLightIds.map((entity, index) => ({ entity, name: `Office light ${index + 1}` })),
+        physicalLightGroups: [[officeLightIds[0], officeLightIds[1]]],
+      } }),
+    phrase: async value => value,
+    fetchImpl: async (target, init) => {
+      const entity = new URL(target).pathname.slice('/api/states/'.length);
+      countReads.push({ entity, method: init.method });
+      return new Response(JSON.stringify({ entity_id: entity, state: officeLightStates.get(entity), attributes: {} }), { status: 200 });
+    },
+  });
+  const countAnswer = (text, language) => countReader(classifyTurn(text), text, { language });
+  const englishLightCount = await countAnswer('How many lights are on in my office?', 'en');
+  assert.equal(englishLightCount.text, 'There are 0 of 13 lights on in your office.');
+  assert.equal(validateResponseLanguage(englishLightCount.text, 'en').status, 'match');
+  assert.equal(countReads.length, 14);
+  assert.ok(countReads.every(read => read.method === 'GET'));
+  officeLightStates.set(officeLightIds[0], 'on');
+  const dutchLightCount = await countAnswer('Hoeveel lampen staan aan in mijn kantoor?', 'nl');
+  assert.equal(dutchLightCount.text, 'In je kantoor staan 1 van de 13 lampen aan.');
+  assert.equal(validateResponseLanguage(dutchLightCount.text, 'nl').status, 'match');
+  officeLightStates.set(officeLightIds[0], 'unknown');
+  const unavailableLightCount = await countAnswer('How many lights are on in my office?', 'en');
+  assert.match(unavailableLightCount.text, /cannot check the home state/i);
+  assert.doesNotMatch(unavailableLightCount.text, /\b0\b/,
+    'an incomplete state read must not be reported as a successful zero count');
+
   const failedSummaryLogs = [];
   let summaryPhraseCalls = 0;
   const failedSummaryReader = createFrostReadOnly({
@@ -401,12 +435,23 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal(continuationRequests, 2, 'the original encoded list path is used for both pages');
   const summaryTitles = Array.from({ length: 126 }, (_, index) =>
     `Open task ${String(index + 1).padStart(3, '0')} with detailed acceptance criteria and context`);
+  let summaryDeadlineController;
+  let abortSummaryPhrasing = false;
+  const summaryPhraseLogs = [];
   const largeSummaryReader = createFrostReadOnly({
     accounts: { list: async () => [account],
       withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
     settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
-    phrase: async value => value,
-    logger: { warn() {} },
+    phrase: async (value, _language, signal) => {
+      if (abortSummaryPhrasing) {
+        summaryDeadlineController.abort(new DOMException('Timed out', 'TimeoutError'));
+        signal.throwIfAborted();
+      }
+      return value;
+    },
+    logger: { warn(category, message, metadata) {
+      summaryPhraseLogs.push({ category, message, metadata });
+    } },
     fetchImpl: async target => {
       const url = new URL(target);
       if (url.pathname.endsWith('/calendars')) {
@@ -432,6 +477,30 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.ok(completeSummary.text.length > 4000);
   assert.ok(summaryTitles.every(title => completeSummary.text.includes(title)),
     'all 126 To Do titles survive day-summary construction');
+  summaryPhraseLogs.length = 0;
+  const originalSummaryTimeout = AbortSignal.timeout;
+  try {
+    AbortSignal.timeout = function timeout(ms) {
+      if (ms === 20000) {
+        summaryDeadlineController = new AbortController();
+        return summaryDeadlineController.signal;
+      }
+      return originalSummaryTimeout.call(this, ms);
+    };
+    abortSummaryPhrasing = true;
+    for (const [prompt, language] of [['Summarise my day', 'en'], ['Vat mijn dag samen', 'nl']]) {
+      const sourceFacts = await largeSummaryReader(classifyTurn(prompt), prompt, { language });
+      assert.ok(summaryTitles.every(title => sourceFacts.text.includes(title)),
+        `${language} phrasing timeout falls back to all source facts`);
+      assert.doesNotMatch(sourceFacts.text, /read stage is unavailable|uitleesstap is niet beschikbaar/i);
+    }
+  } finally {
+    abortSummaryPhrasing = false;
+    AbortSignal.timeout = originalSummaryTimeout;
+  }
+  assert.ok(summaryPhraseLogs.length >= 2);
+  assert.ok(summaryPhraseLogs.every(entry => entry.metadata.stage === 'local-inference-phrasing'
+    && entry.metadata.errorClass === 'request-timeout'), JSON.stringify(summaryPhraseLogs));
   for (const badPath of [
     () => '/v1.0/me/todo/lists/other/tasks',
     path => `${path}%ZZ`,
