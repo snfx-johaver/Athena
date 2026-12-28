@@ -110,6 +110,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   const todoListId = 'list+1==';
   let nextLink = false;
   let phraseFailure = false;
+  let summaryPhrase;
   let activeCalendarViews = 0;
   let maxCalendarViews = 0;
   const reader = createFrostReadOnly({
@@ -129,6 +130,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     phrase: async (value, language, _signal, purpose) => {
       phraseCalls.push({ value, language, purpose });
       if (phraseFailure) throw new Error('fixture phrase failure');
+      if (purpose === 'summary' && summaryPhrase) return summaryPhrase(value);
       return value;
     },
     logger: { warn(category, message, metadata) { readLogs.push({ category, message, metadata }); } },
@@ -193,19 +195,29 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.ok(calendarAnswer.calendarStages.calendarGetMs > 0);
   assert.ok(calendarAnswer.calendarStages.calendarRenderMs >= 0);
   assert.ok(maxCalendarViews > 1 && maxCalendarViews <= 4);
+  const phraseCount = phraseCalls.length;
+  phraseFailure = true;
+  assert.equal((await read("What's on my calendar today?")).text, 'Today on your calendar: Fixture; Other.');
+  assert.equal((await read('Wat staat er vandaag op mijn agenda?', 'nl')).text,
+    'Vandaag in je agenda: Fixture; Other.');
   assert.equal((await read("What's on my To Do list?")).text, 'Your open tasks: Fixture.');
   for (const [text, language] of [['Summarise my day', 'en'], ['Vat mijn dag samen', 'nl']]) {
     const summary = await read(text, language);
-    assert.deepEqual(JSON.parse(summary.text), {
-      calendar: language === 'nl' ? 'Vandaag in je agenda: Fixture; Other.'
-        : 'Today on your calendar: Fixture; Other.',
-      mail: language === 'nl' ? 'Je hebt 1 ongelezen e-mail van vandaag in je inbox.'
-        : 'You have 1 unread email from today in your inbox.',
-      todo: language === 'nl' ? 'Je open taken: Fixture.' : 'Your open tasks: Fixture.',
-    });
-    assert.equal(phraseCalls.at(-1).language, language);
-    assert.equal(phraseCalls.at(-1).purpose, 'summary');
+    assert.equal(summary.text, language === 'nl'
+      ? 'Vandaag in je agenda: Fixture; Other.\nJe hebt 1 ongelezen e-mail van vandaag in je inbox.\nJe open taken: Fixture.'
+      : 'Today on your calendar: Fixture; Other.\nYou have 1 unread email from today in your inbox.\nYour open tasks: Fixture.');
   }
+  assert.equal(phraseCalls.length, phraseCount + 2, 'day summaries attempt tool-free model phrasing');
+  assert.equal(phraseCalls.at(-1).purpose, 'summary');
+  phraseFailure = false;
+  summaryPhrase = value => Object.values(JSON.parse(value)).join('\n');
+  const faithfulSummary = await read('Summarise my day');
+  assert.equal(faithfulSummary.text, 'Today on your calendar: Fixture; Other.\n'
+    + 'You have 1 unread email from today in your inbox.\nYour open tasks: Fixture.');
+  summaryPhrase = () => 'You have no calendar events today.';
+  assert.equal((await read('Summarise my day')).text, faithfulSummary.text,
+    'a successful but fact-dropping model response falls back to the source facts');
+  summaryPhrase = undefined;
   const beforeUnsupported = requests.length;
   assert.match((await read('What meetings are on my calendar next week?')).text, /calendar.*unavailable/);
   assert.equal(requests.length, beforeUnsupported);
@@ -364,6 +376,38 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.match(paged.text, /list14-1; list14-2/);
   assert.equal((paged.text.match(/list\d+-[12]/g) || []).length, 30);
   assert.ok(maxActive > 1 && maxActive <= 4);
+  let continuationPath = path => decodeURIComponent(path);
+  let continuationRequests = 0;
+  const encodedListReader = createFrostReadOnly({
+    accounts: { list: async () => [account],
+      withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+    logger: { warn() {} },
+    fetchImpl: async target => {
+      const url = new URL(target);
+      if (url.pathname.endsWith('/todo/lists')) {
+        return new Response(JSON.stringify({ value: [{ id: todoListId }] }));
+      }
+      assert.match(url.pathname, /\/list%2B1%3D%3D\/tasks$/i);
+      continuationRequests++;
+      return new Response(JSON.stringify(url.searchParams.has('page')
+        ? { value: [{ title: 'Second page', status: 'notStarted' }] }
+        : { value: [{ title: 'First page', status: 'notStarted' }],
+          '@odata.nextLink': `https://graph.microsoft.com${continuationPath(url.pathname)}?page=2` }));
+    },
+  });
+  assert.equal((await encodedListReader(classifyTurn(todoQuery), todoQuery, { language: 'en' })).text,
+    'Your open tasks: First page; Second page.');
+  assert.equal(continuationRequests, 2, 'the original encoded list path is used for both pages');
+  for (const badPath of [
+    () => '/v1.0/me/todo/lists/other/tasks',
+    path => `${path}%ZZ`,
+  ]) {
+    continuationPath = badPath;
+    continuationRequests = 0;
+    assert.match((await encodedListReader(classifyTurn(todoQuery), todoQuery, { language: 'en' })).text, /unavailable/);
+    assert.equal(continuationRequests, 1, 'invalid continuation paths are not fetched');
+  }
   badNextLink = true;
   assert.match((await pagedReader(classifyTurn(todoQuery), todoQuery, { language: 'en' })).text, /unavailable/);
   badNextLink = false;

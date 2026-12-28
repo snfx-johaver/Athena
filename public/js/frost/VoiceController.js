@@ -3864,7 +3864,6 @@ export class VoiceController {
           speech = null;
           revised = true;
           text = next;
-          this.onError('The spoken response was revised. Reading the final answer when it is ready.');
         }
         return;
       }
