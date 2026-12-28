@@ -1,5 +1,6 @@
 import { assistantText } from './identity.js?v=4';
 import { normalisePhone } from '../communication/contactsQuality.js?v=1';
+import { createPollBackoff } from './pollBackoff.js?v=1';
 const EXAMPLES = [
   'Call a restaurant in Hilversum and reserve a table for four tomorrow at 19:00.',
   'Call the garage and ask for the earliest appointment next week.',
@@ -68,6 +69,7 @@ export function createCallsWidget(options = {}) {
   const doc = options.document || document;
   const win = options.window || window;
   const fetcher = options.fetch || ((url, init) => win.snfxCsrfFetch(url, init));
+  const pollBackoff = createPollBackoff();
   const conversation = options.conversation || (() => ({ id: '' }));
   const node = (tag, cls = '', text = '') => {
     const item = doc.createElement(tag); item.className = cls; item.textContent = text; return item;
@@ -324,9 +326,10 @@ export function createCallsWidget(options = {}) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ operation, ...(retained || operation === 'readiness' ? {} : { conversationId: conversation().id }), ...extra }),
         signal: controller.signal });
+      pollBackoff.observe(response);
       const data = await response.json().catch(() => null);
       if (!response.ok) {
-        const error = new Error(data?.message || `Calls request failed (HTTP ${response.status}). Check the Gateway connection.`);
+        const error = new Error(data?.message || data?.error || `Calls request failed (HTTP ${response.status}). Check the Gateway connection.`);
         error.code = data?.code;
         throw error;
       }
@@ -690,6 +693,11 @@ export function createCallsWidget(options = {}) {
   });
   async function refresh() {
     if (!active || pending || busy) return;
+    if (pollBackoff.remaining()) {
+      clearTimeout(timer);
+      timer = setTimeout(() => void refresh(), pollBackoff.remaining());
+      return;
+    }
     if (administratorHistory()) { await refreshRetainedHistory(); return; }
     const id = conversation().id;
     if (boundConversation !== id) reset(id);
@@ -726,7 +734,7 @@ export function createCallsWidget(options = {}) {
       }
     } finally {
       pending = false; disable();
-      if (active) timer = setTimeout(() => void refresh(), currentGeneration === generation ? 5000 : 0);
+      if (active) timer = setTimeout(() => void refresh(), Math.max(pollBackoff.remaining(), currentGeneration === generation ? 5000 : 0));
     }
   }
   async function refreshRetainedHistory() {
