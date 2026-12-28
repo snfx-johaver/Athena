@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.146.8](https://github.com/snfx-johaver/Athena/compare/v5.146.7...v5.146.8) (2026-12-28)
+
+
+### Fixed
+
+* back off rate-limited widget polling ([efa96ed](https://github.com/snfx-johaver/Athena/commit/efa96edb56cf56e08abc2eec945a633fe6fae6b1))
+* clarify calendar errors and resize widget ([c50dd37](https://github.com/snfx-johaver/Athena/commit/c50dd378ceb70bd317e1796aa7dbb392587a60d8))
+* generate asset cache keys during image builds ([a0f9cc4](https://github.com/snfx-johaver/Athena/commit/a0f9cc48a088be986fe95beff3622d3641812a1c))
+* preserve weather speech after status updates ([6177c12](https://github.com/snfx-johaver/Athena/commit/6177c12c351620f11dc9fb73852305a010910c33))
+* render completed answers independently of speech playback ([8afda36](https://github.com/snfx-johaver/Athena/commit/8afda3693c64d8cbe7aa4e23ed9a428db94f9f0c))
+* **voice:** honor wake briefing settings ([071ef23](https://github.com/snfx-johaver/Athena/commit/071ef230ab645a43071418a5bde980841952cf97))
+
+
+### Maintenance
+
+* integrate 5.146.7 release baseline ([e531757](https://github.com/snfx-johaver/Athena/commit/e5317575b9a36cc063a8fdb5a39535bcca5810f6))
+
 ## [5.146.7](https://github.com/snfx-johaver/Athena/compare/v5.146.6...v5.146.7) (2026-12-28)
 
 
