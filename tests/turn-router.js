@@ -307,6 +307,53 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.doesNotMatch(unavailableLightCount.text, /\b0\b/,
     'an incomplete state read must not be reported as a successful zero count');
 
+  const aggregateParent = 'light.office_aggregate';
+  const aggregateChildren = ['light.office_child_1', 'light.office_child_2'];
+  const aggregateLightIds = [aggregateParent, ...aggregateChildren,
+    ...Array.from({ length: 11 }, (_, index) => `light.office_standalone_${index + 1}`)];
+  const aggregateLightStates = new Map(aggregateLightIds.map(entity => [entity, 'off']));
+  const aggregateReads = [];
+  let aggregateParentMembers = aggregateChildren;
+  const aggregateCountReader = createFrostReadOnly({
+    homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+      mapping: { badges: aggregateLightIds.map(entity => ({ entity, name: entity.replace(/[_.]/g, ' ') })) } }),
+    phrase: async value => value,
+    fetchImpl: async (target, init) => {
+      const entity = new URL(target).pathname.slice('/api/states/'.length);
+      aggregateReads.push({ entity, method: init.method });
+      return new Response(JSON.stringify({
+        entity_id: entity,
+        state: aggregateLightStates.get(entity),
+        attributes: entity === aggregateParent ? { entity_id: aggregateParentMembers } : {},
+      }), { status: 200 });
+    },
+  });
+  const aggregateCountAnswer = () => aggregateCountReader(classifyTurn('How many lights are on in my office?'),
+    'How many lights are on in my office?', { language: 'en' });
+  aggregateLightStates.set(aggregateParent, 'on');
+  aggregateLightStates.set(aggregateChildren[0], 'on');
+  const parentOnCount = await aggregateCountAnswer();
+  assert.equal(parentOnCount.text, 'There is 1 of 13 lights on in your office.',
+    'an aggregate parent on with one child on counts only the physical child');
+  assert.equal(aggregateReads.length, 14);
+  assert.ok(aggregateReads.every(read => read.method === 'GET'));
+  aggregateLightStates.set(aggregateParent, 'off');
+  aggregateLightStates.set(aggregateChildren[0], 'off');
+  aggregateReads.length = 0;
+  const parentOffCount = await aggregateCountAnswer();
+  assert.equal(parentOffCount.text, 'There are 0 of 13 lights on in your office.',
+    'an aggregate parent off is excluded from the physical total');
+  assert.equal(aggregateReads.length, 14);
+  assert.ok(aggregateReads.every(read => read.method === 'GET'));
+  aggregateParentMembers = [...aggregateChildren, 'light.office_unmapped'];
+  aggregateReads.length = 0;
+  const unavailableAggregateCount = await aggregateCountAnswer();
+  assert.match(unavailableAggregateCount.text, /cannot check the home state/i);
+  assert.equal(aggregateReads.length, 14);
+  assert.ok(aggregateReads.every(read => read.method === 'GET'));
+  assert.ok(!aggregateReads.some(read => read.entity === 'light.office_unmapped'),
+    'aggregate membership must not expand the configured read allowlist');
+
   const failedSummaryLogs = [];
   let summaryPhraseCalls = 0;
   const failedSummaryReader = createFrostReadOnly({
