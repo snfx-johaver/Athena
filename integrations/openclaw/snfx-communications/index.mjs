@@ -16,7 +16,7 @@ import guidance from './guidance.cjs';
 
 export default definePluginEntry({
   id: 'snfx-communications', name: 'Private communications',
-  description: 'Owner-scoped ingested Signal history and exact-draft human-approved messaging.',
+  description: 'Owner-scoped Signal history and permission-scoped exact-draft and direct NEXUS messaging.',
   register(api) {
     if (api.config?.plugins?.entries?.['snfx-communications']?.hooks?.allowConversationAccess !== true) {
       fail('communications-prompt-hook-authorization-required');
@@ -35,13 +35,11 @@ export default definePluginEntry({
       channel: sessionDeliveryChannel, getConfig: getRuntimeConfig, resolveSendPolicy });
     const send = createMessagingSender({ store, effects, getEntry, normalizeChannel: normalizeChannelId,
       sources: messagingSources });
-    const nexusSend = createNexusMessageSender({ store, getEntry });
+    const nexusSend = createNexusMessageSender({ store, getEntry, sources: messagingSources, effects });
     if (typeof api.registerTrustedToolPolicy !== 'function') fail('trusted-message-policy-runtime-required');
-    api.registerTrustedToolPolicy({ id: 'private-communications-draft-approval',
-      description: 'Deny messaging writes until the app approval receipt is available.',
-      evaluate: (event, context) => event.toolName === 'messaging_send'
-        ? { block: true, blockReason: 'message-app-approval-receipt-required' }
-        : event.toolName === 'nexus_messaging_send'
+    api.registerTrustedToolPolicy({ id: 'private-communications-send-policy',
+      description: 'Allow only permission-scoped dedicated message tools; deny raw native channel writes.',
+      evaluate: (event, context) => event.toolName === 'nexus_messaging_send'
           ? context?.agentId === 'nexus' ? undefined : { block: true, blockReason: 'nexus-agent-only' }
           : send.evaluate(event, context) });
     api.on('before_prompt_build', createMessagingPromptHook({ store, getEntry, logger: api.logger }));
@@ -66,7 +64,8 @@ export default definePluginEntry({
         }, drafts: send.drafts(context, signal),
         notice: 'Signal shows only granted ingested personal transcripts, not an account inbox. '
           + 'WhatsApp history is available only through the configured native source’s supported read tools. '
-          + 'Sending is unavailable until an app approval receipt can be verified.' };
+          + 'A current messaging_send invocation can send one exact, unexpired draft without an owner receipt. '
+          + 'NEXUS also has a direct-send tool subject to the configured source and recipient permissions.' };
         context.assertInvocationCurrent();
         if (store.read().revision !== state.revision) fail('communications-grant-changed');
         assertCaller(context, store.read(), getEntry);
@@ -88,7 +87,7 @@ export default definePluginEntry({
     api.registerTool({ contextVersion: 2, create: context => ({
       name: 'messaging_help',
       description: 'WhatsApp and Signal private-message access, exact read/send tool discovery, coverage limits '
-        + 'and mandatory draft-first human approval. Read this contract before private messaging. No message content is read.',
+        + 'and permission-scoped exact-draft and direct NEXUS sends. Read this contract before private messaging. No message content is read.',
       parameters: { type: 'object', additionalProperties: false, properties: {} },
       async execute(_callId, input, signal) {
         signal?.throwIfAborted();
@@ -101,8 +100,8 @@ export default definePluginEntry({
     }) }, { optional: true, names: ['messaging_help'] });
     api.registerTool({ contextVersion: 2, create: context => ({
       name: 'messaging_draft',
-      description: 'Persist and show an exact private WhatsApp or Signal text draft and recipient without sending or approving it. '
-        + 'Initial send requests are not approval. Edits require a new draft and subsequent native approval.',
+      description: 'Persist and show an exact private WhatsApp or Signal text draft and recipient without sending it. '
+        + 'Sending requires a separate current messaging_send invocation; edits require a new draft.',
       parameters: { type: 'object', additionalProperties: false, required: ['channel', 'recipient', 'message'], properties: {
         channel: { type: 'string', enum: ['whatsapp', 'signal'] }, recipient: { type: 'string', maxLength: 80 },
         message: { type: 'string', minLength: 1, maxLength: 2000 },
@@ -114,17 +113,20 @@ export default definePluginEntry({
     }) }, { optional: true, names: ['messaging_draft'] });
     api.registerTool({ contextVersion: 2, create: context => bindMessagingSendTool({
       name: 'messaging_send',
-      description: 'Sending is unavailable until an app approval receipt for the exact draft can be verified.',
+      description: 'Send one exact, unexpired draft through the configured channel and source permissions. '
+        + 'No owner approval receipt is required. Unknown outcomes are never retried automatically.',
       parameters: { type: 'object', additionalProperties: false, required: ['draftId'],
         properties: { draftId: { type: 'string', format: 'uuid' } } },
-      async execute() {
-        fail('message-app-approval-receipt-required');
+      async execute(callId, input, signal, boundContext) {
+        const result = await send.send(boundContext, input, callId, signal);
+        return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
       },
     }, context) }, { optional: true, names: ['messaging_send'] });
     api.registerTool({ contextVersion: 2, create: context => bindNexusMessageTool({
       name: 'nexus_messaging_send',
-      description: 'NEXUS messaging is currently held because stock OpenClaw does not provide atomic admission against '
-        + 'the parent session generation. No approval or message is sent.',
+      description: 'Send one exact WhatsApp or Signal text through the configured NEXUS source permissions. '
+        + 'No owner approval receipt or worker-root grant is required. The source recipient/account permissions still apply; '
+        + 'unknown outcomes are never retried automatically, and the 20-per-hour limit is enforced.',
       parameters: { type: 'object', additionalProperties: false, required: ['channel', 'recipient', 'message'],
         properties: {
           channel: { type: 'string', enum: ['whatsapp', 'signal'] },
@@ -171,10 +173,6 @@ export default definePluginEntry({
               if (!sameBinding(binding, entry) || !isSignalSource(entry, sessionDeliveryChannel, sessionDeliveryOrigin)) {
                 fail('invalid-personal-signal-source');
               }
-            }
-            for (const binding of grant.workerRoots || []) {
-              const entry = getEntry(binding.agentId, binding.sessionKey);
-              if (!sameBinding(binding, entry) || !personal(entry)) fail('invalid-worker-root');
             }
           });
           assertCurrent();

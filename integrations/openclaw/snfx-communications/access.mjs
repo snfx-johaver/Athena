@@ -34,39 +34,24 @@ export function validateBinding(value, agentId) {
   return { sessionKey: value.sessionKey, sessionId: value.sessionId, lifecycleRevision: value.lifecycleRevision };
 }
 
-export function validateWorkerRootBinding(value) {
-  if (!keys(value, ['agentId', 'sessionKey', 'sessionId', 'lifecycleRevision'])
-      || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(value.agentId || '')) fail('invalid-worker-root-binding');
-  return { agentId: value.agentId, ...validateBinding({
-    sessionKey: value.sessionKey, sessionId: value.sessionId, lifecycleRevision: value.lifecycleRevision,
-  }, value.agentId) };
-}
-
 export function validateGrant(value) {
   if (!keys(value, ['agentId', 'callers', 'signalSources', 'signalRead', 'whatsappRead', 'signalSend', 'whatsappSend',
-    'signalRecipients', 'personalChats', 'workerRoots'])
+    'signalRecipients', 'personalChats'])
       || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(value.agentId || '')
       || ['signalRead', 'whatsappRead', 'signalSend', 'whatsappSend'].some(key => typeof value[key] !== 'boolean')
       || value.personalChats !== undefined && typeof value.personalChats !== 'boolean'
       || !Array.isArray(value.callers) || value.callers.length < 1 || value.callers.length > 32
       || !Array.isArray(value.signalSources) || value.signalSources.length > 8
-      || value.workerRoots !== undefined && (!Array.isArray(value.workerRoots) || value.workerRoots.length > 16)
       || !Array.isArray(value.signalRecipients) || value.signalRecipients.length > 16
       || value.signalRecipients.some(recipient => !/^\+[1-9][0-9]{6,14}$/.test(recipient))
       || value.signalSend && !value.signalRecipients.length
       || (value.signalRead || value.signalSend) && !value.signalSources.length) fail('invalid-communications-grant');
   const callers = value.callers.map(binding => validateBinding(binding, value.agentId));
   const signalSources = value.signalSources.map(binding => validateBinding(binding, value.agentId));
-  const workerRoots = (value.workerRoots || []).map(validateWorkerRootBinding);
   for (const bindings of [callers, signalSources]) {
     if (new Set(bindings.map(binding => binding.sessionKey)).size !== bindings.length) fail('duplicate-session-binding');
   }
-  if (new Set(workerRoots.map(binding => `${binding.agentId}:${binding.sessionKey}`)).size !== workerRoots.length) {
-    fail('duplicate-worker-root-binding');
-  }
-  return { ...value, callers, signalSources,
-    ...(value.workerRoots === undefined ? {} : { workerRoots }),
-    signalRecipients: [...new Set(value.signalRecipients)] };
+  return { ...value, callers, signalSources, signalRecipients: [...new Set(value.signalRecipients)] };
 }
 
 export function createAccessStore({ readFile, writeFile, withLock,
@@ -104,7 +89,6 @@ export function createAccessStore({ readFile, writeFile, withLock,
       whatsappSend: grant?.whatsappSend === true, personalChats: grant?.personalChats === true,
       callerCount: grant?.callers.length || 0,
       signalSourceCount: grant?.signalSources.length || 0, signalRecipientCount: grant?.signalRecipients.length || 0,
-      workerRootCount: grant?.workerRoots?.length || 0,
       draftCount: Object.keys(state.drafts).length,
       attemptCount: Object.keys(state.attempts).length };
   };

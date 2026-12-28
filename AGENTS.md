@@ -13,21 +13,25 @@ Short on purpose. Reference material lives in `docs/`.
 3. **Read-only by construction:** home state, weather, mail, To Do and calendar reads use fixed app-code reads (allowlisted HA state GETs, weather source, Graph GETs). The model only phrases the result, with zero tools. No write-capable client, no `dispatch_action`, no MCP catalog.
 4. **No fall-through:** a recognised read intent that misses returns a named failure in the turn language, never a write-capable `frost` session.
 5. **Self-test:** owner-scripted read-only turns may be sent through the Athena UI in an isolated browser (Playwright, or Edge via the GitHub Copilot plugin) once 3 is installed. Lights are read, never switched.
-6. **Synthetic approvals** are allowed in CI, Regression and disposable fixtures. Production approvals come only from the owner's own tap; never press, simulate or delegate one.
+6. **Synthetic approvals** are allowed in CI, Regression and disposable fixtures. Other production approvals come only from the owner's own tap; never press, simulate or delegate one. Calls and messages follow decisions 12–13 and do not use owner approval receipts.
 7. **Timebox:** 45 min per investigation, then ship the narrowest fail-closed version or park it with the next step. Unverified-but-fail-closed is shippable. No edge-case hunting on merged code unless a live test fails.
 8. **Autonomy:** fix forward, merge on green, install via stock Admin apply, no owner presence needed.
 9. **Stop rule:** before ending for any reason, post the reason and exact next step on the tracking PR.
 10. **Lean mode:**
     - "Stock only" means no Gateway/OpenClaw core patches. Athena app code may add wrappers, routes and state as needed.
-    - Effects that cannot be proven exactly-once ship as: owner tap → one-use receipt → attempt once → result or `unknown` (never retried, owner notified). No cross-process atomicity proof required. This applies to calls, messages, board posts and calendar writes.
-    - Owner button: owner tap, receipt bound to action + target, single use. No turn-race or language-race proofs.
+    - Effects that cannot be proven exactly-once ship as: owner tap → one-use receipt → attempt once → result or `unknown` (never retried, owner notified). No cross-process atomicity proof required. This applies to board posts and calendar writes; calls and messages follow decisions 12–13.
+    - Owner button: owner tap, receipt bound to action + target, single use. No turn-race or language-race proofs. This applies to owner-gated features, not calls or messages under decisions 12–13.
+
+## Owner decisions 28-12-2026 (binding)
+12. **Direct effects:** Frost/NEXUS outbound calls and messages execute without an owner approval receipt. Preserve existing destination, channel, account and source permissions. Audit each attempt with timestamp, worker/persona, masked recipient, channel and outcome; unknown outcomes are never automatically retried; provide undo only where the existing source supports it. Limit outbound messages to 20 attempts per rolling hour.
+13. **NEXUS dispatch:** NEXUS child/persona calls and messages do not require worker-root grants or a root-generation admission fence. Keep current invocation binding, source permissions and exact recipient controls; do not change credentials or external platform access controls.
     - Reports: pass / fail / not run, one-line reason. No caveat paragraphs.
 
 ## Authorisation
 - **GO (log one line):** code, PRs, merge on green, releases, installs, operator replacement, config/allowlists, Workshop mode, restarts, rollbacks, bookkeeping deletes, read-only calls and self-tests, smoke tests.
 - **GO WITH CHECKPOINT:** durable-data migrations/restores; the stock pre-install checkpoint counts.
-- **STOP AND ASK (`ask_user`):** deleting durable data without a checkpoint, contacting anyone but the owner, spending, exposing credentials, physical action.
-- Owner tests only via the owner's tap: calls to `owner_test_numbers` (last 3 digits only in writing); a "FROST TEST - delete me" event on the family calendar, no attendees, no recurrence.
+- **STOP AND ASK (`ask_user`):** deleting durable data without a checkpoint, contacting anyone but the owner outside the calls/messages authorized by decisions 12–13, spending, exposing credentials, physical action.
+- Calendar owner test only via the owner's tap: a "FROST TEST - delete me" event on the family calendar, no attendees, no recurrence.
 - Roll back only on unhealthy app/Gateway, broken Chat/Talk, or durable-data loss; otherwise fix forward.
 - Do not remove the local 4B model without owner approval of the inventory.
 

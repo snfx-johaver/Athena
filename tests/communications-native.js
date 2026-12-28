@@ -52,7 +52,8 @@ async function fixture() {
   const reader = createSignalReader({ store, getEntry, channel: entry => entry.channel, origin: entry => entry.origin,
     readPage: async input => { pages.push(input); return readPage(input); }, now: () => clock });
   const sources = { describe: () => ({ hash: sourceHash }),
-    prepare: async () => ({ async dispatch(check) { check(); sent++; }, async close() {} }) };
+    prepare: async () => ({ async dispatch(check) { check(); sent++; return { messageId: 'synthetic-message' }; },
+      async close() {} }) };
   const effects = { async begin() {}, async attempting() {}, async settle() {} };
   return { entries, getEntry, store, grant, context, reader, pages, sources, config,
     setPage(value) { readPage = value; }, invalidate() { current = false; },
@@ -227,11 +228,8 @@ test('explicit personal-chat consent admits new WhatsApp and Signal callers with
   }
   for (const input of [draftInput(), { channel: 'signal', recipient: '+15555550123', message: 'Synthetic Signal draft' }]) {
     const { event } = await staged(f, sender, input);
-    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /exact-human-message-approval-required/);
-    const approval = sender.evaluate(event, f.context).requireApproval;
-    assert.ok(approval);
-    approval.onResolution('allow-once');
-    assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
+    assert.equal(sender.evaluate(event, f.context), undefined);
+    assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'submitted');
   }
   assert.equal(f.sent(), 2);
   const next = { ...f.entries.get(f.context.sessionKey), sessionId: '00000000-0000-4000-8000-000000000005' };
@@ -286,7 +284,7 @@ test('personal-chat consent retains root, channel, source, caller and revocation
   await assert.rejects(f.store.update({ expectedRevision: f.store.status().revision,
     grant: { ...f.grant, personalChats: 'true' } }, () => {}, () => {}), /invalid-communications-grant/);
 });
-test('personal-chat reads and approved drafts lose authority when their granted root changes during I/O', async () => {
+test('personal-chat reads and drafts lose authority when their granted root changes during I/O', async () => {
   const f = await personalChatFixture();
   f.setPage(async () => {
     f.entries.get(caller.sessionKey).lifecycleRevision = 'replaced-root';
@@ -294,7 +292,7 @@ test('personal-chat reads and approved drafts lose authority when their granted 
   });
   await assert.rejects(f.reader(f.context, {}), /communications-caller-not-authorized/);
   const g = await personalChatFixture(), sender = g.sender(), { event } = await staged(g, sender);
-  sender.evaluate(event, g.context).requireApproval.onResolution('allow-once');
+  assert.equal(sender.evaluate(event, g.context), undefined);
   g.entries.get(caller.sessionKey).lifecycleRevision = 'replaced-root';
   await assert.rejects(sender.send(g.context, event.params, g.context.toolCallId), /communications-caller-not-authorized/);
   assert.equal(g.sent(), 0);
@@ -334,27 +332,23 @@ async function staged(f, sender, input = draftInput()) {
   const draft = await sender.draft(f.context, input);
   return { draft, event: { toolName: 'messaging_send', params: { draftId: draft.draftId } } };
 }
-test('persisted draft is side-effect-free and genuine approval displays the complete immutable channel/recipient/body', async () => {
+test('persisted draft is side-effect-free and send admission preserves the exact channel/recipient/body', async () => {
   const f = await fixture(), sender = f.sender(), { draft, event } = await staged(f, sender);
   assert.equal(draft.status, 'draft-only');
+  assert.equal(draft.notice, 'Draft only; it has not been sent.');
   assert.equal(f.store.read().drafts[draft.draftId].message, draftInput().message);
   assert.equal(f.sent(), 0);
-  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /human-message-approval-required/);
-  const request = sender.evaluate(event, f.context);
-  assert.deepEqual(request.requireApproval.allowedDecisions, ['allow-once', 'deny']);
-  assert.ok(request.requireApproval.description.includes(draft.recipientLabel));
+  assert.equal(sender.evaluate(event, f.context), undefined);
   assert.equal(draft.recipientLabel, '+15555550123');
-  assert.equal(request.requireApproval.description.includes('@s.whatsapp.net'), false);
-  assert.ok(request.requireApproval.description.includes(draft.message));
-  assert.ok(request.requireApproval.description.length <= 512);
   const forged = { ...event, params: { ...event.params, approved: true } };
   assert.equal(sender.evaluate(forged, { ...f.context, toolCallId: 'forged' }).block, true);
-  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /human-message-approval-required/);
-  assert.equal(f.store.status().attemptCount, 0);
-  assert.equal(f.sent(), 0);
+  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'submitted');
+  assert.equal(f.store.status().attemptCount, 1);
+  assert.equal(f.sent(), 1);
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
   await assert.rejects(sender.draft(f.context, { ...draftInput(), message: 'x'.repeat(600) }), /complete-preview-limit/);
 });
-test('messaging persists before transport and retains an unconfirmed source receipt as unknown', async () => {
+test('messaging persists before transport and audits a source-accepted message without retry authority', async () => {
   const f = await fixture(), calls = [];
   const effects = {
     async begin(input) { calls.push(['begin', input]); return input; },
@@ -362,28 +356,28 @@ test('messaging persists before transport and retains an unconfirmed source rece
     async settle(key, state, options) { calls.push(['settle', key, state, options]); },
   };
   const sender = f.sender({ effects }), { draft, event } = await staged(f, sender);
-  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+  assert.equal(sender.evaluate(event, f.context), undefined);
   f.sources.prepare = async () => ({ async dispatch(check) {
     check();
     assert.deepEqual(calls.map(call => call[0]), ['begin', 'attempting']);
     return { messageId: 'provider-message-1' };
   }, async close() {} });
   const receipt = await sender.send(f.context, event.params, f.context.toolCallId);
-  assert.equal(receipt.status, 'unknown');
-  assert.equal(receipt.retryAllowed, false);
-  assert.match(receipt.notice, /Delivery could not be confirmed/);
+  assert.equal(receipt.status, 'submitted');
+  assert.match(receipt.notice, /Recipient delivery is not independently confirmed/);
   assert.equal(calls[0][0], 'begin');
   assert.equal(calls[0][1].taskId, f.context.runId);
   assert.equal(calls[0][1].toolCallId, f.context.toolCallId);
   assert.notEqual(calls[0][1].actionId, draft.draftId);
   assert.equal(calls[1][0], 'attempting');
   assert.equal(calls[2][0], 'settle');
-  assert.equal(calls[2][2], 'unknown');
+  assert.equal(calls[2][2], 'succeeded');
+  assert.equal(calls[2][3].auditOutcome, 'submitted');
   assert.equal(calls[2][3].externalRef, 'provider-message-1');
 });
-test('approved messaging without a ledger fails before consuming the draft or sending', async () => {
+test('messaging without a ledger fails before consuming the draft or sending', async () => {
   const f = await fixture(), sender = f.sender({ effects: null }), { draft, event } = await staged(f, sender);
-  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+  assert.equal(sender.evaluate(event, f.context), undefined);
   await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /message-effects-ledger-required/);
   assert.equal(f.store.status().attemptCount, 0);
   assert.ok(f.store.read().drafts[draft.draftId]);
@@ -404,7 +398,7 @@ test('success-shaped invalid ledger receipts cannot authorize message dispatch',
         return { ok: true, json: async () => ({ source: 'frost-effects', effect }) };
       } });
     const sender = f.sender({ effects }), { event } = await staged(f, sender);
-    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    assert.equal(sender.evaluate(event, f.context), undefined);
     await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /effects-bridge-invalid-receipt/);
     assert.equal(f.sent(), 0);
   }
@@ -436,18 +430,18 @@ test('messaging tool binds the stock per-call turn and rejects changed or replay
   await assert.rejects(tool.execute('different', bound), /current-message-invocation/);
   assert.equal(executions, 1);
 });
-test('a lost settlement after source acceptance reports unknown without a second settlement or send', async () => {
+test('a lost settlement after source acceptance reports unknown without retrying the send or settlement', async () => {
   const f = await fixture();
   let settlements = 0, dispatches = 0;
   const effects = { async begin() {}, async attempting() {}, async settle() {
     settlements++; throw new Error('ledger response unavailable');
   } };
   const sender = f.sender({ effects }), { event } = await staged(f, sender);
-  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+  assert.equal(sender.evaluate(event, f.context), undefined);
   f.sources.prepare = async () => ({ async dispatch(check) {
     check(); dispatches++; return { messageId: 'source-only' };
   }, async close() {} });
-  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /delivery and ledger settlement are unconfirmed/);
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /ledger settlement is unconfirmed/);
   await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
   assert.equal(dispatches, 1);
   assert.equal(settlements, 1);
@@ -462,6 +456,7 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
   const { createMessagingEffects } = await load('send-policy.mjs');
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/017_frost_effect_approval_receipts.sql'), 'utf8'));
   let unavailable = false, sends = 0;
   const query = (...args) => {
@@ -479,87 +474,96 @@ test('messaging uses the real effects HTTP route and blocks lost or unavailable 
   try {
     const effects = createMessagingEffects({ baseUrl: `http://127.0.0.1:${server.address().port}`, bearer });
     const f = await fixture(), sender = f.sender({ effects }), { event } = await staged(f, sender);
-    const missingReceipt = await fetch(`http://127.0.0.1:${server.address().port}/api/communication/native/frost-effects`, {
+    const missingAudit = await fetch(`http://127.0.0.1:${server.address().port}/api/communication/native/frost-effects`, {
       method: 'POST', headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
       body: JSON.stringify({ operation: 'begin', actionId: '00000000-0000-4000-8000-000000000099',
-        idempotencyKey: 'missing-approval-receipt', taskId: f.context.runId, toolCallId: 'missing-receipt-call',
+        idempotencyKey: 'missing-audit-metadata', taskId: f.context.runId, toolCallId: 'missing-audit-call',
         tool: 'messaging.send', argsHash: 'a'.repeat(64), args: {} }),
     });
-    assert.equal(missingReceipt.status, 403, 'The independently scoped messaging bridge requires an approval receipt');
+    assert.equal(missingAudit.status, 400, 'The effects bridge requires audit metadata for every outbound message');
+    assert.equal((await missingAudit.json()).code, 'message-attempt-audit-required');
     assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_effects')).rows[0].count, 0);
-    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    const direct = await fetch(`http://127.0.0.1:${server.address().port}/api/communication/native/frost-effects`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'begin', actionId: '00000000-0000-4000-8000-000000000098',
+        idempotencyKey: 'nexus-direct-no-receipt', taskId: f.context.runId, toolCallId: 'nexus-direct-call',
+        tool: 'messaging.send', argsHash: 'b'.repeat(64), args: { channel: 'whatsapp', to: '15555550123@s.whatsapp.net' },
+        audit: { workerAgentId: 'nexus', maskedRecipient: '+*******0123', channel: 'whatsapp' } }),
+    });
+    assert.equal(direct.status, 200, 'A direct NEXUS message effect does not require an owner approval receipt');
+    const directEffect = (await direct.json()).effect;
+    assert.equal(directEffect.approval_receipt, undefined);
+    assert.equal(directEffect.worker_agent_id, 'nexus');
+    assert.equal(directEffect.masked_recipient, '+*******0123');
+    assert.equal(directEffect.channel, 'whatsapp');
+    assert.equal(sender.evaluate(event, f.context), undefined);
     f.sources.prepare = async () => ({ async dispatch(check) {
       check();
-      assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'attempting');
+      assert.equal((await db.query('SELECT state FROM frost_effects WHERE tool_call_id=$1',
+        [f.context.toolCallId])).rows[0].state, 'attempting');
       sends++;
       throw new Error('provider receipt lost');
     }, async close() {} });
-    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /delivery could not be confirmed/);
-    assert.equal((await db.query('SELECT state FROM frost_effects')).rows[0].state, 'unknown');
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /outcome is unknown/);
+    assert.equal((await db.query('SELECT state FROM frost_effects WHERE tool_call_id=$1',
+      [f.context.toolCallId])).rows[0].state, 'unknown');
     await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
     const replay = await fixture(), replaySender = replay.sender({ effects }), replayDraft = await staged(replay, replaySender);
-    replaySender.evaluate(replayDraft.event, replay.context).requireApproval.onResolution('allow-once');
+    assert.equal(replaySender.evaluate(replayDraft.event, replay.context), undefined);
     replay.sources.prepare = async () => ({ async dispatch() { sends++; }, async close() {} });
     await assert.rejects(replaySender.send(replay.context, replayDraft.event.params, replay.context.toolCallId));
     assert.equal(sends, 1, 'The same turn and tool call cannot dispatch a second draft');
     const accepted = await fixture();
     accepted.context.toolCallId = 'accepted-call';
     const acceptedSender = accepted.sender({ effects }), acceptedDraft = await staged(accepted, acceptedSender);
-    acceptedSender.evaluate(acceptedDraft.event, accepted.context).requireApproval.onResolution('allow-once');
+    assert.equal(acceptedSender.evaluate(acceptedDraft.event, accepted.context), undefined);
     accepted.sources.prepare = async () => ({ async dispatch(check) {
       check(); sends++; return { messageId: 'source-only-receipt' };
     }, async close() {} });
     const acceptedResult = await acceptedSender.send(accepted.context, acceptedDraft.event.params, accepted.context.toolCallId);
-    assert.equal(acceptedResult.status, 'unknown');
+    assert.equal(acceptedResult.status, 'submitted');
     const effect = (await db.query("SELECT action_id, idempotency_key, task_id, tool_call_id, args_hash FROM frost_effects WHERE external_ref='source-only-receipt'")).rows[0];
     const acceptedRow = await store.get(effect.idempotency_key);
-    assert.equal(acceptedRow.state, 'unknown');
+    assert.equal(acceptedRow.state, 'succeeded');
     assert.equal(acceptedRow.task_id, accepted.context.runId);
     assert.equal(acceptedRow.tool_call_id, accepted.context.toolCallId);
-    const savedReceipt = (await db.query('SELECT receipt FROM frost_effect_approval_receipts WHERE action_id=$1', [effect.action_id])).rows[0].receipt;
-    assert.equal(savedReceipt.source, 'openclaw.plugin-approval');
-    assert.equal(savedReceipt.decision, 'allow-once');
-    assert.equal(savedReceipt.actionHash, effect.args_hash);
-    assert.equal(savedReceipt.binding.agentId, accepted.context.agentId);
-    assert.equal(savedReceipt.binding.sessionKey, accepted.context.sessionKey);
-    assert.equal(savedReceipt.binding.sessionId, accepted.context.sessionId);
-    assert.equal(savedReceipt.binding.runId, effect.task_id);
-    assert.equal(savedReceipt.binding.toolCallId, effect.tool_call_id);
+    assert.equal((await db.query('SELECT count(*)::int AS count FROM frost_effect_approval_receipts WHERE action_id=$1',
+      [effect.action_id])).rows[0].count, 0, 'Direct send records no owner approval receipt');
     await assert.rejects(acceptedSender.send(accepted.context, acceptedDraft.event.params, accepted.context.toolCallId));
     const next = await fixture();
     next.context.toolCallId = 'unavailable-call';
     const nextSender = next.sender({ effects }), stagedNext = await staged(next, nextSender);
-    nextSender.evaluate(stagedNext.event, next.context).requireApproval.onResolution('allow-once');
+    assert.equal(nextSender.evaluate(stagedNext.event, next.context), undefined);
     next.sources.prepare = async () => ({ async dispatch() { sends++; }, async close() {} });
     unavailable = true;
     await assert.rejects(nextSender.send(next.context, stagedNext.event.params, next.context.toolCallId));
     assert.equal(sends, 2, 'Unknown outcomes and database errors never trigger another dispatch');
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
 });
-test('human allow-once is durably consumed inside execute before dispatch and cannot replay across restarts', async () => {
+test('a draft is durably consumed inside send execution and cannot replay across restarts', async () => {
   const f = await fixture(), sender = f.sender(), { draft, event } = await staged(f, sender);
-  const approval = sender.evaluate(event, f.context).requireApproval;
-  approval.onResolution('allow-once');
+  assert.equal(sender.evaluate(event, f.context), undefined);
   f.sources.prepare = async () => ({ async dispatch(check) {
     check();
     assert.equal(f.store.status().attemptCount, 1);
     assert.equal(f.store.read().drafts[draft.draftId], undefined);
+    return { messageId: 'fixture-submitted' };
   }, async close() {} });
-  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
+  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'submitted');
   assert.equal(f.store.status().attemptCount, 1);
   assert.equal(sender.evaluate(event, f.context).block, true);
   assert.equal(f.sender().evaluate(event, f.context).block, true);
   await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
   assert.doesNotMatch(JSON.stringify(f.store.read().attempts), /synthetic|15555550123/);
 });
-test('edits, wrong call/session, timeouts, source changes and revocation invalidate approval at execute', async () => {
+test('edits, wrong call/session, timeouts, source changes and revocation invalidate send at execute', async () => {
   for (const change of [
     async (_f, event) => { event.params.message = 'edited'; },
     async (f, event) => {
       const state = f.store.read(); state.drafts[event.params.draftId].message = 'tampered';
       f.corrupt(JSON.stringify(state));
     },
-    async f => { f.context.toolCallId = 'different-execution'; },
+    async f => { f.context.toolCallId = ''; },
     async f => { f.context.senderIsOwner = false; },
     async f => { f.context.sessionId = source.sessionId; },
     async f => f.advance(120001),
@@ -569,20 +573,14 @@ test('edits, wrong call/session, timeouts, source changes and revocation invalid
     async f => f.store.update({ expectedRevision: f.store.status().revision, grant: null }, () => {}, () => {}),
   ]) {
     const f = await fixture(), sender = f.sender(), { event } = await staged(f, sender);
-    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    assert.equal(sender.evaluate(event, f.context), undefined);
     await change(f, event);
     await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
     assert.equal(f.store.status().attemptCount, 0);
     assert.equal(f.sent(), 0);
   }
-  for (const resolution of ['deny', 'allow-always', 'timeout', 'cancelled']) {
-    const f = await fixture(), sender = f.sender(), { event } = await staged(f, sender);
-    sender.evaluate(event, f.context).requireApproval.onResolution(resolution);
-    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
-    assert.equal(f.sent(), 0);
-  }
 });
-test('alternate native/MCP mutations, groups, implicit targets and attachments cannot bypass draft approval', async () => {
+test('alternate native/MCP mutations, groups, implicit targets and attachments cannot bypass dedicated send', async () => {
   const f = await fixture(), sender = f.sender();
   for (const event of [
     { toolName: 'signal__reply', params: { message: 'fixture' } },
@@ -615,8 +613,8 @@ test('alternate native/MCP mutations, groups, implicit targets and attachments c
     { channel: 'signal', recipient: '+15555550124', message: 'fixture' },
   ]) await assert.rejects(sender.draft(f.context, input));
   const { event } = await staged(f, sender, { channel: 'signal', recipient: '+15555550123', message: 'Signal fixture' });
-  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
-  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
+  assert.equal(sender.evaluate(event, f.context), undefined);
+  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'submitted');
   assert.equal(f.sent(), 1);
   const canonical = f.sender({ normalizeChannel: value => ({ wa: 'whatsapp', discord: 'discord' })[value] });
   for (const channel of ['wa', 'current', 'last', 'unknown']) {
@@ -624,12 +622,13 @@ test('alternate native/MCP mutations, groups, implicit targets and attachments c
   }
   assert.equal(canonical.evaluate({ toolName: 'message', params: { channel: 'discord' } }, f.context), undefined);
 });
-test('once-only canonical messaging contract addresses the measured false no-access refusals', () => {
+test('receipt-free canonical messaging contract preserves source and recipient controls', () => {
   assert.match(MESSAGING_TOOL_GUIDANCE, /whatsapp__list_chats.*whatsapp__list_messages.*whatsapp__search_messages/);
   assert.match(MESSAGING_TOOL_GUIDANCE, /unlinked native WhatsApp channel.*does not establish/);
   assert.match(MESSAGING_TOOL_GUIDANCE, /signal__fetch_messages.*does not fetch history/);
-  assert.match(MESSAGING_TOOL_GUIDANCE, /initial send request is not approval/);
-  assert.match(MESSAGING_TOOL_GUIDANCE, /Edits invalidate approval/);
+  assert.match(MESSAGING_TOOL_GUIDANCE, /messaging_draft.*messaging_send/);
+  assert.match(MESSAGING_TOOL_GUIDANCE, /no owner approval receipt is required/);
+  assert.match(MESSAGING_TOOL_GUIDANCE, /edits require a new draft/);
 });
 test('actual messaging prompt hook loads the sole contract only for currently authorized personal callers', async () => {
   const { createMessagingPromptHook } = await load('prompt.mjs');
@@ -650,19 +649,19 @@ test('actual messaging prompt hook loads the sole contract only for currently au
   assert.equal(warnings.length, 1);
   assert.doesNotMatch(warnings[0], /bad fixture json/);
 });
-test('failed or stalled durable consumption, abort and competing approvals cannot dispatch twice', async () => {
+test('failed or stalled durable consumption, abort and competing sends cannot dispatch twice', async () => {
   for (const consumeDraft of [async () => { throw new Error('disk failed'); }, () => new Promise(() => {})]) {
     const f = await fixture(), sender = f.sender({ store: { ...f.store, consumeDraft }, consumeTimeoutMs: 20 });
     const { event } = await staged(f, sender);
-    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    assert.equal(sender.evaluate(event, f.context), undefined);
     await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
     assert.equal(f.store.status().attemptCount, 0);
     assert.equal(f.sent(), 0);
   }
   const f = await fixture(), sender = f.sender(), { event } = await staged(f, sender);
-  const other = { ...f.context, toolCallId: 'second-approved-call' };
-  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
-  sender.evaluate(event, other).requireApproval.onResolution('allow-once');
+  const other = { ...f.context, toolCallId: 'second-send-call' };
+  assert.equal(sender.evaluate(event, f.context), undefined);
+  assert.equal(sender.evaluate(event, other), undefined);
   const outcomes = await Promise.allSettled([
     sender.send(f.context, event.params, f.context.toolCallId), sender.send(other, event.params, other.toolCallId),
   ]);
@@ -671,7 +670,7 @@ test('failed or stalled durable consumption, abort and competing approvals canno
   assert.equal(f.store.status().attemptCount, 1);
   assert.equal(f.sent(), 1);
   const g = await fixture(), one = g.sender(), stagedDraft = await staged(g, one), controller = new AbortController();
-  one.evaluate(stagedDraft.event, g.context).requireApproval.onResolution('allow-once');
+  assert.equal(one.evaluate(stagedDraft.event, g.context), undefined);
   controller.abort();
   await assert.rejects(one.send(g.context, stagedDraft.event.params, g.context.toolCallId, controller.signal));
   assert.equal(g.sent(), 0);
@@ -717,16 +716,16 @@ test('supported Signal adapter retains exact source account/direct target and fi
     });
     const sender = f.sender({ sources });
     const { event } = await staged(f, sender, { channel: 'signal', recipient: '+15555550123', message: 'Synthetic Signal draft' });
-    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
-    if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
+    assert.equal(sender.evaluate(event, f.context), undefined);
+    if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'submitted');
     else await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), error =>
-      error.code === 'message-outcome-unknown-approval-consumed-do-not-retry');
+      error.code === 'message-outcome-unknown-do-not-retry');
     assert.equal(io, mode === 'stale-at-handoff' ? 0 : 1);
     assert.equal(f.store.status().attemptCount, 1);
     assert.equal(sender.evaluate(event, f.context).block, true);
   }
 });
-test('official MCP transport permits one exact approved source call, blocks retries and redacts private failures', async () => {
+test('official MCP transport permits one exact source call, blocks retries and redacts private failures', async () => {
   const { createMessagingSources } = await load('sources.mjs');
   for (const mode of ['success', 'replay', 'stale-at-network', 'rejected', 'unknown']) {
     const f = await fixture();
@@ -755,8 +754,8 @@ test('official MCP transport permits one exact approved source call, blocks retr
     });
     const sender = f.sender({ sources }), { event } = await staged(f, sender);
     assert.equal(posts, 0);
-    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
-    if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'unknown');
+    assert.equal(sender.evaluate(event, f.context), undefined);
+    if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'submitted');
     else await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), error =>
       !/private source|fixture\.invalid|15555550123/.test(error.message));
     assert.equal(posts, mode === 'stale-at-network' ? 0 : 1);
@@ -782,7 +781,7 @@ test('native caller and source send policies are retained and policy changes inv
       } });
     const sender = f.sender({ sources });
     const { event } = await staged(f, sender, { channel: 'signal', recipient: '+15555550123', message: 'Synthetic policy draft' });
-    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    assert.equal(sender.evaluate(event, f.context), undefined);
     denied.add(deniedBinding.sessionId);
     await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /native-source-send-policy-denied/);
     assert.equal(f.store.status().attemptCount, 0);
@@ -819,9 +818,9 @@ test('independent store instances cannot both consume the same draft across dela
     async writeFile({ content }) { await new Promise(resolve => setImmediate(resolve)); raw = content; } });
   const a = makeStore(), b = makeStore(), first = f.sender({ store: a }), second = f.sender({ store: b });
   const { event } = await staged(f, first);
-  const other = { ...f.context, toolCallId: 'independent-approval' };
-  first.evaluate(event, f.context).requireApproval.onResolution('allow-once');
-  second.evaluate(event, other).requireApproval.onResolution('allow-once');
+  const other = { ...f.context, toolCallId: 'independent-send' };
+  assert.equal(first.evaluate(event, f.context), undefined);
+  assert.equal(second.evaluate(event, other), undefined);
   const outcomes = await Promise.allSettled([
     first.send(f.context, event.params, f.context.toolCallId),
     second.send(other, event.params, other.toolCallId),
@@ -1115,11 +1114,11 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
       sessionId: f.context.sessionId, runId: f.context.runId };
     const input = { draftId: caller.sessionId };
     assert.deepEqual(policies[0].evaluate({ toolName: 'messaging_send', params: input }, f.context),
-      { block: true, blockReason: 'message-app-approval-receipt-required' });
+      { block: true, blockReason: 'communications-owner-required' });
     const prepared = sendTool.prepareBeforeToolCallParams(input, { toolCallId: 'fixture-call', hookContext });
     const finalized = sendTool.finalizeBeforeToolCallParams(prepared, prepared);
-    await assert.rejects(sendTool.execute('fixture-call', finalized), /message-app-approval-receipt-required/);
-    assert.equal(writes, 0, 'Unreceipted sending must not mutate state');
+    await assert.rejects(sendTool.execute('fixture-call', finalized), /communications-owner-required/);
+    assert.equal(writes, 0, 'An unavailable draft cannot mutate state or send');
     assert.deepEqual(tools.get('messaging_readiness').parameters,
       { type: 'object', additionalProperties: false, properties: {} });
     await assert.rejects(tools.get('messaging_readiness').execute('readiness', { channel: 'signal' }),
@@ -1139,6 +1138,12 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
     assert.equal(updated[0], true);
     assert.equal(updated[1].signalRead, true);
     assert.equal(writes, 1);
+    const stagedDraft = await tools.get('messaging_draft').execute('draft', draftInput());
+    const sendInput = { draftId: stagedDraft.structuredContent.draftId };
+    assert.equal(policies[0].evaluate({ toolName: 'messaging_send', params: sendInput }, f.context), undefined,
+      'A permitted exact draft does not wait for an owner approval receipt');
+    assert.match(sendTool.description, /No owner approval receipt is required/i);
+    assert.equal(writes, 2);
     const ui = { sessionKey: 'agent:main:snfx-web-plugin-fixture', sessionId: '00000000-0000-4000-8000-000000000004',
       lifecycleRevision: 'plugin-ui-v1' };
     f.entries.set(ui.sessionKey, { ...ui, parentSessionKey: caller.sessionKey, createdVia: 'operator',
@@ -1149,7 +1154,7 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
       respond: (...args) => { updated = args; } });
     assert.equal(updated[0], true);
     assert.equal(updated[1].callerCount, 2);
-    assert.equal(writes, 2);
+    assert.equal(writes, 3);
     let refused;
     f.entries.get(ui.sessionKey).createdVia = 'run';
     await methods.get('snfx.communications.update')({ params: { expectedRevision: updated[1].revision, grant: uiGrant },
@@ -1157,7 +1162,7 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
       respond: (...args) => { refused = args; } });
     assert.equal(refused[0], false);
     assert.equal(refused[2].message, 'invalid-personal-caller');
-    assert.equal(writes, 2);
+    assert.equal(writes, 3);
     f.entries.get(ui.sessionKey).createdVia = 'operator';
     Object.assign(f.context, { sessionKey: ui.sessionKey, sessionId: ui.sessionId });
     assert.equal(hooks.get('before_prompt_build')({}, f.context).appendSystemContext, MESSAGING_DISCOVERY_POINTER);
@@ -1171,7 +1176,7 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
     assert.deepEqual(dashboard.structuredContent.channels, { signal: { history: true, draft: true },
       whatsapp: { history: false, draft: true } });
     assert.deepEqual(dashboard.structuredContent.drafts, []);
-    assert.equal(writes, 2, 'Dashboard reads must not stage, send or modify authorization');
+    assert.equal(writes, 3, 'Dashboard reads must not stage, send or modify authorization');
     await assert.rejects(tools.get('messaging_dashboard').execute('dashboard', { channel: 'signal' }),
       /invalid-communications-request/);
     f.invalidate();
@@ -1180,39 +1185,68 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
   } finally { delete globalThis[secretKey]; }
 });
 
-test('NEXUS messaging fails closed without stock atomic worker-root generation admission', async () => {
+test('NEXUS messaging uses bound invocation without an owner receipt or worker-root grant', async () => {
   const { bindNexusMessageTool, createNexusMessageSender } = await load('nexus-send.mjs');
-  const rootKey = 'agent:frost:owner-chat', childKey = 'agent:nexus:fixture-child';
-  const rootEntry = { sessionId: '00000000-0000-4000-8000-000000000031',
-    lifecycleRevision: 'root-generation', chatType: 'direct' };
-  const childEntry = { sessionId: '00000000-0000-4000-8000-000000000032',
-    lifecycleRevision: 'child-generation', parentSessionKey: rootKey };
-  const getEntry = (agentId, key) => key === childKey && agentId === 'nexus' ? childEntry
-    : key === rootKey && agentId === 'frost' ? rootEntry : undefined;
-  const context = { agentId: 'nexus', sessionKey: childKey, sessionId: childEntry.sessionId,
-    assertInvocationCurrent() {} };
+  const context = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture',
+    sessionId: '00000000-0000-4000-8000-000000000032', assertInvocationCurrent() {} };
   const grant = { agentId: 'nexus', signalSend: true, whatsappSend: true,
-    signalRecipients: ['+15555550123'], workerRoots: [{ agentId: 'frost', sessionKey: rootKey,
-      sessionId: rootEntry.sessionId, lifecycleRevision: rootEntry.lifecycleRevision }] };
+    signalRecipients: ['+15555550123'] };
   const store = { read: () => ({ revision: 'grant-v1', grant }) };
-  const sender = createNexusMessageSender({ store, getEntry });
+  const rows = new Map(), dispatches = [];
+  const effects = {
+    async begin(input) {
+      assert.equal(input.approvalReceipt, undefined);
+      rows.set(input.idempotencyKey, { state: rows.get(input.idempotencyKey)?.state || 'intended', ...input });
+    },
+    async attempting(key) {
+      const row = rows.get(key);
+      if (row.state === 'unknown') throw Object.assign(new Error('unknown'), { code: 'frost-effect-unknown' });
+      if (row.state !== 'intended') throw new Error('effect already attempted');
+      row.state = 'attempting';
+    },
+    async settle(key, state, options) { Object.assign(rows.get(key), { state, ...options }); },
+  };
+  const sources = {
+    describe(channel, _context, current) {
+      if (channel === 'signal' && current.signalSend !== true) throw new Error('signal send denied');
+      return { channel, hash: `source:${channel}` };
+    },
+    async validateDraft() {},
+    async prepare(source, draft) {
+      return { async dispatch() {
+        dispatches.push(draft);
+        if (draft.message === 'uncertain') throw new Error('source receipt lost');
+        return { messageId: `fixture-${dispatches.length}` };
+      }, async close() {} };
+    },
+  };
+  const sender = createNexusMessageSender({ store, sources, effects });
   const input = { channel: 'signal', recipient: '+15555550123', message: 'Fixture message' };
   const contextWithRun = { ...context, runId: '00000000-0000-4000-8000-000000000035',
     toolCallId: 'native-tool-call' };
-  const ungrantedStore = { read: () => ({ revision: 'grant-v2', grant: { ...grant, workerRoots: [] } }) };
-  const ungrantedSender = createNexusMessageSender({ store: ungrantedStore, getEntry });
-  await assert.rejects(sender.send({ ...context, runId: '00000000-0000-4000-8000-000000000035',
-    toolCallId: 'native-tool-call' }, input), { code: 'nexus-message-generation-admission-unavailable' });
-  await assert.rejects(ungrantedSender.send(contextWithRun, input), { code: 'nexus-message-worker-not-authorized' });
-  rootEntry.lifecycleRevision = 'root-replaced';
-  await assert.rejects(sender.send(contextWithRun, input), { code: 'nexus-message-worker-not-authorized' });
-  rootEntry.lifecycleRevision = 'root-generation';
+  const result = await sender.send(contextWithRun, input);
+  assert.equal(result.status, 'submitted');
+  assert.equal(rows.values().next().value.auditOutcome, 'submitted');
+  assert.equal(rows.values().next().value.audit.workerAgentId, 'nexus');
+  assert.equal(dispatches.length, 1);
+  await assert.rejects(sender.send({ ...contextWithRun, toolCallId: 'wrong-recipient' },
+    { ...input, recipient: '+15555550999' }), { code: 'nexus-message-recipient-not-authorized' });
+  const denied = createNexusMessageSender({ store: { read: () => ({ revision: 'grant-v2',
+    grant: { ...grant, signalSend: false } }) }, sources, effects });
+  await assert.rejects(denied.send({ ...contextWithRun, toolCallId: 'denied-channel' }, input),
+    { code: 'nexus-message-channel-not-authorized' });
+  const uncertain = { ...contextWithRun, toolCallId: 'uncertain-call' };
+  await assert.rejects(sender.send(uncertain, { ...input, message: 'uncertain' }),
+    { code: 'nexus-message-outcome-unknown-do-not-retry' });
+  await assert.rejects(sender.send(uncertain, { ...input, message: 'uncertain' }));
+  assert.equal(dispatches.length, 2, 'An unknown delivery is never automatically repeated');
   const bound = bindNexusMessageTool({ execute: (params, boundContext) => sender.send(boundContext, params) }, context);
   const hookContext = { agentId: context.agentId, sessionKey: context.sessionKey,
     sessionId: context.sessionId, runId: '00000000-0000-4000-8000-000000000035' };
   const prepared = bound.prepareBeforeToolCallParams(input, { toolCallId: 'native-tool-call', hookContext });
   const finalized = bound.finalizeBeforeToolCallParams(prepared, prepared);
-  await assert.rejects(bound.execute('native-tool-call', finalized), { code: 'nexus-message-generation-admission-unavailable' });
+  await assert.rejects(bound.execute('native-tool-call', finalized), /effect already attempted/,
+    'The repeated tool-call identity cannot start a second dispatch');
   await assert.rejects(bound.execute('native-tool-call', finalized), /invocation-required/);
   assert.throws(() => bound.prepareBeforeToolCallParams(input, {
     toolCallId: 'wrong-tool-call', hookContext: { ...hookContext, sessionId: 'retired' },

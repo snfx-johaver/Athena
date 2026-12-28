@@ -3,9 +3,14 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { PGlite } = require('@electric-sql/pglite');
 const { effectKey, argsHash, createFrostEffectsStore } = require('../lib/frostEffects');
 const { createFrostTodoReconciler } = require('../lib/frostEffectsHttp');
+
+async function applyAuditMigration(db) {
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '021_frost_effect_audit.sql'), 'utf8'));
+}
 
 function fixtureCsrf(req, res, next) {
   if (req.get('x-csrf-token') !== req.session?.csrfToken) return res.sendStatus(403);
@@ -37,6 +42,7 @@ async function checkLegacyUpgrade() {
     const remainingGuard = fs.readFileSync(path.join(__dirname, '..', 'migrate', '018_frost_remaining_effect_guards.sql'), 'utf8');
     await db.exec(remainingGuard);
     await db.exec(remainingGuard);
+    await applyAuditMigration(db);
     const result = await db.query("SELECT state,guard_hash FROM frost_effects WHERE idempotency_key='legacy-upgrade'");
     assert.deepEqual(result.rows, [{ state: 'unknown', guard_hash: null }]);
     const store = createFrostEffectsStore(() => db);
@@ -82,6 +88,7 @@ async function checkOwnerReview() {
   const { createFrostEffectsAdminRouter } = require('../lib/frostEffectsAdmin');
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));
+  await applyAuditMigration(db);
   await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
     CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
     INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
@@ -89,7 +96,8 @@ async function checkOwnerReview() {
     connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
   const store = createFrostEffectsStore(() => pool);
   const id = '00000000-0000-4000-8000-000000000102';
-  await store.begin({ actionId: id, idempotencyKey: 'owner-review', taskId: 'turn', tool: 'twilio.call' });
+  await store.begin({ actionId: id, idempotencyKey: 'owner-review', taskId: 'turn', tool: 'twilio.call',
+    audit: { workerAgentId: 'nexus', maskedRecipient: '+*******1111', channel: 'voice' } });
   await store.attempting('owner-review');
   await store.settle('owner-review', 'unknown');
   let actor = { userId: 'admin:00000000-0000-4000-8000-000000000101', username: 'owner', credentialVersion: 3 };
@@ -137,7 +145,8 @@ async function checkOwnerReview() {
     assert.deepEqual(resolution, { previous_state: 'unknown', decision: 'failed', note: 'Checked provider status' });
     assert.equal((await (await fetch(url)).json()).effects.length, 0);
     await store.begin({ actionId: '00000000-0000-4000-8000-000000000103',
-      idempotencyKey: 'review-intended', taskId: 'turn-2', tool: 'twilio.call' });
+      idempotencyKey: 'review-intended', taskId: 'turn-2', tool: 'twilio.call',
+      audit: { workerAgentId: 'nexus', maskedRecipient: '+*******1111', channel: 'voice' } });
     const intended = (await (await fetch(url)).json()).effects[0];
     const done = await fetch(`${url}/${intended.action_id}/resolve`, { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: intended.state,
@@ -164,6 +173,7 @@ async function checkApprovalReceipts() {
   const { createFrostApprovalReceipts, createFrostApprovalRouter } = require('../lib/frostApprovalReceipts');
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await applyAuditMigration(db);
   const migration = fs.readFileSync(path.join(__dirname, '../migrate/019_frost_approval_receipts.sql'), 'utf8');
   await db.exec(migration);
   await db.exec(migration);
@@ -335,6 +345,7 @@ async function checkWidgetReceipts() {
   const { createFrostWidgetReceipts } = require('../lib/frostWidgetReceipts');
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await applyAuditMigration(db);
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8'));
   await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
     CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
@@ -408,6 +419,7 @@ async function checkWidgetCalendarHttpReceipt() {
   const csrf = fixtureCsrf;
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await applyAuditMigration(db);
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8'));
   await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
     CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
@@ -629,6 +641,7 @@ async function checkWidgetCalendarDispatch() {
   const csrf = fixtureCsrf;
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await applyAuditMigration(db);
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8'));
   await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
     CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
@@ -833,6 +846,7 @@ async function checkCalendarWidgetReview() {
   const csrf = fixtureCsrf;
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await applyAuditMigration(db);
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8'));
   await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
     CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
@@ -1103,6 +1117,7 @@ async function checkApprovalReceiptPostgresRace() {
     const setup = await scoped.connect();
     try {
       await setup.query(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+      await setup.query(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
       await setup.query(fs.readFileSync(path.join(__dirname, '../migrate/019_frost_approval_receipts.sql'), 'utf8'));
       await setup.query(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
         CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
@@ -1176,10 +1191,33 @@ async function main() {
   await checkOwnerReview();
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '015_frost_effects.sql'), 'utf8'));
+  await applyAuditMigration(db);
   await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '017_frost_effect_approval_receipts.sql'), 'utf8'));
   const query = (...args) => db.query(...args);
   const pool = { query, connect: async () => ({ query, release() {} }) };
   const store = createFrostEffectsStore(() => pool);
+
+  const messageKeys = [];
+  for (let index = 0; index < 21; index++) {
+    const idempotencyKey = `message-rate-${index}`;
+    messageKeys.push(idempotencyKey);
+    await store.begin({ actionId: randomUUID(), idempotencyKey, taskId: 'message-rate-test',
+      toolCallId: `message-tool-${index}`, tool: 'messaging.send',
+      args: { channel: 'whatsapp', recipient: '+15555550123', message: `fixture ${index}` },
+      audit: { workerAgentId: 'nexus', maskedRecipient: '+*******0123', channel: 'whatsapp' } });
+  }
+  for (const idempotencyKey of messageKeys.slice(0, 20)) await store.attempting(idempotencyKey);
+  const audited = await store.get(messageKeys[0]);
+  assert.equal(audited.worker_agent_id, 'nexus');
+  assert.equal(audited.masked_recipient, '+*******0123');
+  assert.equal(audited.channel, 'whatsapp');
+  assert.equal(audited.audit_outcome, 'attempting');
+  assert.ok(audited.attempted_at);
+  await store.settle(messageKeys[0], 'unknown', { auditOutcome: 'unknown' });
+  await assert.rejects(store.attempting(messageKeys[0]), { code: 'frost-effect-unknown' },
+    'An unknown messaging outcome cannot be dispatched again');
+  await assert.rejects(store.attempting(messageKeys[20]), { code: 'frost-message-rate-limited' },
+    'The 21st outbound messaging attempt within the rolling hour is refused');
 
   const args = { to: '+15550001111', body: 'short test brief' };
   const key = effectKey({ taskId: 'task-1', step: 'twilio.call', args });
@@ -1189,6 +1227,7 @@ async function main() {
     taskId: 'task-1',
     tool: 'twilio.call',
     args,
+    audit: { workerAgentId: 'main', maskedRecipient: '+*******1111', channel: 'voice' },
   });
   const attempting = await store.attempting(key);
   assert.equal(attempting.state, 'attempting');
@@ -1210,15 +1249,16 @@ async function main() {
   });
   const invocation = { actionId: '00000000-0000-4000-8000-000000000008',
     idempotencyKey: 'invocation-key', taskId: '00000000-0000-4000-8000-000000000115', toolCallId: 'call-1', tool: 'messaging.send',
-    args: messageArgs, approvalReceipt: messageReceipt('call-1') };
+    args: messageArgs, audit: { workerAgentId: 'main', maskedRecipient: '+*******1111', channel: 'whatsapp' },
+    approvalReceipt: messageReceipt('call-1') };
   const approvedMessage = await store.begin(invocation);
   assert.equal(approvedMessage.approval_receipt.receiptId, invocation.approvalReceipt.receiptId);
   assert.equal((await db.query("SELECT receipt->>'decision' AS decision FROM frost_effect_approval_receipts WHERE action_id=$1",
     [invocation.actionId])).rows[0].decision, 'allow-once');
-  await assert.rejects(store.begin({ ...invocation, approvalReceipt: undefined, idempotencyKey: 'no-receipt' }),
-    { code: 'frost-effect-approval-required' });
-  await assert.rejects(store.begin({ ...invocation, toolCallId: undefined, approvalReceipt: undefined,
-    idempotencyKey: 'missing-tool-call' }), { code: 'frost-effect-approval-required' });
+  const directMessage = await store.begin({ ...invocation, actionId: '00000000-0000-4000-8000-000000000116',
+    idempotencyKey: 'no-receipt', toolCallId: 'call-no-receipt', approvalReceipt: undefined });
+  assert.equal(directMessage.approval_receipt, undefined,
+    'The ledger accepts a direct NEXUS message without an owner receipt');
   await assert.rejects(store.begin({ ...invocation, idempotencyKey: 'wrong-args',
     args: { changed: true } }), { code: 'frost-effect-approval-required' });
   await assert.rejects(store.begin({ ...invocation, actionId: '00000000-0000-4000-8000-000000000009',
@@ -1257,6 +1297,7 @@ async function main() {
     taskId: 'task-1',
     tool: 'twilio.call',
     args: secondArgs,
+    audit: { workerAgentId: 'main', maskedRecipient: '+*******2222', channel: 'voice' },
   });
   await store.attempting(secondKey);
   await store.settle(secondKey, 'succeeded', { externalRef: 'CA22222222222222222222222222222222' });
@@ -1267,10 +1308,12 @@ async function main() {
     taskId: 'task-1',
     tool: 'twilio.call',
     args: secondArgs,
+    audit: { workerAgentId: 'main', maskedRecipient: '+*******2222', channel: 'voice' },
   });
   assert.equal(duplicate.action_id, '00000000-0000-4000-8000-000000000002');
   await assert.rejects(store.begin({ actionId: '00000000-0000-4000-8000-000000000003',
-    idempotencyKey: secondKey, taskId: 'task-1', tool: 'twilio.call', args: secondArgs }),
+    idempotencyKey: secondKey, taskId: 'task-1', tool: 'twilio.call', args: secondArgs,
+    audit: { workerAgentId: 'main', maskedRecipient: '+*******2222', channel: 'voice' } }),
   { code: 'frost-effect-conflict' });
   await assert.rejects(store.attempting(secondKey), { code: 'frost-effect-already-attempted' });
   await assert.rejects(store.begin({ idempotencyKey: secondKey, tool: 'different', args: secondArgs }),

@@ -37,8 +37,8 @@ function engineFixture(options = {}) {
     effects: options.ledger, readProviderEvidence: options.readProviderEvidence,
     assertHistoryCurrent: options.assertHistoryCurrent,
     authorizeHistory: async row => { if (!historySessions.has(row.sessionId)) throw new Error('call-session-retired'); },
-    config: { allowedNumbers: [request.telephoneNumber, ...(options.ownerTestNumbers || [])],
-      ownerTestNumbers: options.ownerTestNumbers || [], retentionDays: 7, maxCallsPerHour: 1 },
+    config: { allowedNumbers: [request.telephoneNumber, ...(options.allowedNumbers || [])],
+      retentionDays: 7, maxCallsPerHour: 1 },
     readiness: async () => ({ ready: true }), summarize: async () => { throw new Error('No synthetic report'); },
     rpc: async (method, input) => {
       effects.push(method);
@@ -146,12 +146,13 @@ test('configured NEXUS agent retains Calls history in the administrator Calls wi
   assert.equal(projected.body.calls[0].origin.sessionKey, nexus.sessionKey);
   assert.deepEqual(f.effects, [], 'Showing NEXUS call history does not start or poll a provider call');
 });
-test('administrator retained Calls history masks owner-test targets in list and detail responses', async () => {
+test('administrator retained Calls history continues masking legacy owner-test records', async () => {
   const nexus = { agentId: 'nexus', sessionKey: 'agent:nexus:dashboard-fixture', sessionId: randomUUID() };
   const frost = { agentId: 'frost', sessionKey: 'agent:frost:owner-widget', sessionId: randomUUID() };
   const target = '+15555555049';
-  const f = engineFixture({ identity: nexus, ownerTestNumbers: [target], historySessionIds: [frost.sessionId] });
-  const brief = await f.engine.prepareOwnerTest(frost);
+  const f = engineFixture({ identity: nexus, allowedNumbers: [target], historySessionIds: [frost.sessionId] });
+  const brief = await f.engine.prepare({ ...request, telephoneNumber: target }, frost);
+  f.rows.get(brief.id).ownerTest = true;
   const router = createCommunicationCallsHistoryRouter({ enabled: () => true,
     connect: async () => ({ methods: ['snfx.calls.history'],
       async request(_method, input) {
@@ -689,7 +690,7 @@ test('Messaging split view makes history reads explicit, escapes source text and
         messages: [{ source: 1, direction: 'received', timestamp: new Date().toISOString(), text: '<img src=x onerror=alert(1)>', truncated: false }] };
       if (input.operation === 'draft') data = { status: 'draft-only', draftId: randomUUID(), channel: input.channel,
         recipientLabel: input.recipient, message: input.message, expiresAt: new Date(Date.now() + 120000).toISOString(),
-        approvalRequired: 'Subsequent native human approval required.' };
+        notice: 'Draft only; it has not been sent.' };
       return { ok: true, json: async () => data };
     } });
   view.start(); await settle();
@@ -706,8 +707,9 @@ test('Messaging split view makes history reads explicit, escapes source text and
   signal.querySelector('input').value = '+15555550123'; signal.querySelector('textarea').value = 'Synthetic draft only';
   signal.querySelector('form').fire('submit'); await settle();
   assert.deepEqual(operations.map(row => row.operation), ['dashboard', 'signal-history', 'draft']);
-  dom.button(view.element, 'Review exact send in Frost').fire('click');
-  assert.equal(proposals.length, 1); assert.match(proposals[0], /native human allow-once approval/);
+  dom.button(view.element, 'Send exact draft in Frost').fire('click');
+  assert.equal(proposals.length, 1); assert.match(proposals[0], /exact persisted messaging draft/);
+  assert.doesNotMatch(proposals[0], /approval receipt|allow-once/i);
   assert.equal(operations.some(row => row.operation === 'send'), false);
   view.clear();
   assert.doesNotMatch(view.element.textContent, /Synthetic draft only|<img src=/);
@@ -737,8 +739,7 @@ test('Messaging conversation changes reject late history/draft projections from 
 });
 const settingsFixture = (overrides = {}) => ({ revision: 'fixture-revision', configured: true,
   signalRead: true, whatsappRead: false, signalSend: true, whatsappSend: false, personalChats: false,
-  callerCount: 1, signalSourceCount: 1, signalRecipientCount: 1, workerRootCount: 0,
-  draftCount: 0, attemptCount: 0, ...overrides });
+  callerCount: 1, signalSourceCount: 1, signalRecipientCount: 1, draftCount: 0, attemptCount: 0, ...overrides });
 test('Messaging loads genuine configuration without a conversation and rebinds when an active page gains one', async () => {
   const dom = domFixture(), requests = [];
   let id = '';

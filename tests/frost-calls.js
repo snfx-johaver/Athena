@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { validateRequest, toBrief, allowDestination, ownerTestNumber } = require('../integrations/openclaw/snfx-calls/request.cjs');
+const { validateRequest, toBrief, allowDestination } = require('../integrations/openclaw/snfx-calls/request.cjs');
 const { createCallEngine, deliveredMessages, projectReport } = require('../integrations/openclaw/snfx-calls/engine.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const { createFrostCallsRouter, projectCallReceipt } = require('../lib/frostCalls');
@@ -47,6 +47,7 @@ test('exact outbound Twilio evidence is bounded, redacted and requires the expec
 function fixture(options = {}) {
   const rows = new Map(); let version = 0; let initiations = 0; let summaries = 0; let states = [];
   const callIdentity = options.identity || identity;
+  let requesterSessionKey = options.requesterSessionKey || callIdentity.sessionKey;
   let activeCalls = []; let callState = 'active'; let statusOverrides = {};
   const callId = randomUUID();
   const store = {
@@ -76,12 +77,9 @@ function fixture(options = {}) {
     if (method === 'voicecall.initiate') {
       initiations++;
       assert.equal(params.mode, 'conversation');
-      if (params.brief.task.startsWith('Verify the owner-approved NEXUS call lane')) {
-        assert.equal(Object.hasOwn(params, 'requesterSessionKey'), false, 'NEXUS owner-test delivery must be suppressed');
-      } else assert.equal(params.requesterSessionKey, callIdentity.sessionKey);
+      assert.equal(params.requesterSessionKey, requesterSessionKey);
       assert.equal(params.sessionKey, `agent:${options.callOwner || callIdentity.agentId}:voice:athena:${params.sessionKey.split(':').at(-1)}`);
-      assert.equal(params.brief.task, options.ownerTestTarget && params.to === options.ownerTestTarget
-        ? 'Verify the owner-approved NEXUS call lane; end after the connection check.' : request.objective);
+      assert.equal(params.brief.task, request.objective);
       if (options.lostReceipt) throw new Error('connection lost after dial admission');
       return { initiated: true, callId };
     }
@@ -111,20 +109,13 @@ function fixture(options = {}) {
     summarize: async () => { summaries++; return { outcome: 'unavailable', summary: 'No appointments were offered.' }; },
     consulting: () => !!options.consulting });
   return { engine: build(), build, store, rows, callId, config, engineRpc: rpc, initiations: () => initiations, summaries: () => summaries,
+    setRequesterSessionKey(value) { requesterSessionKey = value; },
     setState(value) { callState = value; }, setActive(value) { activeCalls = value; },
     setStatusOverrides(value) { statusOverrides = value; }, states: () => states };
 }
 test('typed briefs reject consequential omissions, invalid dates, unsafe numbers and oversized upstream input', () => {
   const valid = validateRequest(request);
   assert.equal(toBrief(valid).task, request.objective);
-  const ownerTarget = '+15555555049';
-  assert.equal(ownerTestNumber({ ownerTestNumbers: [ownerTarget], allowedNumbers: [ownerTarget] }), ownerTarget);
-  for (const config of [
-    { ownerTestNumbers: [ownerTarget], allowedNumbers: [] },
-    { ownerTestNumbers: [ownerTarget, ownerTarget], allowedNumbers: [ownerTarget] },
-    { ownerTestNumbers: ['+15555555048'], allowedNumbers: ['+15555555048'] },
-    { ownerTestNumbers: [ownerTarget], allowedNumbers: [ownerTarget], blockedPrefixes: ['+15555555'] },
-  ]) assert.equal(ownerTestNumber(config), null, 'Owner test target must be singular, exact, suffix-restricted, and unblocked');
   assert.throws(() => validateRequest({ ...request, telephoneNumber: '+310' }), /international/);
   assert.throws(() => validateRequest({ ...request, category: 'reservation' }), /Reservations need/);
   assert.throws(() => validateRequest({ ...request, preferredDate: '2026-02-30' }), /real local date/);
@@ -498,11 +489,10 @@ test('Calls route exposes safe actionable readiness and owning-agent errors', as
     assert.doesNotMatch(result.message, /private-provider-detail/);
   }
 });
-test('NEXUS Calls widget preserves history but keeps ordinary starts held without report-delivery proof', async () => {
+test('NEXUS Calls route preserves the originating conversation and starts without staging an owner receipt', async () => {
   const conversationId = randomUUID(), sessionId = randomUUID(), sessionKey = 'agent:nexus:calls-widget-fixture';
   const callId = randomUUID(), revision = 'a'.repeat(64), lifecycleRevision = 'widget-generation';
   const requests = [];
-  const approvals = [];
   const router = createFrostCallsRouter({
     enabled: () => true,
     readConversation: async (owner, id) => {
@@ -511,65 +501,53 @@ test('NEXUS Calls widget preserves history but keeps ordinary starts held withou
       return { mode: 'agent', provider: 'openclaw', native_agent_id: 'nexus',
         native_session_key: sessionKey, native_session_id: sessionId };
     },
-    approvalReceipts: {
-      async stage() { approvals.push('stage'); },
-      async decide() { approvals.push('decide'); },
-      async claim() { approvals.push('claim'); },
-    },
     connect: async () => ({
       methods: ['sessions.describe', 'snfx.calls.execute', 'snfx.calls.readiness'],
       async request(method, params) {
         if (method === 'sessions.describe') return { session: { key: params.key, sessionId, lifecycleRevision } };
         requests.push({ method, params });
         if (method === 'snfx.calls.readiness') return {
-          source: 'frost-calls', ready: false,
-          checks: [{ id: 'report-generation', ok: false,
-            message: 'NEXUS call report delivery is not bound to the original requester generation.' }],
-          ownerTestTarget: null, outboundNumber: null,
+          source: 'frost-calls', ready: true, checks: [], outboundNumber: null,
           capabilities: { steer: true, transcript: true, mute: false, monitor: false }, note: '',
         };
         if (params.operation === 'snapshot') return { source: 'frost-calls', operation: 'snapshot', calls: [] };
-        if (params.operation === 'detail') return { source: 'frost-calls', operation: 'detail', id: callId,
-          revision, request, phase: 'prepared', state: 'prepared', terminal: false, ownerTest: false, reportReason: null };
         return { source: 'frost-calls', operation: params.operation, id: callId,
-          revision, request, state: params.operation === 'start' ? 'initiated' : 'prepared',
+          revision, request, callId: params.operation === 'start' ? randomUUID() : null,
+          phase: params.operation === 'start' ? 'started' : 'prepared',
+          state: params.operation === 'start' ? 'initiated' : 'prepared',
           terminal: false, ownerTest: false, reportReason: null };
       },
       async stop() {},
     }),
     onError() {},
   });
-  for (const body of [
+  for (const body of [{ operation: 'readiness' },
     { operation: 'snapshot', conversationId },
     { operation: 'prepare', conversationId, request },
-    { operation: 'start', conversationId, id: callId, revision },
-  ]) {
+    { operation: 'start', conversationId, id: callId, revision }]) {
     const result = await new Promise((resolve, reject) => {
       const res = { statusCode: 200, set() { return this; }, status(code) { this.statusCode = code; return this; },
         json(value) { resolve({ status: this.statusCode, body: value }); } };
       router.handle({ method: 'POST', url: '/', session: { username: 'owner' }, body }, res,
         error => reject(error || new Error('The Calls route did not respond')));
     });
-    assert.equal(result.status, body.operation === 'start' ? 503 : 200);
-    if (body.operation === 'start') assert.equal(result.body.code, 'calls-not-ready');
+    assert.equal(result.status, 200);
+    if (body.operation === 'start') assert.equal(result.body.phase, 'started');
   }
-  assert.equal(requests.length, 3);
-  assert.deepEqual(requests.map(({ method }) => method), ['snfx.calls.execute', 'snfx.calls.execute',
-    'snfx.calls.readiness']);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(requests.map(({ method }) => method), ['snfx.calls.readiness', 'snfx.calls.execute',
+    'snfx.calls.execute', 'snfx.calls.execute']);
   assert.ok(requests.filter(({ method }) => method === 'snfx.calls.execute').every(({ params }) => params.identity.agentId === 'nexus'
     && params.identity.sessionKey === sessionKey && params.identity.sessionId === sessionId));
-  assert.deepEqual(requests.slice(0, 2).map(({ params }) => params.operation), ['snapshot', 'prepare']);
-  assert.deepEqual(approvals, [], 'Unqualified delivery must fail before owner approval or ledger consumption');
+  assert.deepEqual(requests.slice(1).map(({ params }) => params.operation), ['snapshot', 'prepare', 'start']);
 });
-test('NEXUS calls are test-target-only, receipt-bound, and suppress mutable requester delivery', async () => {
+test('NEXUS calls use bound direct invocations, exact destination controls and stock requester delivery', async () => {
   const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', sessionId: 'frost-session' };
   const nexusIdentity = { agentId: 'nexus', sessionKey: 'agent:nexus:fixture', sessionId: 'nexus-session' };
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(').replace(/^export /gm, '');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
-  const effectKeys = require('../integrations/openclaw/snfx-calls/effect-key.cjs');
-  const ownerTestNumber = '+15555555049';
-  const fixtureOptions = { identity, callOwner: 'nexus', ownerTestTarget: ownerTestNumber };
+  const fixtureOptions = { identity, callOwner: 'nexus', requesterSessionKey: nexusIdentity.sessionKey };
   const frostOrigin = { agentId: 'frost', sessionKey: 'agent:frost:owner-chat',
     sessionId: '00000000-0000-4000-8000-000000000049' };
   const f = fixture(fixtureOptions); let factory, nexusFactory, execute, getReadiness;
@@ -583,10 +561,12 @@ test('NEXUS calls are test-target-only, receipt-bound, and suppress mutable requ
       return { ok: true, json: async () => ({ source: 'frost-effects', effect }) };
     } else if (input.operation === 'begin') {
       effect = { action_id: input.actionId, idempotency_key: input.idempotencyKey, tool: input.tool,
-        state: 'intended', external_ref: null, manual_resolution: null };
+        state: 'intended', external_ref: null, manual_resolution: null,
+        worker_agent_id: input.audit.workerAgentId, masked_recipient: input.audit.maskedRecipient,
+        channel: input.audit.channel, audit_outcome: 'intended' };
     } else if (input.operation === 'attempting') effect = { ...effect, state: 'attempting' };
     else if (input.operation === 'settle') effect = { ...effect, state: input.state,
-      external_ref: input.externalRef || effect.external_ref };
+      external_ref: input.externalRef || effect.external_ref, audit_outcome: input.auditOutcome || input.state };
     effectRows.set(input.idempotencyKey, effect);
     return { ok: true, json: async () => ({ source: 'frost-effects', effect }) };
   };
@@ -608,15 +588,15 @@ test('NEXUS calls are test-target-only, receipt-bound, and suppress mutable requ
       authority.signal?.throwIfAborted();
       if (method === 'sessions.describe') {
         if (retireDuringRead) current = false;
-        const owner = params.key === nexusIdentity.sessionKey ? nexusIdentity : identity;
+        const owner = params.key === nexusIdentity.sessionKey ? nexusIdentity
+          : params.key === frostOrigin.sessionKey ? frostOrigin : identity;
         return { session: { key: owner.sessionKey, sessionId: retiredSession ? 'retired' : owner.sessionId } };
       }
       return f.engineRpc(method, params);
     }, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'));
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
   Object.assign(config.plugins.entries['voice-call'].config, { agentId: 'nexus', fromNumber: request.telephoneNumber });
-  const pluginConfig = { ...f.config, allowedNumbers: [...f.config.allowedNumbers, ownerTestNumber],
-    ownerTestNumbers: [ownerTestNumber], effectsBaseUrl: 'https://athena.fixture', effectsBearer: 'b'.repeat(43) };
+  const pluginConfig = { ...f.config, effectsBaseUrl: 'https://athena.fixture', effectsBearer: 'b'.repeat(43) };
   plugin.register({
     pluginConfig,
     logger: { warn() {} },
@@ -635,47 +615,48 @@ test('NEXUS calls are test-target-only, receipt-bound, and suppress mutable requ
   });
   const tool = factory({ ...identity, assertInvocationCurrent() { if (!current) throw new Error('retired invocation'); } });
   const nexusTool = nexusFactory({ ...nexusIdentity, assertInvocationCurrent() { if (!current) throw new Error('retired invocation'); } });
-  assert.deepEqual(nexusTool.parameters.properties.operation.enum, ['prepare', 'snapshot']);
-  const nexusBrief = await nexusTool.execute('nexus-prepare', { operation: 'prepare', request });
+  assert.deepEqual(nexusTool.parameters.properties.operation.enum, ['prepare', 'start', 'snapshot']);
+  const invokeNexus = async (input, callId = randomUUID()) => {
+    const hookContext = { ...nexusIdentity, runId: randomUUID() };
+    const prepared = nexusTool.prepareBeforeToolCallParams(input, { toolCallId: callId, hookContext });
+    const finalized = nexusTool.finalizeBeforeToolCallParams(prepared, prepared);
+    return nexusTool.execute(callId, finalized);
+  };
+  await assert.rejects(nexusTool.execute('nexus-unbound', { operation: 'start', request }),
+    { code: 'call-native-invocation-required' });
+  const nexusBrief = await invokeNexus({ operation: 'prepare', request });
   assert.equal(nexusBrief.structuredContent.request.telephoneNumber, request.telephoneNumber);
-  await assert.rejects(nexusTool.execute('nexus-start', { operation: 'start',
-    id: nexusBrief.structuredContent.id, revision: nexusBrief.structuredContent.revision }), /only prepare or inspect/);
-  await assert.rejects(nexusTool.execute('nexus-owner-test', { operation: 'prepare-owner-test' }), /only prepare or inspect/);
-  await assert.rejects(nexusTool.execute('nexus-legacy-start', { request }), /only prepare or inspect/);
-  assert.equal(f.initiations(), 0, 'NEXUS tool execution cannot start a call');
+  assert.equal(f.initiations(), 0, 'Preparing a brief does not place a call');
+  const nexusStarted = await invokeNexus({ operation: 'start', request });
+  assert.equal(nexusStarted.structuredContent.callId, f.callId);
+  assert.equal(f.initiations(), 1, 'A current NEXUS tool invocation may start its authorized call');
+  const disallowed = { ...request, telephoneNumber: '+15555550999' };
+  await assert.rejects(invokeNexus({ operation: 'start', request: disallowed }), /outside the operator-approved calling allowlist/);
+  assert.equal(f.initiations(), 1, 'An exact destination outside the configured allowlist cannot dial');
+  assert.equal(await f.store.deleteIfEqual('dial-lock', nexusStarted.structuredContent.id), true,
+    'Release the isolated synthetic call admission before testing a separate originating-session start');
   const result = await tool.execute('fixture', { operation: 'prepare', request });
   assert.equal(result.structuredContent.request.telephoneNumber, request.telephoneNumber);
-  assert.equal(f.initiations(), 0);
+  assert.equal(f.initiations(), 1);
   let readiness;
   await getReadiness({ respond(ok, result) { assert.equal(ok, true); readiness = result; } });
-  assert.equal(readiness.checks.find(check => check.id === 'report-generation').ok, true);
-  let blocked;
-  await execute({ params: { operation: 'start', identity, id: result.structuredContent.id,
-    revision: result.structuredContent.revision },
-  client: { connect: { role: 'operator', scopes: ['operator.write'] } }, hasCurrentClientAuthority: () => true,
-  respond(ok, payload, error) { blocked = { ok, payload, error }; } });
-  assert.equal(blocked.ok, false);
-  assert.equal(blocked.error.message, 'call-approval-receipt-required');
-  assert.equal(f.initiations(), 0);
+  assert.equal(readiness.ready, true);
+  assert.equal(Object.hasOwn(readiness, 'ownerTestTarget'), false);
   const unrelated = factory({ agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: 'other',
     assertInvocationCurrent() {} });
   await assert.rejects(unrelated.execute('unrelated', { operation: 'prepare', request }), /authorized call conversation/);
   assert.equal((await tool.execute('fixture-snapshot', { operation: 'snapshot' })).structuredContent.calls.length, 1);
   assert.deepEqual(tool.parameters.properties.operation.enum, ['prepare', 'snapshot']);
   await assert.rejects(tool.execute('fixture-start', { operation: 'start',
-    id: result.structuredContent.id, revision: result.structuredContent.revision }), /only prepare or inspect/);
-  await assert.rejects(tool.execute('fixture-extra', { operation: 'snapshot', request }), /only prepare or inspect/);
-  assert.equal(f.initiations(), 0);
-  assert.ok(!calls.includes('voicecall.initiate'));
-  await execute({ params: { operation: 'start', identity, id: result.structuredContent.id,
-    revision: result.structuredContent.revision, approvalClaim: { origin: { kind: 'calls-widget' } } },
-  client: { connect: { role: 'operator', scopes: ['operator.write'] } }, hasCurrentClientAuthority: () => true,
-  respond(ok, payload, error) { blocked = { ok, payload, error }; } });
-  assert.equal(blocked.error.message, 'call-report-binding-unavailable');
-  assert.equal(f.initiations(), 0, 'a direct Gateway request cannot bypass the report-generation hold');
-  await getReadiness({ respond(ok, result) { assert.equal(ok, true); readiness = result; } });
-  assert.equal(readiness.checks.find(check => check.id === 'report-generation').ok, true);
-  assert.equal(readiness.ownerTestTarget, '***049');
+    id: result.structuredContent.id, revision: result.structuredContent.revision }), /Choose a supported call operation/);
+  await assert.rejects(tool.execute('fixture-extra', { operation: 'snapshot', request }), /Choose a supported call operation/);
+  assert.equal(f.initiations(), 1);
+  assert.ok(calls.includes('voicecall.initiate'));
+  const audit = [...effectRows.values()].find(effect => effect.action_id === nexusStarted.structuredContent.id);
+  assert.equal(audit.worker_agent_id, 'nexus');
+  assert.equal(audit.masked_recipient, '+*******1234');
+  assert.equal(audit.channel, 'voice');
+  assert.equal(audit.audit_outcome, 'started');
   const conversationId = randomUUID();
   const routeErrors = [];
   const router = createFrostCallsRouter({
@@ -685,22 +666,6 @@ test('NEXUS calls are test-target-only, receipt-bound, and suppress mutable requ
       return { mode: 'agent', provider: 'openclaw', native_agent_id: frostOrigin.agentId,
         native_session_key: frostOrigin.sessionKey, native_session_id: frostOrigin.sessionId };
     },
-    approvalReceipts: {
-      async stage() { return { id: randomUUID(), brief_hash: 'c'.repeat(64) }; },
-      async decide(_session, input) { return { id: input.id, decision: input.decision }; },
-      async claim(input) {
-        const action = input.action.effectArgs;
-        const idempotencyKey = effectKeys.effectKey({ taskId: input.action.callId,
-          step: 'voicecall.initiate', args: action });
-        const claim = { intentId: input.id, actionId: input.action.callId, idempotencyKey, state: 'attempting',
-          tool: 'twilio.call', argsHash: effectKeys.argsHash(action), taskId: input.action.callId,
-          toolCallId: input.origin.requestId, origin: input.origin };
-        effectRows.set(idempotencyKey, { action_id: claim.actionId, idempotency_key: idempotencyKey,
-          task_id: claim.taskId, tool_call_id: claim.toolCallId, tool: claim.tool,
-          args_hash: claim.argsHash, state: 'attempting' });
-        return claim;
-      },
-    },
     connect: async () => ({
       methods: ['sessions.describe', 'snfx.calls.execute', 'snfx.calls.readiness'],
       async request(method, params) {
@@ -708,7 +673,7 @@ test('NEXUS calls are test-target-only, receipt-bound, and suppress mutable requ
           ...(params.key === frostOrigin.sessionKey ? { sessionId: frostOrigin.sessionId } : {}),
           lifecycleRevision: 'fixture-generation' } };
         if (method === 'snfx.calls.readiness') return {
-          source: 'frost-calls', ready: true, checks: [], ownerTestTarget: '***049', outboundNumber: null,
+          source: 'frost-calls', ready: true, checks: [], outboundNumber: null,
           capabilities: { steer: true, transcript: true, mute: false, monitor: false }, note: '',
         };
         return new Promise((resolve, reject) => {
@@ -727,23 +692,23 @@ test('NEXUS calls are test-target-only, receipt-bound, and suppress mutable requ
     router.handle({ method: 'POST', url: '/', session: { username: 'owner' }, body: { conversationId, ...body } }, res,
       error => reject(error || new Error('The Calls route did not respond')));
   });
-  const prepared = await route({ operation: 'prepare-owner-test' });
+  const prepared = await route({ operation: 'prepare', request });
   assert.equal(prepared.status, 200, JSON.stringify(prepared));
-  assert.equal(prepared.body.ownerTest, true);
-  assert.equal(prepared.body.request.telephoneNumber, '***049');
-  assert.equal(prepared.body.reportStatus, 'not-run');
+  assert.equal(prepared.body.ownerTest, false);
+  assert.equal(prepared.body.request.telephoneNumber, request.telephoneNumber);
+  f.setRequesterSessionKey(frostOrigin.sessionKey);
+  f.setActive([]);
   const started = await route({ operation: 'start', id: prepared.body.id, revision: prepared.body.revision });
   assert.equal(started.status, 200, JSON.stringify({ started, routeErrors }));
   assert.equal(started.body.callId, f.callId);
-  assert.equal(f.initiations(), 1);
-  assert.equal(started.body.reportStatus, 'not-run');
-  assert.match(started.body.reportReason, /delivery is suppressed/);
-  assert.equal(f.states().includes('chat.history'), false, 'NEXUS owner-test calls never read a mutable requester transcript');
+  assert.equal(f.initiations(), 2);
+  assert.equal(started.body.reportStatus, 'pending');
+  assert.ok(calls.includes('voicecall.initiate'));
   assert.equal([...effectRows.values()].find(effect => effect.action_id === prepared.body.id)?.state, 'attempting');
   const ended = await route({ operation: 'end', id: prepared.body.id });
   assert.equal(ended.status, 200, JSON.stringify(ended));
-  assert.equal(ended.body.reportStatus, 'not-run');
-  assert.equal(f.summaries(), 0, 'NEXUS owner-test call reports are explicitly not run');
+  assert.equal(ended.body.reportStatus, 'pending');
+  assert.equal(f.summaries(), 0, 'No NEXUS report is available before stock delivery');
   assert.equal(f.states().includes('chat.history'), false);
   const controller = new AbortController(); controller.abort();
   const beforeAbort = calls.length;
@@ -767,11 +732,13 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   const callIdentity = { ...identity, lifecycleRevision: 'frost-widget-generation' };
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_frost_effect_audit.sql'), 'utf8'));
   let unavailable = false;
-  const effects = createFrostEffectsStore(() => ({ query: (...args) => {
-    if (unavailable) throw new Error('isolated database unavailable');
-    return db.query(...args);
-  } }));
+  const query = (...args) => unavailable
+    ? Promise.reject(new Error('isolated database unavailable'))
+    : db.query(...args);
+  const pool = { query, async connect() { return { query, release() {} }; } };
+  const effects = createFrostEffectsStore(() => pool);
   const bearer = 'b'.repeat(43), tokenHash = createHash('sha256').update(bearer).digest('hex');
   const bridge = createCommunicationBridge({ repository: { get: async (_scope, key) =>
     key === 'nativeEffects-calls' ? { tokenHash } : null } });
@@ -796,7 +763,8 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
   });
   const url = `http://127.0.0.1:${server.address().port}`;
   const originalFetch = globalThis.fetch, sid = 'CA' + 'b'.repeat(32);
-  let twilioStatus = 'in-progress', twilioReads = 0, dispatches = 0, factory, execute, nativeEngine;
+  const ledgerOperations = [];
+  let twilioStatus = 'in-progress', twilioReads = 0, dispatches = 0, dispatchLedgerRows, factory, execute, nativeEngine;
   const f = fixture({ identity: callIdentity });
   const voice = { fromNumber: '+15550005678', twilio: { accountSid: 'AC' + 'a'.repeat(32), authToken: 'fixture' } };
   globalThis.fetch = async (target, options) => {
@@ -806,6 +774,7 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
       return new Response(JSON.stringify({ sid, status: twilioStatus }), { status: 200 });
     }
     assert(String(target).startsWith(url), 'No external network is permitted in this test');
+    ledgerOperations.push(JSON.parse(options.body).operation);
     return originalFetch(target, options);
   };
   try {
@@ -816,16 +785,18 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
         sessionId: callIdentity.sessionId, lifecycleRevision: callIdentity.lifecycleRevision } };
       if (method === 'voicecall.initiate') {
         const result = await db.query('SELECT state, attempt_count FROM frost_effects');
-        assert.deepEqual(result.rows.map(row => [row.state, row.attempt_count]), [['attempting', 1]]);
+        dispatchLedgerRows = result.rows.map(row => [row.state, row.attempt_count]);
+        assert.deepEqual(dispatchLedgerRows, [['attempting', 1]]);
         dispatches++;
       }
       return f.engineRpc(method, params);
     };
+    const callEngine = require('../integrations/openclaw/snfx-calls/engine.cjs');
     const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
       'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', 'twilioReconciliation', 'effectKeys', source)(
       value => value, async (method, params) => ({ ok: true, payload: await call(method, null, params) }),
       async () => ({ provider: {} }), () => false, require('../integrations/openclaw/snfx-calls/request.cjs'),
-      { createCallEngine(options) { nativeEngine = createCallEngine(options); return nativeEngine; } },
+      { createCallEngine(options) { nativeEngine = callEngine.createCallEngine(options); return nativeEngine; } },
       call, require('../integrations/openclaw/snfx-calls/twilioReconciliation.cjs'),
       require('../integrations/openclaw/snfx-calls/effect-key.cjs'));
     const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
@@ -856,46 +827,25 @@ test('packaged call runtime uses the authenticated effects route and blocks inco
     assert.equal((await start(brief, { params: { identity: { agentId: 'grid', sessionKey: 'agent:grid:fixture', sessionId: 'other' } } })).ok, false);
     assert.equal((await start(brief, { current: false })).ok, false);
     assert.equal(dispatches, 0, 'Unscoped, stale and wrong-session starts cannot dial');
-    const effectArgs = { to: request.telephoneNumber, mode: 'conversation',
-      message: request.openingMessage, brief: require('../integrations/openclaw/snfx-calls/request.cjs').toBrief(request) };
-    const effectIdentity = require('../integrations/openclaw/snfx-calls/effect-key.cjs');
-    const approvalKey = effectIdentity.effectKey({ taskId: brief.id, step: 'voicecall.initiate', args: effectArgs });
-    const toolCallId = randomUUID();
-    await db.query(`INSERT INTO frost_effects(action_id,idempotency_key,task_id,tool_call_id,tool,args_hash,state,attempt_count)
-      VALUES ($1,$2,$3,$4,'twilio.call',$5,'attempting',1)`,
-    [brief.id, approvalKey, brief.id, toolCallId, effectIdentity.argsHash(effectArgs)]);
-    const origin = { kind: 'calls-widget', conversationId: randomUUID(), callId: brief.id,
-      callRevision: brief.revision, requestId: toolCallId,
-      root: { agentId: callIdentity.agentId, sessionKey: callIdentity.sessionKey,
-        sessionId: callIdentity.sessionId, lifecycleRevision: callIdentity.lifecycleRevision } };
-    const approvalClaim = { intentId: randomUUID(), actionId: brief.id, idempotencyKey: approvalKey,
-      state: 'attempting', tool: 'twilio.call', argsHash: effectIdentity.argsHash(effectArgs),
-      taskId: brief.id, toolCallId, origin };
-    const modelOrigin = { conversationId: randomUUID(),
-      root: { ...origin.root, runId: randomUUID() },
-      child: { ...origin.root, runId: randomUUID() }, toolCallId };
-    const modelClaim = { ...approvalClaim, taskId: modelOrigin.child.runId, origin: modelOrigin };
-    await db.query('UPDATE frost_effects SET task_id=$1 WHERE idempotency_key=$2',
-      [modelClaim.taskId, approvalKey]);
-    const rejectedModelStart = await start(brief, { params: { approvalClaim: modelClaim } });
-    assert.equal(rejectedModelStart.ok, false);
-    assert.equal(rejectedModelStart.error.message, 'call-approval-receipt-required');
-    await assert.rejects(nativeEngine.start(brief.id, brief.revision,
-      { ...callIdentity, runId: modelOrigin.child.runId, toolCallId }, modelClaim),
-    { code: 'call-approval-receipt-required' });
-    assert.equal(dispatches, 0, 'Even an approved model-origin claim cannot authorize a dial');
-    await db.query('UPDATE frost_effects SET task_id=$1 WHERE idempotency_key=$2', [brief.id, approvalKey]);
-    const startedResult = await start(brief, { params: { approvalClaim } });
-    assert.equal(startedResult.ok, true, JSON.stringify({ startedResult, pluginWarnings }));
+    const startedResult = await start(brief);
+    const effectSnapshot = await db.query('SELECT state, attempt_count, audit_outcome FROM frost_effects');
+    assert.equal(startedResult.ok, true, JSON.stringify({ startedResult, pluginWarnings, dispatches,
+      dispatchLedgerRows, effects: effectSnapshot.rows, ledgerOperations, rpcStates: f.states() }));
     const started = startedResult.payload;
     assert.deepEqual(started.ledger, { actionId: brief.id,
       idempotencyKey: (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key,
       state: 'attempting', externalRef: null, manualResolution: null });
+    assert.equal((await db.query('SELECT worker_agent_id,masked_recipient,channel,audit_outcome,attempted_at FROM frost_effects')).rows[0]
+      .worker_agent_id, 'main');
+    assert.equal((await db.query('SELECT masked_recipient FROM frost_effects')).rows[0].masked_recipient, '+*******1234');
+    assert.equal((await db.query('SELECT channel FROM frost_effects')).rows[0].channel, 'voice');
+    assert.equal((await db.query('SELECT audit_outcome FROM frost_effects')).rows[0].audit_outcome, 'started');
+    assert.ok((await db.query('SELECT attempted_at FROM frost_effects')).rows[0].attempted_at);
     const nativeStatus = { provider: 'twilio', direction: 'outbound', providerCallId: sid };
     f.setStatusOverrides(nativeStatus);
     assert.equal(dispatches, 1);
     const invocationRow = (await db.query('SELECT task_id, tool_call_id FROM frost_effects')).rows[0];
-    assert.deepEqual(invocationRow, { task_id: brief.id, tool_call_id: toolCallId });
+    assert.deepEqual(invocationRow, { task_id: brief.id, tool_call_id: null });
     assert.equal(await f.store.lookup('dial-lock'), brief.id);
     const activeKey = (await db.query('SELECT idempotency_key FROM frost_effects')).rows[0].idempotency_key;
     const falseTerminal = await originalFetch(url + '/api/communication/native/frost-effects', {
@@ -1137,36 +1087,24 @@ test('Calls widget renders review/live/results and authorizes no dial during mou
     calendarStart: '2026-12-01T19:00:00+01:00', calendarEnd: '2026-12-01T20:00:00+01:00' } });
   assert.match(calendar, /DTSTART:20261201T180000Z/); assert.doesNotMatch(calendar, /BEGIN:VEVENT\r?\n.*BEGIN:VEVENT/s);
 });
-test('Calls owner-test control prepares only the configured masked target and never starts a call', async () => {
+test('Calls widget has no owner-test shortcut and retains the ordinary brief flow', async () => {
   const dom = fixtureDom();
   const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);
-  const privateTarget = '+15555555049';
-  const prepared = { source: 'frost-calls', operation: 'prepare-owner-test',
-    ...await fixture({ callOwner: 'nexus' }).engine.prepare(request, identity),
-    ownerTest: true, reportStatus: 'not-run', reportReason: 'NEXUS owner-test report not run.' };
-  prepared.request.telephoneNumber = '***049';
-  prepared.request.destinationName = 'Owner test number';
   const operations = [];
   const widget = createCallsWidget({ document: dom.document, window: dom.globals.window,
     conversation: () => ({ id: 'frost-conversation' }),
     fetch: async (_url, init) => {
       const input = JSON.parse(init.body); operations.push(input.operation);
       if (input.operation === 'readiness') return { ok: true, json: async () => ({
-        source: 'frost-calls', ready: true, checks: [], ownerTestTarget: '***049',
+        source: 'frost-calls', ready: true, checks: [],
         outboundNumber: '+15******34', capabilities: {}, note: '',
       }) };
-      if (input.operation === 'prepare-owner-test') return { ok: true, json: async () => prepared };
-      return { ok: true, json: async () => ({ source: 'frost-calls', calls: [prepared] }) };
+      return { ok: true, json: async () => ({ source: 'frost-calls', calls: [] }) };
     } });
   widget.start(); await settle();
-  const ownerTest = dom.button(widget.element, 'Prepare owner test call to ***049');
-  assert.ok(ownerTest); assert.equal(ownerTest.hidden, false);
-  ownerTest.fire('click'); await settle();
-  assert.equal(operations.filter(operation => operation === 'prepare-owner-test').length, 1);
-  assert.equal(operations.includes('start'), false);
-  assert.match(widget.element.textContent, /Owner-test brief prepared for \*\*\*049/);
-  assert.match(widget.element.textContent, /NEXUS owner-test report not run/);
-  assert.equal(widget.element.textContent.includes(privateTarget), false, 'The UI exposes only the masked target');
+  assert.equal(dom.button(widget.element, 'Prepare owner test call to ***049'), null);
+  assert.deepEqual(operations, ['readiness', 'snapshot']);
+  assert.match(widget.element.textContent, /Ask Frost/);
   widget.stop();
 });
 test('both Frost entry points load versioned Calls styles and the native companion is opt-in', () => {
@@ -1180,7 +1118,7 @@ test('both Frost entry points load versioned Calls styles and the native compani
   assert.equal(template.plugins.entries['voice-call'].config.streaming.enabled, false);
   assert.equal(template.plugins.entries['voice-call'].config.twilio.record, false);
   assert.deepEqual(template.plugins.entries['snfx-calls'].config.allowedNumbers, []);
-  assert.deepEqual(template.plugins.entries['snfx-calls'].config.ownerTestNumbers, []);
+  assert.equal(Object.hasOwn(template.plugins.entries['snfx-calls'].config, 'ownerTestNumbers'), false);
   const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
   assert.match(dockerfile, /COPY integrations\/openclaw\/snfx-calls\/ \.\/integrations\/openclaw\/snfx-calls\//,
     'the app adapter imports the bundled request validator and must ship it');

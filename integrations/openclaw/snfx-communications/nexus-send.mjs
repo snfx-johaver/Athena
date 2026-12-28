@@ -1,4 +1,4 @@
-import { fail, object, personal, sameBinding } from './access.mjs';
+import { digest, effectHash, fail, object } from './access.mjs';
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -20,31 +20,18 @@ function validAction(input, grant) {
   return { channel, recipient, message };
 }
 
-function nativeOrigin(context, runId, toolCallId, getEntry, grant) {
-  const child = getEntry(context.agentId, context.sessionKey);
-  const parentSessionKey = child?.parentSessionKey;
-  const match = /^agent:([a-z0-9_-]{1,80}):/.exec(parentSessionKey || '');
-  const root = match && getEntry(match[1], parentSessionKey);
-  if (context.agentId !== 'nexus' || !UUID.test(context.sessionId || '') || !UUID.test(child?.sessionId || '')
-      || child.sessionId !== context.sessionId || !UUID.test(root?.sessionId || '')
-      || !textField(root?.lifecycleRevision) || !textField(child?.lifecycleRevision)
-      || !textField(runId) || !textField(toolCallId) || !textField(parentSessionKey)) {
-    fail('nexus-message-origin-unavailable');
-  }
-  const rootBinding = grant?.workerRoots?.find(binding => binding.agentId === match[1]
-    && binding.sessionKey === parentSessionKey);
-  if (!rootBinding || !sameBinding(rootBinding, root) || !personal(root)) fail('nexus-message-worker-not-authorized');
-  return {
-    root: { agentId: match[1], sessionKey: parentSessionKey, sessionId: root.sessionId,
-      lifecycleRevision: root.lifecycleRevision },
-    child: { agentId: context.agentId, sessionKey: context.sessionKey,
-      sessionId: context.sessionId, lifecycleRevision: child.lifecycleRevision, runId },
-    toolCallId, rootBinding,
-  };
-}
-
 const textField = value => typeof value === 'string' && value.trim() === value && value.length > 0
   && value.length <= 255 && !/[\u0000-\u001f\u007f]/.test(value);
+
+const maskedRecipient = recipient => {
+  const digits = recipient.replace(/\D/g, '');
+  return '+' + '*'.repeat(Math.max(3, digits.length - 4)) + digits.slice(-4);
+};
+
+function actionIdFromKey(key) {
+  return `${key.slice(0, 8)}-${key.slice(8, 12)}-5${key.slice(13, 16)}`
+    + `-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
+}
 
 export function bindNexusMessageTool(tool, context) {
   const prepared = new WeakMap(), finalized = new WeakMap();
@@ -83,17 +70,80 @@ export function bindNexusMessageTool(tool, context) {
   };
 }
 
-export function createNexusMessageSender({ store, getEntry }) {
+export function createNexusMessageSender({ store, sources, effects }) {
   async function send(context, input) {
     context.abortSignal?.throwIfAborted();
     context.assertInvocationCurrent();
     if (context.agentId !== 'nexus' || !UUID.test(context.sessionId || '')
         || !UUID.test(context.runId || '') || !textField(context.toolCallId)) fail('nexus-message-invocation-required');
     const initial = store.read();
-    validAction(input, initial.grant);
-    nativeOrigin(context, context.runId, context.toolCallId, getEntry, initial.grant);
-    fail('nexus-message-generation-admission-unavailable',
-      'Stock OpenClaw cannot atomically admit this message against its parent session generation. No approval or message was sent.');
+    const draft = validAction(input, initial.grant);
+    const source = sources.describe(draft.channel, context, initial.grant);
+    const signal = context.abortSignal;
+    const check = () => {
+      signal?.throwIfAborted();
+      context.assertInvocationCurrent();
+      const current = store.read();
+      if (current.revision !== initial.revision) fail('nexus-message-authority-changed');
+      validAction(draft, current.grant);
+      if (sources.describe(draft.channel, context, current.grant).hash !== source.hash) {
+        fail('nexus-message-source-changed');
+      }
+    };
+    let prepared;
+    let attempted = false;
+    try {
+      await sources.validateDraft?.(source, draft, check);
+      check();
+      prepared = await sources.prepare(source, draft, context, signal, check);
+      check();
+      if (!effects || ['begin', 'attempting', 'settle'].some(method => typeof effects[method] !== 'function')) {
+        fail('message-effects-ledger-required');
+      }
+      const effectArgs = { channel: draft.channel, recipient: draft.recipient, message: draft.message };
+      const idempotencyKey = digest(['messaging.send', context.runId, context.toolCallId]);
+      await effects.begin({
+        actionId: actionIdFromKey(idempotencyKey), idempotencyKey,
+        taskId: context.runId, toolCallId: context.toolCallId, tool: 'messaging.send',
+        argsHash: effectHash(effectArgs), args: effectArgs,
+        audit: { workerAgentId: context.agentId, maskedRecipient: maskedRecipient(draft.recipient),
+          channel: draft.channel },
+      });
+      await effects.attempting(idempotencyKey);
+      attempted = true;
+      check();
+      const receipt = await prepared.dispatch(check);
+      if (!receipt || typeof receipt.messageId !== 'string' || !receipt.messageId
+          || receipt.messageId === 'unknown' || receipt.messageId.length > 160) {
+        fail('nexus-message-outcome-unknown-do-not-retry');
+      }
+      await effects.settle(idempotencyKey, 'succeeded', {
+        externalRef: receipt.messageId, auditOutcome: 'submitted',
+      });
+      return { status: 'submitted', channel: draft.channel,
+        recipientLabel: draft.channel === 'whatsapp' ? '+' + draft.recipient.split('@')[0] : draft.recipient,
+        notice: 'The source accepted the message. Recipient delivery is not independently confirmed; do not resend automatically.' };
+    } catch (error) {
+      if (attempted) {
+        const rejected = error.code === 'message-source-rejected';
+        const idempotencyKey = digest(['messaging.send', context.runId, context.toolCallId]);
+        try {
+          await effects.settle(idempotencyKey, rejected ? 'failed' : 'unknown', {
+            lastError: rejected ? 'The configured source explicitly rejected the message'
+              : 'The message dispatch outcome could not be confirmed',
+            auditOutcome: rejected ? 'rejected' : 'unknown',
+          });
+        } catch (settlementError) {
+          throw new AggregateError([error, settlementError], 'Message outcome and audit settlement are unconfirmed');
+        }
+        if (!rejected) throw Object.assign(new Error('Message outcome is unknown. Do not retry automatically.', { cause: error }), {
+          code: 'nexus-message-outcome-unknown-do-not-retry',
+        });
+      }
+      throw error;
+    } finally {
+      await prepared?.close();
+    }
   }
   return { send };
 }

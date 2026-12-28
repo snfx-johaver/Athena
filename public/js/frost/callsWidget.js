@@ -96,10 +96,8 @@ export function createCallsWidget(options = {}) {
   hero.append(orb, waves, node('strong', '', assistantText('Ask Frost to make a call')));
   const readiness = node('div', 'frost-calls-readiness');
   const readyText = node('span', '', 'Checking call connection...');
-  const ownerTest = button('Prepare owner test call to ***049', () => void mutate('prepare-owner-test', {}));
-  ownerTest.hidden = true;
   const refreshButton = widgetIconButton('Refresh calls', 'refresh', () => void refresh(), doc);
-  readiness.append(readyText, ownerTest, refreshButton);
+  readiness.append(readyText, refreshButton);
   const notice = node('p', 'frost-native-message');
   notice.setAttribute('role', 'status'); notice.setAttribute('aria-live', 'polite');
   const checks = node('details', 'frost-calls-checks');
@@ -310,7 +308,6 @@ export function createCallsWidget(options = {}) {
       && item.getAttribute('aria-label') !== 'End call';
     ask.disabled = busy || !conversation().id || ownerUnavailable;
     manual.disabled = busy || !conversation().id || ownerUnavailable;
-    ownerTest.disabled = busy || pending || !ready?.ready || !conversation().id || ownerUnavailable;
     const start = current.querySelector('[data-call-start]');
     if (start) start.disabled = busy || pending || !ready?.ready || !conversation().id || ownerUnavailable;
     removeAll.disabled = busy || pending || !calls.some(eligible);
@@ -349,10 +346,8 @@ export function createCallsWidget(options = {}) {
       const data = await request(operation, extra, administratorHistory());
       if (currentGeneration !== generation) return;
       if (operation === 'prepare') { selectedId = data.id; editor.hidden = true; editorDraft = null; }
-      if (operation === 'prepare-owner-test') selectedId = data.id;
       if (operation === 'remove-local' && administratorHistory()) { historyCursor = null; historyCursors = []; }
       tell(operation === 'remove-local' ? `${data.removed.length} local Athena record(s) removed. Provider records and native transcripts are unchanged.`
-        : operation === 'prepare-owner-test' ? 'Owner-test brief prepared for ***049. Review it below; no call has been placed.'
         : operation === 'start' ? data.state === 'unknown' ? 'Initiation remains unconfirmed. Do not redial.'
         : 'Call initiated through OpenClaw.' : operation === 'steer' ? 'Guidance delivered to the call.' : 'Call updated.',
       data.state === 'unknown');
@@ -709,7 +704,6 @@ export function createCallsWidget(options = {}) {
       ready = await request('readiness');
       if (!active || currentGeneration !== generation) return;
       readyText.textContent = ready.ready ? `Ready · ${ready.outboundNumber}` : 'Configuration needs attention';
-      ownerTest.hidden = page || ready.ownerTestTarget !== '***049' || administratorHistory();
       readiness.dataset.state = ready.ready ? 'ready' : 'blocked';
       checkList.replaceChildren();
       for (const row of ready.checks || []) checkList.append(node('p', row.ok ? '' : 'frost-calls-error',

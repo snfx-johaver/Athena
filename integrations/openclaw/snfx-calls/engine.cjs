@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomUUID, createHash } = require('node:crypto');
-const { UUID, validateRequest, toBrief, allowDestination, ownerTestNumber, APPROVALS, fail } = require('./request.cjs');
+const { UUID, validateRequest, toBrief, allowDestination, APPROVALS, fail } = require('./request.cjs');
 const { effectKey, argsHash } = require('./effect-key.cjs');
 const TERMINAL = new Set(['completed', 'hangup-user', 'hangup-bot', 'timeout', 'error', 'failed', 'no-answer', 'busy', 'voicemail']);
 const STATES = new Set(['initiated', 'ringing', 'answered', 'active', 'speaking', 'listening', ...TERMINAL]);
@@ -9,7 +9,6 @@ const hash = value => createHash('sha256').update(JSON.stringify(value)).digest(
 const HISTORY_SCOPE = 'configured-agent-retained-local';
 const PROVIDER_HISTORY = Object.freeze({ available: false, providerWide: false,
   reason: 'Provider-wide Twilio logs are unavailable through the qualified official Voice Call interface. These are local Athena records only; use the Twilio console for carrier-wide reports.' });
-const NEXUS_REPORT_NOT_RUN = 'NEXUS owner-test report not run: requester delivery is suppressed to avoid mutable session routing.';
 function transcriptLines(messages, callId) {
   const full = messages.findLast(text => text.startsWith(`Voice call ${callId}\n`) && text.includes('\nTranscript:\n'));
   return full ? full.split('\nTranscript:\n')[1].split('\n').filter(line => /^(Assistant|Callee): /.test(line))
@@ -112,30 +111,13 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       fail('call-review-conflict', 'The manually resolved call lock could not be released.', 409);
     }
   }
-  async function prepare(input, identity, { ownerTest = false } = {}) {
+  async function prepare(input, identity) {
     const request = validateRequest(input);
     allowDestination(request.telephoneNumber, config);
-    if (ownerTest && (historyAgentId !== 'nexus' || ownerTestNumber(config) !== request.telephoneNumber)) {
-      fail('owner-test-target-unavailable', 'The configured owner-test target is unavailable.', 409);
-    }
     const id = randomUUID();
-    const row = { id, ...identity, request, revision: hash(request), createdAt: now(), phase: 'prepared',
-      ...(ownerTest ? { ownerTest: true, reportStatus: 'not-run', reportReason: NEXUS_REPORT_NOT_RUN } : {}) };
+    const row = { id, ...identity, request, revision: hash(request), createdAt: now(), phase: 'prepared' };
     if (!await store.registerIfAbsent(id, row, { ttlMs })) fail('call-review-conflict', 'Call preparation conflicted.', 409);
     return view(row);
-  }
-  async function prepareOwnerTest(identity) {
-    const telephoneNumber = ownerTestNumber(config);
-    if (historyAgentId !== 'nexus' || identity?.agentId !== 'frost' || !telephoneNumber) {
-      fail('owner-test-target-unavailable', 'The configured NEXUS owner-test target is unavailable for this conversation.', 409);
-    }
-    return prepare({
-      objective: 'Verify the owner-approved NEXUS call lane; end after the connection check.',
-      destinationName: 'Owner test number',
-      telephoneNumber,
-      category: 'other',
-      openingMessage: 'Hello, I am Frost, an AI assistant. This is a brief owner-approved test call to verify the phone connection; please acknowledge and the owner will end the call.',
-    }, identity, { ownerTest: true });
   }
   function view(row, call, report = row.report) {
     const terminal = call && TERMINAL.has(call.state);
@@ -174,27 +156,12 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     return result;
   }
-  function approvalOriginMatches(origin, identity, id, revision) {
-    if (!origin || typeof origin !== 'object' || Array.isArray(origin)
-        || origin.kind !== 'calls-widget'
-        || !UUID.test(origin.conversationId || '') || !identity.lifecycleRevision) return false;
-    const sameRoot = root => root?.agentId === identity.agentId && root.sessionKey === identity.sessionKey
-      && root.sessionId === identity.sessionId && root.lifecycleRevision === identity.lifecycleRevision;
-    return Object.keys(origin).sort().join(',') === 'callId,callRevision,conversationId,kind,requestId,root'
-      && Object.keys(origin.root || {}).sort().join(',') === 'agentId,lifecycleRevision,sessionId,sessionKey'
-      && origin.callId === id && origin.callRevision === revision && UUID.test(origin.requestId || '')
-      && sameRoot(origin.root);
-  }
-  async function start(id, revision, identity, approvalClaim = null) {
+  async function start(id, revision, identity) {
     await assertCallCurrent(identity);
     let observation = await owned(id, identity);
     let row = observation.value;
     if (row.revision !== revision) fail('call-review-conflict', 'The reviewed brief changed. Refresh before starting.', 409);
     if (row.phase !== 'prepared') return snapshotOne(row, identity);
-    if (historyAgentId === 'nexus'
-        && (!row.ownerTest || ownerTestNumber(config) !== row.request.telephoneNumber)) {
-      fail('call-report-binding-unavailable', 'NEXUS calls are restricted to the configured owner-test target until report routing is qualified.', 409);
-    }
     const ready = await readiness();
     if (!ready.ready) fail('calls-not-ready', 'Calling is not ready. Resolve the connection checks first.', 503);
     allowDestination(row.request.telephoneNumber, config);
@@ -207,37 +174,18 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       args: effectArgs,
     }) : null;
     if (effects) {
-      if (approvalClaim) {
-        if (Object.keys(approvalClaim).some(key => !['actionId', 'idempotencyKey', 'state', 'tool',
-          'argsHash', 'taskId', 'toolCallId', 'intentId', 'origin'].includes(key))
-            || approvalClaim.actionId !== id || approvalClaim.idempotencyKey !== effectKeyValue
-            || approvalClaim.state !== 'attempting' || approvalClaim.tool !== 'twilio.call'
-            || approvalClaim.argsHash !== argsHash(effectArgs) || !UUID.test(approvalClaim.intentId || '')
-            || typeof approvalClaim.toolCallId !== 'string' || !approvalClaim.toolCallId
-            || !approvalOriginMatches(approvalClaim.origin, identity, id, revision)
-            || approvalClaim.taskId !== id || approvalClaim.toolCallId !== approvalClaim.origin.requestId) {
-          fail('call-approval-receipt-required', 'The owner-approved call receipt could not be verified.', 409);
-        }
-        const effect = await effects.get(effectKeyValue);
-        if (!effect || effect.action_id !== id || effect.idempotency_key !== effectKeyValue
-            || effect.tool !== 'twilio.call' || effect.args_hash !== argsHash(effectArgs)
-            || effect.task_id !== approvalClaim.taskId || effect.tool_call_id !== approvalClaim.toolCallId
-            || effect.state !== 'attempting') {
-          fail('call-approval-receipt-required', 'The owner-approved call receipt could not be verified.', 409);
-        }
-      } else {
-        await effects.begin({
-          actionId: id,
-          idempotencyKey: effectKeyValue,
-          taskId: id,
-          tool: 'twilio.call',
-          argsHash: argsHash(effectArgs),
-        });
-      }
+      const digits = row.request.telephoneNumber.replace(/\D/g, '');
+      await effects.begin({
+        actionId: id, idempotencyKey: effectKeyValue, taskId: id,
+        ...(identity.toolCallId ? { toolCallId: identity.toolCallId } : {}),
+        tool: 'twilio.call', argsHash: argsHash(effectArgs),
+        audit: { workerAgentId: historyAgentId || identity.agentId,
+          maskedRecipient: '+' + '*'.repeat(Math.max(3, digits.length - 4)) + digits.slice(-4), channel: 'voice' },
+      });
       await change(id, observation, { ...row, effectIdempotencyKey: effectKeyValue });
       observation = await owned(id, identity);
       row = observation.value;
-      if (!approvalClaim) await effects.attempting(effectKeyValue);
+      await effects.attempting(effectKeyValue);
     }
     // Atomic global admission is retained across restarts and uncertain RPC receipts.
     // Never expire/replay an unknown dial; an operator must reconcile it explicitly.
@@ -274,7 +222,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
       result = await rpc('voicecall.initiate', {
         to: row.request.telephoneNumber, mode: 'conversation', message: row.request.openingMessage,
         brief: toBrief(row.request), sessionKey: dispatched.callSessionKey,
-        ...(row.ownerTest ? {} : { requesterSessionKey: identity.sessionKey }),
+        requesterSessionKey: identity.sessionKey,
       });
     } catch (error) {
       if (effects) await effects.settle(effectKeyValue, 'unknown', {
@@ -290,6 +238,22 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     }
     const current = await store.observe(id);
     await change(id, current, { ...dispatched, phase: 'started', callId: result.callId });
+    if (effects) {
+      try {
+        await effects.settle(effectKeyValue, 'attempting', {
+          auditOutcome: 'started',
+        });
+      } catch (error) {
+        try {
+          await effects.settle(effectKeyValue, 'unknown', {
+            externalRef: result.callId, lastError: 'The call started but its audit settlement was not confirmed',
+          });
+        } catch (settlementError) {
+          throw new AggregateError([error, settlementError], 'Call initiation and audit settlement are unconfirmed');
+        }
+        fail('call-audit-unconfirmed', 'The call started, but its audit record could not be confirmed. Do not retry.', 502);
+      }
+    }
     if (!effects && !await store.deleteIfEqual('dial-lock', id)) fail('call-dispatch-unknown', 'The call started but its admission lock could not be released. Inspect native status.', 502);
     return snapshotOne({ ...dispatched, phase: 'started', callId: result.callId }, identity);
   }
@@ -636,7 +600,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, effects = 
     return { source: 'frost-calls-history', operation: 'remove-local', scope,
       ...await redactRecords(records, id => retainedRow(id, false), true) };
   }
-  return { prepare, prepareOwnerTest, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, retainedProviderEvidence, removeHistory, detail: async (id, identity) =>
+  return { prepare, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, retainedProviderEvidence, removeHistory, detail: async (id, identity) =>
     snapshotOne((await owned(id, identity)).value, identity, true) };
 }
 module.exports = { createCallEngine, deliveredMessages, projectReport, TERMINAL, HISTORY_SCOPE };

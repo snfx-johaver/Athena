@@ -2093,11 +2093,6 @@ app.use('/api/frost/calls', requireAuth, verifyCsrfUnsafe, createAdministratorGu
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 }), createFrostCallsRouter({
   enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
-  approvalReceipts: {
-    stage: input => frostApprovalStore.stage(input),
-    decide: (...args) => frostApprovalStore.decide(...args),
-    claim: input => frostApprovalStore.claim(input),
-  },
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
   connect: () => connectGateway({
     env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,

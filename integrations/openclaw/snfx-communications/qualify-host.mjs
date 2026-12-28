@@ -124,7 +124,7 @@ export async function qualifyHost(nativeRoot, signalEntry) {
       () => {}), /signal-exact-single-plain-text-required/);
     signalRenderControls++;
     assert.equal(blockedNetworkAttempts, 0);
-    for (const scenario of ['allow', 'deny', 'approval-abort', 'policy-throws', 'hook-throws',
+    for (const scenario of ['allow', 'deny', 'policy-throws', 'hook-throws',
       'hook-timeout', 'consume-fails', 'consume-stalls', 'replay', 'deferred-allow', 'deferred-deny',
       'ui-owner', 'ui-worker', 'ui-unrelated-parent', 'ui-stale-parent']) {
       entries.set(caller.sessionKey, { ...caller, chatType: 'direct' });
@@ -150,15 +150,17 @@ export async function qualifyHost(nativeRoot, signalEntry) {
       effects: { async begin() {}, async attempting() {}, async settle() {} },
       getEntry, consumeTimeoutMs: 20, normalizeChannel: normalizeChannelId,
       sources: { describe: () => ({ hash: 'synthetic-source' }),
-        prepare: async () => ({ async dispatch(check) { check(); io++; }, async close() {} }) } });
+        prepare: async () => ({ async dispatch(check) { check(); io++; return { messageId: 'synthetic-message' }; },
+          async close() {} }) } });
       const draft = await sender.draft(context, { channel: 'whatsapp', recipient: '15555550123@s.whatsapp.net',
         message: 'Synthetic qualification draft; never sent.' });
       if (scenario === 'ui-worker') entries.get(ui.sessionKey).spawnedBy = caller.sessionKey;
       if (scenario === 'ui-unrelated-parent') entries.get(ui.sessionKey).parentSessionKey = signalBinding.sessionKey;
       if (scenario === 'ui-stale-parent') entries.get(caller.sessionKey).lifecycleRevision = 'replaced-parent';
-      const policy = { id: 'private-communications-draft-approval', description: 'Synthetic host-path control',
+      const policy = { id: 'private-communications-send-policy', description: 'Synthetic host-path control',
         evaluate: (event, ctx) => {
           if (scenario === 'policy-throws') throw new Error('synthetic policy exception');
+          if (scenario === 'deny') return { block: true, blockReason: 'synthetic-policy-deny' };
           return sender.evaluate(event, ctx);
         } };
       const registry = createRegistry({ runtime: { config: { current: () => ({}) } },
@@ -184,15 +186,8 @@ export async function qualifyHost(nativeRoot, signalEntry) {
       broker.subscribe(event => {
         if (event.event !== 'plugin.approval.requested') return;
         approvalRequests++;
-        const { id, request } = event.payload;
-        assert.ok(request.description.includes(draft.recipientLabel));
-        assert.equal(request.description.includes('@s.whatsapp.net'), false);
-        assert.ok(request.description.includes(draft.message));
-        assert.equal(request.toolName, 'messaging_send');
-        assert.deepEqual(request.allowedDecisions, ['allow-once', 'deny']);
-        assert.equal(broker.resolve(id, 'allow-always'), false);
-        if (scenario === 'approval-abort') controller.abort();
-        else assert.equal(broker.resolve(id, scenario.endsWith('deny') ? 'deny' : 'allow-once'), true);
+        assert.equal(broker.resolve(event.payload.id, 'deny'), true,
+          'Qualification never grants a production-shaped owner approval');
       });
       const tool = host.l({ name: 'messaging_send', parameters: { type: 'object',
         properties: { draftId: { type: 'string' } }, required: ['draftId'] },
@@ -216,8 +211,7 @@ export async function qualifyHost(nativeRoot, signalEntry) {
         catch { failed = true; }
         const expected = ['allow', 'replay', 'deferred-allow', 'ui-owner'].includes(scenario) ? 1 : 0;
         assert.equal(io, expected, 'Native host gate and custom awaited guard must agree');
-        assert.equal(approvalRequests, ['policy-throws', 'ui-worker', 'ui-unrelated-parent', 'ui-stale-parent']
-          .includes(scenario) ? 0 : 1);
+        assert.equal(approvalRequests, 0, 'Receipt-free message dispatch must not request owner approval');
         if (scenario.startsWith('consume-')) assert.equal(failed, true);
         if (scenario === 'replay') {
           await tool.execute('synthetic-replay', { draftId: draft.draftId });
@@ -242,7 +236,7 @@ export async function qualifyHost(nativeRoot, signalEntry) {
           assert.equal(outcome.blocked, true, 'Native canonical channel aliases cannot bypass policy');
         }
         await assert.rejects(sender.send(context, { draftId: draft.draftId }, 'unguarded-bypass'),
-          /human-message-approval-required/);
+          /current-message-invocation-required/);
         assert.equal(io, expected);
         results.push(scenario);
       } finally {

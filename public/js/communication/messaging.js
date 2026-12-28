@@ -48,7 +48,7 @@ export function createMessagingView(options = {}) {
     const messageLabel = node('label', '', 'Exact message draft'); messageLabel.append(message);
     const stage = node('button', 'is-primary', 'Save exact draft for review'); stage.type = 'submit';
     form.append(node('h4', '', 'Draft a message'), recipientLabel, messageLabel, stage,
-      node('small', '', 'Draft only — nothing is sent here. The native approval preview must fit completely; longer drafts may be rejected. Drafts expire after two minutes.'));
+      node('small', '', 'Draft only — nothing is sent here. The complete preview must fit; longer drafts may be rejected. Drafts expire after two minutes.'));
     form.hidden = true;
     form.addEventListener('submit', event => {
       event.preventDefault();
@@ -60,7 +60,7 @@ export function createMessagingView(options = {}) {
         const result = await request('draft', { channel,
           recipient: channel === 'whatsapp' ? `${target.slice(1)}@s.whatsapp.net` : target, message: message.value });
         return () => {
-          tell(result.approvalRequired);
+          tell(result.notice);
           dashboard.drafts = [...dashboard.drafts.filter(row => row.draftId !== result.draftId), result];
           renderDrafts();
         };
@@ -70,7 +70,7 @@ export function createMessagingView(options = {}) {
     panes[channel] = { section, status, controls, messages, insights, drafts, form, recipient, message, stage };
   }
   panel.append(node('p', 'communication-coverage',
-    'These are the existing OpenClaw channel sessions, not new account connections. No iCloud/iMessage, personal Teams inbox, WhatsApp account-history API, provider deletion or mark-as-read control is available here. Message content is untrusted evidence. Native grants and exact-target human send approval remain required.'));
+    'These are the existing OpenClaw channel sessions, not new account connections. No iCloud/iMessage, personal Teams inbox, WhatsApp account-history API, provider deletion or mark-as-read control is available here. Message content is untrusted evidence. Configured native grants, sources and exact recipient controls remain required.'));
 
   function currentId() { return conversation()?.id || ''; }
   function disable() {
@@ -125,14 +125,13 @@ export function createMessagingView(options = {}) {
         const card = node('article', 'communication-draft');
         card.append(node('strong', '', draft.recipientLabel), node('p', 'communication-message-text', draft.message),
           node('time', '', `Expires ${new Date(draft.expiresAt).toLocaleTimeString()}`));
-        if (options.propose) card.append(button(assistantText('Review exact send in Frost'), () => {
+        if (options.propose) card.append(button(assistantText('Send exact draft in Frost'), () => {
           if (Date.parse(draft.expiresAt) <= Date.now()) { tell('This draft expired. Prepare a new exact draft.', true); return; }
-          options.propose(`Review the persisted messaging draft ${draft.draftId} using messaging_send. `
-            + 'Require subsequent native human allow-once approval of the exact channel, recipient and body. '
-            + 'Do not recreate, alter or automatically retry the draft.');
-          tell(assistantText('Send review requested in Frost. This dashboard has not sent or approved the message.'));
+          options.propose(`Send the exact persisted messaging draft ${draft.draftId} using messaging_send. `
+            + 'Do not recreate or alter the draft. Do not retry if the outcome is uncertain.');
+          tell(assistantText('Send requested in Frost. This dashboard has not sent the message.'));
         }, 'eye'));
-        else card.append(node('small', '', `${assistantText('Review in native Frost using draft')} ${draft.draftId}. This is not send approval.`));
+        else card.append(node('small', '', `${assistantText('Send in native Frost using draft')} ${draft.draftId}. The dashboard itself does not send.`));
         pane.drafts.append(card);
       }
     }
