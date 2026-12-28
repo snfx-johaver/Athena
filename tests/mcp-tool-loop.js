@@ -713,6 +713,67 @@ function harness(responses, options = {}) {
     ok(!!stage && /\belapsedMs=7\b/.test(stage) && /\bbudgetMs=20\b/.test(stage),
       'stage timing measures only initial dispatch and records its effective budget', stage);
   }
+  for (const [name, evidenceTools, timeoutMs, expected, label] of [
+    ['homeassistant__get_version', [{ name: 'homeassistant__get_version',
+      annotations: { readOnlyHint: true } }], undefined, 5000, 'fixed reads use a five-second deadline'],
+    ['search__query', [], undefined, 15000, 'web and search tools use a fifteen-second deadline'],
+    ['custom__execute', [], undefined, 20000, 'ordinary MCP tools use the twenty-second default'],
+    ['custom__execute', [], 45000, 45000, 'an explicit forty-five-second MCP deadline is retained'],
+  ]) {
+    let observedTimeout;
+    await executeToolCalls([{ id: 'deadline', name, arguments: '{}' }], {
+      routes: { [name]: { id: 'hub', url: 'http://hub/mcp' } },
+      evidenceTools,
+      ...(timeoutMs ? { timeoutMs } : {}),
+      callTool: async (_server, _name, _args, callOptions) => {
+        observedTimeout = callOptions.timeoutMs;
+        return { ok: true, text: 'fixture' };
+      },
+      logger: silent,
+    });
+    ok(observedTimeout === expected, label, String(observedTimeout));
+  }
+  {
+    let calls = 0;
+    const timedOutBatch = await executeToolCalls([
+      { id: 'first', name: 'custom__first', arguments: '{}' },
+      { id: 'second', name: 'custom__second', arguments: '{}' },
+    ], {
+      routes: {
+        custom__first: { id: 'hub', url: 'http://hub/mcp' },
+        custom__second: { id: 'hub', url: 'http://hub/mcp' },
+      },
+      callTool: async () => {
+        calls++;
+        throw new Error('fixture tool timeout');
+      },
+      logger: silent,
+    });
+    ok(calls === 1 && /custom__first.*timed out/i.test(timedOutBatch[0].content)
+      && /custom__second.*not run/i.test(timedOutBatch[1].content),
+    'a timed-out MCP tool returns a named failure and does not dispatch later batch calls');
+  }
+  {
+    const timedOut = harness([
+      upstreamOk(toolCallStream('homeassistant__get_version', '{}')),
+      upstreamOk(textStream('homeassistant__get_version timed out; its result is unavailable.')),
+    ], {
+      callTool: async () => {
+        throw new Error('fixture tool timeout');
+      },
+    });
+    const outcome = await timedOut.run({
+      timeoutMs: 120000,
+      tools: [{ type: 'function', function: { name: 'homeassistant__get_version' } }],
+    });
+    const synthesisRequest = timedOut.sentMessages[1];
+    ok(outcome.ok && timedOut.upstreamCalls() === 2
+      && synthesisRequest.some(message => message.role === 'tool'
+        && /homeassistant__get_version.*timed out/i.test(message.content))
+      && timedOut.sentTools[1] === null
+      && /timed out/i.test(timedOut.text()),
+    'a timed-out MCP result is named to synthesis, with no tool retry');
+  }
   {
     const stageLogs = [];
     await executeToolCalls([{ id: 'unverified', name: 'homeassistant__entity_action',

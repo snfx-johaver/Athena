@@ -358,7 +358,7 @@ async function main() {
       for (const [timeoutMs, perToolTimeoutMs, firstDuration, expected] of [
         [1000, 30, 20, [30, 10]],
         [1000, 30, 31, [30]],
-        [undefined, undefined, 20, [8000, 7980]],
+        [undefined, undefined, 20, [20000, 19980]],
       ]) {
         let clock = 0;
         const budgets = [];

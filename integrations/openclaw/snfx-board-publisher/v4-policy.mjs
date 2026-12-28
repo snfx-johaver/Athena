@@ -91,7 +91,7 @@ export function createFrostSpawnGuard(openStore, logger) {
 
 export function frostEffectPolicy(event, context) {
   const effect = effects.has(event.toolName)
-    || event.toolName === "presentation_publish_board" && event.params?.create_only === true
+    || event.toolName === "presentation_publish_board" && event.params?.validate_only !== true
     || event.toolName === "hearth_assist" && !assistReads.has(event.params?.operation);
   if (!effect) return;
   if (!personas.includes(context?.agentId) && context?.agentId !== "frost"
@@ -101,7 +101,7 @@ export function frostEffectPolicy(event, context) {
   }
   const hash = createHash("sha256").update(JSON.stringify(event.params)).digest("hex");
   const target = event.toolName === "presentation_publish_board"
-    ? ` Create-only board "${String(event.params?.persona || "").replace(/[^a-z0-9-]/g, "?").slice(0, 40)}"/"${String(event.params?.boardId || "").replace(/[^a-z0-9-]/g, "?").slice(0, 60)}"; existing boards cannot be replaced. Summary: "${String(event.params?.summary || "").replace(/[^\x20-\x7e]|["\\]/g, "?").slice(0, 100)}".`
+    ? ` Board ${event.params?.create_only === true ? "create-only" : "upsert"} "${String(event.params?.persona || "").replace(/[^a-z0-9-]/g, "?").slice(0, 40)}"/"${String(event.params?.boardId || "").replace(/[^a-z0-9-]/g, "?").slice(0, 60)}". Summary: "${String(event.params?.summary || "").replace(/[^\x20-\x7e]|["\\]/g, "?").slice(0, 100)}".`
     : "";
   return { requireApproval: {
     pluginId: "snfx-board-publisher",
