@@ -1617,16 +1617,15 @@ async function assertWakeGreeting() {
       requests.push(url);
       if (url.startsWith('/api/instance/voice/greeting?')) return { ok: true,
         data: { greeting: 'Hello, Reader.', items: [], warning: null } };
-      assert.equal(url, '/api/instance/voice/communication-briefing');
-      return { ok: true, data: { source: 'athena-wake-communication', items: ['One upcoming appointment.'] } };
+      assert.fail(`Unexpected wake request: ${url}`);
     },
     voiceController: controller,
   });
   assert(paused, 'wake capture must pause before asynchronous greeting resolution');
   await greetingTask;
   assert.equal(wakeSessions, 1, 'wake entry must open exactly one fresh conversation before greeting');
-  assert.equal(requests.length, 2, 'wake resolves the configured greeting before the communication briefing');
-  assert.deepEqual(spoken, ['Hello, Reader. One upcoming appointment.']);
+  assert.equal(requests.length, 1, 'wake resolves only the configured greeting');
+  assert.deepEqual(spoken, ['Hello, Reader.']);
   assert.equal(ended, 0, 'a successful wake greeting must retain its conversation');
   assert.equal(greetingOptions.allowBargeIn, false, 'wake entry must disable greeting self-capture');
 }
