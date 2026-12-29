@@ -145,6 +145,38 @@ function fake(entities, states = {}) {
     assert.match(requests[0].url, /\/api\/states\/light\.office$/);
     assert.equal(modelCalls, 0);
 
+    const livingRoomRequests = [];
+    const livingRoom = createFrostReadOnly({
+      homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+        mapping: { badges: [] } }),
+      phrase: async value => value,
+      logger: { warn() {} },
+      fetchImpl: async (url, options) => {
+        livingRoomRequests.push({ url: String(url), method: options.method });
+        if (/\/api\/states$/.test(String(url))) {
+          return new Response(JSON.stringify([
+            { entity_id: 'light.office', state: 'off', attributes: { friendly_name: 'Office Light' } },
+            { entity_id: 'light.living_room_main', state: 'on', attributes: { friendly_name: 'Living Room Main', area_id: 'living_room' } },
+          ]), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          entity_id: 'light.living_room_main',
+          state: 'on',
+          attributes: { friendly_name: 'Living Room Main', area_id: 'living_room' },
+        }), { status: 200 });
+      },
+    });
+    const livingHit = await createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: livingRoom,
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
+    }).startNativeTurn({ ...task, objective: 'Are the living room lights on?' });
+    assert.equal(livingHit.text, 'Living Room Main is on.');
+    assert.equal(livingHit.answerSource, 'household-fast-path');
+    assert.match(livingRoomRequests[0].url, /\/api\/states$/);
+    assert.match(livingRoomRequests[1].url, /\/api\/states\/light\.living_room_main$/);
+    assert.equal(modelCalls, 0);
+
     const missing = await createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
       runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
