@@ -75,10 +75,10 @@ first. Other widgets explicitly report refresh unavailable.
 
 `presentation_clear_widget` means `mode: dismiss`: it uses the existing widget
 close control and layout preference, preserving positions, source data, boards
-and task/audit history. Both tools require current native agent/session identity
+and task/audit history. Present, update and clear require current native agent/session identity
 and the V2 `assertInvocationCurrent` capability, which owns invocation/run
 currency. The native plugin factory does not expose a `runId` field; it must
-not be invented or required from model arguments. Both tools
+not be invented or required from model arguments. Update and clear
 accept only `widgetId`, and return **requested**, never refreshed or cleared.
 Their direct/deferred tool results require exact tool/type/run/session binding;
 SNFX supplies task/run/request IDs and the browser's current owned conversation
@@ -87,6 +87,24 @@ reads, rejects results retired by account, conversation or newer chat turns,
 and reports source failures explicitly.
 No browser acknowledgement is sent back to the model; a tool result alone
 cannot certify that the browser applied the request.
+
+### Widget state and domain-action gaps
+
+All enabled catalogue widgets share the typed present and dismiss requests;
+this is not a universal domain-action API. Present rechecks the invocation
+before and after its catalogue read. The separate authenticated conversation
+widget-session resolver is currently consumed only by Navigator. It must not be
+added mechanically to source-scoped plugins or used as permission to act.
+
+| Widget/domain | Current contract | Gap and next step |
+| --- | --- | --- |
+| Navigator | `frost_navigator` binds route state to the owned conversation. | Keep journey-state and rendered-widget acceptance coverage; a presentation receipt alone does not prove a route was planned. |
+| Calls | `frost_call` prepares or snapshots using its native invocation identity; starting a call remains separately reviewed. | Conversation continuity is not on the shared resolver. Integrate with the owner-receipt work in #976 without changing call authorization or replaying effects. |
+| Calendar | Present supports view, page and refresh. Calendar reads and reviewed edits use their existing provider/receipt paths. | Generic source refresh does not include Calendar, and presentation is not an event write. Preserve account, session and approval checks when unifying controls. |
+| Microsoft To Do | `microsoft_todo` operates on source lists and revisions; the widget loads its selected account and list. | Generic source refresh does not include To Do; a source edit does not certify the displayed list refreshed. Add a verified asynchronous refresh contract before enabling it. |
+| Spotify/Sonos and cameras | `music_control` and `unifi_camera_widget` operate on their own source/viewer state with current invocation checks. | They do not consume the conversation resolver or generic source refresh. Define and test source-to-widget synchronization before claiming shared state; retain camera privacy and playback permissions. |
+| Clock, infrastructure, GitHub, website sections and Council personas | Existing generic source refresh is available for the advertised IDs. | Refresh is a browser request, not proof of rendering; persona writes still use board publication. |
+| Other catalogue widgets, including weather, home, lights, energy, security, tasks, code and local camera | Enabled widgets can be presented or dismissed; any domain-specific controls remain separate. | No generic source refresh or universal domain-action contract is advertised. Add each only with an explicit safe action, source and observable result; do not infer an effect from presentation. |
 
 To qualify this binding against an installed native build, run
 `node integrations/openclaw/qualify-presentation-context.mjs DISPOSABLE_DIST PACKAGED_PRESENTATION_MODULE`
