@@ -2532,6 +2532,7 @@ snfx-online/
     release-as-hook.js        Release-As footers reach the version bump, not just the changelog
     voice-endpointing.js      End-of-utterance windows and a poller that survives a hidden tab
     voice-acceptance.js       Acceptance corpus, private session and evidence controls
+    voice-acceptance-browser.cjs  Isolated fake-microphone transcript attribution
     deploy-rollback-scripts.js  Deploy and rollback guards, and the LF line-ending policy
     frost-visual-states.js    Every state is producible, styled and scoped
     frost-classic-script-scope.js  Classic scripts share one scope and must not collide
