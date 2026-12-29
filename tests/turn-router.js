@@ -576,6 +576,50 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.ok(completeSummary.text.length > 4000);
   assert.ok(summaryTitles.every(title => completeSummary.text.includes(title)),
     'all 126 To Do titles survive day-summary construction');
+  for (const [prompt, language, subject, title] of [
+    ['Summarise my day', 'en', 'Ja', 'De'],
+    ['Vat mijn dag samen', 'nl', 'No', 'The'],
+  ]) {
+    const logs = [];
+    let inferenceCalls = 0;
+    const sourcePhraser = createReadPhraser({
+      connection: () => ({ baseUrl: 'http://127.0.0.1:8080' }),
+      model: () => 'fixture',
+      fetchInference: async (_base, _path, request) => {
+        inferenceCalls++;
+        const requestBody = JSON.parse(request.body);
+        const result = JSON.parse(requestBody.messages[1].content).result;
+        const content = Object.values(JSON.parse(result)).join('\n');
+        return new Response(JSON.stringify({
+          model: 'fixture', choices: [{ finish_reason: 'stop', message: { content } }],
+        }));
+      },
+    });
+    const entityReader = createFrostReadOnly({
+      accounts: { list: async () => [account],
+        withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+      settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+      phrase: sourcePhraser,
+      logger: { warn(category, message, metadata) { logs.push({ category, message, metadata }); } },
+      fetchImpl: async target => {
+        const url = new URL(target);
+        if (url.pathname.endsWith('/calendars')) return new Response(JSON.stringify({ value: [{ id: 'calendar' }] }));
+        if (url.pathname.endsWith('/calendarView')) {
+          return new Response(JSON.stringify({ value: [{ subject, isCancelled: false }] }));
+        }
+        if (url.pathname.endsWith('/messages')) return new Response(JSON.stringify({ value: [] }));
+        if (url.pathname.endsWith('/todo/lists')) return new Response(JSON.stringify({ value: [{ id: 'tasks' }] }));
+        if (url.pathname.endsWith('/tasks')) {
+          return new Response(JSON.stringify({ value: [{ title, status: 'notStarted' }] }));
+        }
+        throw new Error('unexpected URL');
+      },
+    });
+    const result = await entityReader(classifyTurn(prompt), prompt, { language });
+    assert.equal(inferenceCalls, 1);
+    assert.ok(result.text.includes(subject) && result.text.includes(title), result.text);
+    assert.deepEqual(logs, [], 'source names do not reject valid summary phrasing');
+  }
   summaryPhraseLogs.length = 0;
   const originalSummaryTimeout = AbortSignal.timeout;
   try {

@@ -4867,6 +4867,15 @@ async function httpTurnFixture(options = {}) {
     assert.equal(resolveResponseLanguage('"de lampen zijn uit"', 'The lights are on.'), 'en');
     assert.equal(detectResponseLanguage('Good Morning'), 'en');
     assert.equal(detectResponseLanguage('Goedemorgen'), 'nl');
+    assert.equal(validateResponseLanguage('Today on your calendar: Ja.', 'en').status, 'bilingual');
+    assert.equal(validateResponseLanguage('Today on your calendar: Ja.', 'en', ['Ja']).status, 'match');
+    assert.equal(validateResponseLanguage('Vandaag in je agenda: No.', 'nl', ['No']).status, 'match');
+    assert.equal(validateResponseLanguage('Today on your calendar: Ja. De lamp is uit.', 'en', ['Ja']).status,
+      'bilingual', 'actual bilingual prose outside source entities is still detected');
+    assert.equal(validateResponseLanguage('Today on your calendar: Ja. Ja!', 'en', ['Ja']).status,
+      'bilingual', 'a repeated word beyond the source occurrence remains language evidence');
+    assert.equal(validateResponseLanguage('Today on your calendar: Jaap.', 'en', ['Ja']).status, 'match',
+      'an entity must not match part of another word');
     assert.deepEqual(validateResponseLanguage('Ready.', 'en'),
       { status: 'uncertain', detectedLanguage: null },
       'uncertain output is not treated as proof of a language match');

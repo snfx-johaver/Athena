@@ -40,8 +40,26 @@
       : [];
   }
 
-  function languageScores(text) {
-    const prose = typeof text === 'string' ? text
+  function languageScores(text, sourceEntities = []) {
+    let input = typeof text === 'string' ? text : '';
+    const counts = new Map();
+    for (const entity of Array.isArray(sourceEntities) ? sourceEntities : []) {
+      if (typeof entity === 'string' && entity
+          && normalize(entity).some(word => CUES.en.has(word) || CUES.nl.has(word))) {
+        counts.set(entity, (counts.get(entity) || 0) + 1);
+      }
+    }
+    const entities = [...counts.keys()].sort((a, b) => b.length - a.length);
+    if (entities.length) {
+      const alternatives = entities.map(entity => entity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+      input = input.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives})(?![\\p{L}\\p{N}])`, 'gu'), match => {
+        const remaining = counts.get(match);
+        if (!remaining) return match;
+        counts.set(match, remaining - 1);
+        return ' ';
+      });
+    }
+    const prose = input
       .replace(/^[ \t]*(?:#{1,6}[ \t]+)?(?:source|bron):[^\r\n]*/gim, ' ')
       .replace(/^[ \t]*>[^\r\n]*/gm, ' ')
       .replace(/\[[^\]]+\]\((?:https?:\/\/|www\.)[^)]+\)/gi, ' ')
@@ -58,7 +76,7 @@
           return parts[0];
         }
         return ' ';
-      }) : '';
+      });
     const words = normalize(prose);
     const scores = { en: 0, nl: 0 };
     for (const word of words) {
@@ -68,8 +86,8 @@
     return { words, scores };
   }
 
-  function detectResponseLanguage(text) {
-    const { words, scores } = languageScores(text);
+  function detectResponseLanguage(text, sourceEntities) {
+    const { words, scores } = languageScores(text, sourceEntities);
     if (!words.length) return null;
     if (scores.en >= 2 && scores.en - scores.nl >= 2) return 'en';
     if (scores.nl >= 2 && scores.nl - scores.en >= 2) return 'nl';
