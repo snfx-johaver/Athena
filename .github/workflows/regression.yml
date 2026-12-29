@@ -94,6 +94,14 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
+      - name: Verify fake-microphone browser regression
+        run: |
+          browser="$(command -v google-chrome)"
+          test -x "$browser"
+          "$browser" --version
+          echo "FROST_EXPERIENCE_BROWSER=$browser" >> "$GITHUB_ENV"
+          FROST_EXPERIENCE_BROWSER="$browser" npm run test:voice-acceptance:browser
+
       - name: Verify single-use approval receipt race
         env:
           PGPASSWORD: testpass
