@@ -56,6 +56,7 @@ const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTa
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
+const { microsoftOwnerGeneration } = require('./lib/ownerAccount');
 const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
 const { createAccountSecurity } = require('./lib/accountSecurity');
 const { createAccountSecurityRouter, createPasskeyLoginRouter, establishAccountSession } = require('./lib/accountSecurityRouter');
@@ -6682,7 +6683,7 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
 
     const linkedAdmin = await dal.users.getLinkedAdmin(email);
     const ownerGeneration = !linkedAdmin && email === microsoftAuth.allowedEmail
-      ? await require('./lib/ownerAccount').microsoftOwnerGeneration(dal.getPool(), email, microsoftAuth.clientId)
+      ? await microsoftOwnerGeneration(dal.getPool(), email, microsoftAuth.clientId)
       : undefined;
 
     // Create session

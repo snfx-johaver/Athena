@@ -21,6 +21,7 @@ const { createAccountSessionGate, credentialError } = require('../lib/adminAccou
 const sessionGuard = require('../lib/sessionGuard');
 const { getMicrosoftAuthConfig, isMicrosoftEmailAllowed } = require('../lib/microsoftAuth');
 const { microsoftWidgetOwner } = require('../lib/widgetLayout');
+const { microsoftOwnerGeneration } = require('../lib/ownerAccount');
 
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -68,7 +69,8 @@ async function main() {
   try {
     await db.waitReady;
     for (let pass = 0; pass < 2; pass++) {
-      for (const file of ['schema.sql', '002_auth_audit.sql', '007_admin_bootstrap.sql', '008_account_security.sql']) {
+      for (const file of ['schema.sql', '002_auth_audit.sql', '006_instance_settings.sql',
+        '007_admin_bootstrap.sql', '008_account_security.sql', '021_microsoft_owner_identity.sql']) {
         await db.exec(read('migrate/' + file));
       }
     }
@@ -111,6 +113,8 @@ async function main() {
     const logger = { security() {}, error(_area, message, details) { console.error(message, details); } };
     const limiter = (_req, _res, next) => next();
     const microsoftSettings = { integrations: { msClientId: 'synthetic-client', msAllowedEmail: 'fixture-ms@example.test' } };
+    await db.query("INSERT INTO instance_settings(scope,setting_key,value) VALUES ('system','settings',$1)",
+      [JSON.stringify(microsoftSettings)]);
     const microsoftClaims = token => ({
       iss: 'https://login.microsoftonline.com/consumers/v2.0', sub: 'synthetic-microsoft-subject',
       email: 'fixture-ms@example.test',
@@ -126,6 +130,7 @@ async function main() {
       frostBoardProducts: require('../public/js/frost/boardProducts'),
       frostHubTeam: require('../lib/frostHubTeam'), catalogActionItems: require('../lib/frostBoardActionCatalog').catalogActionItems,
       readJSON: () => microsoftSettings, getMicrosoftAuthConfig, isMicrosoftEmailAllowed, microsoftWidgetOwner,
+      microsoftOwnerGeneration,
       verifyMsIdToken: async token => microsoftClaims(token),
     });
     for (const name of ['verifyCsrf', 'frostSlug', 'normaliseFrostBoard']) {

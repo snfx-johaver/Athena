@@ -318,6 +318,7 @@ async function calendarRefusalDiagnostics(db, users, audit) {
     app, Buffer, Date, Promise, console: { log() {}, error() {} }, process: { env: {} },
     require: createRequire(path.join(root, 'server.js')), crypto: require('node:crypto'), sessionGuard,
     createAccountSessionGate, createAdministratorGuard: require('../lib/platformUpdates').createAdministratorGuard,
+    microsoftOwnerGeneration: require('../lib/ownerAccount').microsoftOwnerGeneration,
     CSRF_SAFE_METHODS: new Set(['GET', 'HEAD', 'OPTIONS']), getMicrosoftAuthConfig,
     isMicrosoftEmailAllowed: require('../lib/microsoftAuth').isMicrosoftEmailAllowed,
     microsoftWidgetOwner: require('../lib/widgetLayout').microsoftWidgetOwner,
