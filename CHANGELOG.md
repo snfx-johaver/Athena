@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.148.6](https://github.com/snfx-johaver/Athena/compare/v5.148.5...v5.148.6) (2026-12-29)
+
+
+### Fixed
+
+* guard shared widget presentation requests ([6343ce0](https://github.com/snfx-johaver/Athena/commit/6343ce0d531bb7a8e0406e9ea61b3cb4e387921a))
+
 ## [5.148.5](https://github.com/snfx-johaver/Athena/compare/v5.148.4...v5.148.5) (2026-12-29)
 
 
