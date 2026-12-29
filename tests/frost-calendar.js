@@ -529,6 +529,7 @@ async function main() {
     const entity = calendarEntityId('calendar-one', 'google');
     let conversation = '00000000-0000-4000-8000-000000000101', viewGeneration = 1, writes = 0;
     let language = 'en', turnRef = 'a'.repeat(64), releaseContext = null, blockContext = false, contextFailure = null;
+    let createConversation = false;
     const approvalCalls = [];
     const fetch = async (url, init) => {
       if (url === '/api/communication/accounts') return { ok: true, json: async () => ({ accounts: [] }) };
@@ -548,6 +549,10 @@ async function main() {
     };
     const widget = createCalendarWidget({ document: doc, window: win, conversation: () => conversation,
       conversationContext: () => ({ id: conversation, generation: viewGeneration }),
+      ensureConversation: async isCurrent => {
+        if (createConversation && isCurrent()) conversation = '00000000-0000-4000-8000-000000000102';
+        return conversation;
+      },
       randomUUID: () => '00000000-0000-4000-8000-000000000201', fetch });
     widget.configure({ accountIds: ['personal'], entities: [entity] });
     doc.body.append(widget.element);
@@ -571,17 +576,21 @@ async function main() {
     assert.equal(dutchSave.disabled, true);
     const dutchEditor = [...widget.element.querySelectorAll('dialog')].find(dialog => dialog.open);
     assert.equal(dutchEditor.getAttribute('aria-label'), 'Afspraak bewerken');
-    assert.match(dutchEditor.textContent, /Agendawijzigingen vereisen een controle/);
+    assert.match(dutchEditor.textContent, /Agendawijzigingen moeten worden gecontroleerd/);
     listeners['snfx:native-conversation-changed']();
     const status = widget.element.querySelector('.frost-native-message');
     conversation = '';
     dom.button(widget.element, 'Add event').fire('click'); await settle();
-    assert.match(status.textContent, /Open a Frost conversation and send a message/);
+    assert.match(status.textContent, /Frost conversation could not be opened/);
     doc.documentElement.lang = 'nl';
     dom.button(widget.element, 'Add event').fire('click'); await settle();
-    assert.match(status.textContent, /Open een Frost-gesprek en stuur een bericht/);
+    assert.match(status.textContent, /Frost-gesprek kon niet worden geopend/);
     doc.documentElement.lang = 'en';
-    conversation = '00000000-0000-4000-8000-000000000102';
+    createConversation = true; language = 'en';
+    dom.button(widget.element, 'Add event').fire('click'); await settle();
+    const newConversationEditor = [...widget.element.querySelectorAll('dialog')].find(dialog => dialog.open);
+    assert.ok(newConversationEditor, 'the editor opens a conversation without requiring a chat message');
+    newConversationEditor.close(); createConversation = false;
     for (const [failure, expected] of [[403, /check owner access/], [503, /check calendar approval settings/],
       ['network', /check calendar approval settings/]]) {
       contextFailure = failure;
@@ -592,14 +601,14 @@ async function main() {
     contextFailure = null;
     language = null;
     dom.button(widget.element, 'Add event').fire('click'); await settle();
-    assert.match(status.textContent, /Send a clear message in English or Dutch/);
+    assert.match(status.textContent, /Calendar approval language is unavailable/);
     assert.equal([...widget.element.querySelectorAll('dialog')].filter(dialog => dialog.open).length, 0);
     turnRef = null;
     dom.button(widget.element, 'Add event').fire('click'); await settle();
-    assert.match(status.textContent, /Send a message in this Frost conversation/);
+    assert.match(status.textContent, /Calendar approval context is unavailable/);
     language = 'nl'; turnRef = null;
     dom.button(widget.element, 'Add event').fire('click'); await settle();
-    assert.match(status.textContent, /Stuur een bericht in dit Frost-gesprek/);
+    assert.match(status.textContent, /context voor agendagoedkeuring is niet beschikbaar/);
     assert.equal([...widget.element.querySelectorAll('dialog')].filter(dialog => dialog.open).length, 0);
     turnRef = 'not-a-valid-reference';
     dom.button(widget.element, 'Add event').fire('click'); await settle();
@@ -711,6 +720,14 @@ async function main() {
       let { dialog, form, inputs } = await open();
       assert.equal(dialog.querySelector('header').getAttribute('aria-label'), language === 'en'
         ? 'Move window. Use Alt and arrow keys.' : 'Venster verplaatsen. Gebruik Alt en de pijltjestoetsen.');
+      inputs[1].checked = true; inputs[1].fire('change');
+      assert.ok(inputs[2].value && inputs[3].value > inputs[2].value, 'a new all-day event has an exclusive end');
+      inputs[2].value = '2027-01-01'; inputs[3].value = '2027-01-01';
+      const beforeInvalid = calls.length;
+      find(dialog, inspect).fire('click'); await settle();
+      assert.equal(calls.length, beforeInvalid, 'equal all-day dates cannot be submitted for review');
+      inputs[1].checked = false; inputs[1].fire('change');
+      inputs[2].value = '2027-01-01T10:00'; inputs[3].value = '2027-01-01T11:00';
       find(dialog, inspect).fire('click'); await settle();
       assert.equal(find(dialog, decision), undefined);
       assert.equal(find(dialog, apply), undefined, 'an unavailable action has no confirmation control');

@@ -4267,8 +4267,6 @@ app.use('/api/frost/calendar/approval', calendarApprovalAuth, calendarApprovalCs
   readConversation: nativeConversations.get,
   enabled: () => productModules.isEnabled('communication') && frostEnabledWidgetIds().includes('calendar'),
   dispatchEnabled: () => true,
-  ownerTestTarget: () => ({ accountId: process.env.FROST_OWNER_TEST_CALENDAR_ACCOUNT_ID,
-    calendarId: process.env.FROST_OWNER_TEST_CALENDAR_ID, name: 'Haverkort - Family Calendar' }),
   onError: (details, req) => (details.reason ? recordCalendarApprovalRefusal(req, details.reason, details.code)
     : logger.warn('app', 'Frost Calendar approval failed', details)),
 }));

@@ -1898,6 +1898,7 @@ async function setupVoice() {
     const calendarWidget = createCalendarWidget({
       conversation: () => window._frostNavigatorConversation?.()?.id || '',
       conversationContext: () => window._frostNavigatorConversation?.() || null,
+      ensureConversation: isCurrent => window._frostEnsureNavigatorConversation?.(isCurrent),
       propose: text => draftNavigatorRequest(panel.querySelector('.frost-input'), text),
       onConfig: config => {
         if (!widgetPreferencesReady) return;
