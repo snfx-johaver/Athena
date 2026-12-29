@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.148.5](https://github.com/snfx-johaver/Athena/compare/v5.148.4...v5.148.5) (2026-12-29)
+
+
+### Fixed
+
+* preserve Talk turns when audio diagnostics fail ([#1018](https://github.com/snfx-johaver/Athena/issues/1018)) ([86d61cb](https://github.com/snfx-johaver/Athena/commit/86d61cb9af3f0161ad13da199a64d3a3dbdc2175))
+
 ## [5.148.4](https://github.com/snfx-johaver/Athena/compare/v5.148.3...v5.148.4) (2026-12-29)
 
 
