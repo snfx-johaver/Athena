@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.148.3](https://github.com/snfx-johaver/Athena/compare/v5.148.2...v5.148.3) (2026-12-29)
+
+
+### Fixed
+
+* **frost:** accept Dutch and English calendar read variants ([#1017](https://github.com/snfx-johaver/Athena/issues/1017)) ([52d58e3](https://github.com/snfx-johaver/Athena/commit/52d58e3d742df14b261edb7dc8997fec8cc12b65))
+
 ## [5.148.2](https://github.com/snfx-johaver/Athena/compare/v5.148.1...v5.148.2) (2026-12-29)
 
 
