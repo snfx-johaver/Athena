@@ -254,7 +254,36 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal((await read('Summarise my day')).text, faithfulSummary.text,
     'a successful but fact-dropping model response falls back to the source facts');
   summaryPhrase = undefined;
+  for (const [english, dutch] of [
+    ["What's on my calendar?", 'Wat staat er in mijn agenda?'],
+    ["What's on my agenda today?", 'Wat staat er vandaag in mijn agenda?'],
+    ["What's on the calendar today?", 'Wat staat er vandaag in de agenda?'],
+    ['What is there in my calendar today, please?', 'Wat staat er in mijn agenda vandaag, alsjeblieft?'],
+    ['What do I have on my calendar today?', 'Wat heb ik vandaag op mijn agenda staan?'],
+    ['Do I have any appointments?', 'Heb ik nog afspraken?'],
+    ['Do I have any meetings today?', 'Heb ik vandaag vergaderingen?'],
+    ['Which appointments do I have today?', 'Welke afspraken heb ik vandaag?'],
+    ['What are my appointments today?', 'Wat zijn mijn afspraken vandaag?'],
+    ['Check my calendar today', 'Check mijn agenda vandaag'],
+    ['Open my calendar', 'Toon mijn agenda'],
+    ['Show the calendar widget', 'Laat mijn agenda zien'],
+  ]) {
+    for (const [prompt, language] of [[english, 'en'], [dutch, 'nl']]) {
+      assert.equal(classifyTurn(prompt).reason, 'calendar-read', prompt);
+      assert.match((await read(prompt, language)).text,
+        language === 'nl' ? /^Vandaag in je agenda:/ : /^Today on your calendar:/, prompt);
+    }
+  }
   const beforeUnsupported = requests.length;
+  for (const [prompt, language] of [
+    ['What is on my calendar tomorrow?', 'en'], ['Wat staat er morgen in mijn agenda?', 'nl'],
+    ['What is on my calendar and why?', 'en'], ['Wat staat er in mijn agenda en waarom?', 'nl'],
+    ['Do I have any meetings today and send an email?', 'en'],
+    ['Heb ik vandaag afspraken en zet het licht aan?', 'nl'],
+  ]) {
+    assert.match((await reader({ reason: 'calendar-read' }, prompt, { language })).text,
+      language === 'nl' ? /agenda niet controleren/ : /cannot check the calendar/, prompt);
+  }
   assert.match((await read('What meetings are on my calendar next week?')).text, /calendar.*unavailable/);
   assert.equal(requests.length, beforeUnsupported);
   nextLink = true;
