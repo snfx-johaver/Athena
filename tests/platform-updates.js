@@ -1637,16 +1637,42 @@ async function main() {
     assert.match(result.checkError, /failed/);
   });
   await test('HTTP authorization: anonymous, expired, cross-role, CSRF and arbitrary target controls', async () => {
+    const { PGlite } = require('@electric-sql/pglite');
+    const db = new PGlite();
+    await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, role text,
+      credential_version integer, must_change_credentials boolean, allowed_emails jsonb DEFAULT '[]');
+      CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);`);
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/006_instance_settings.sql'), 'utf8'));
+    await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_microsoft_owner_identity.sql'), 'utf8'));
+    const settings = { integrations: { msClientId: 'configured-client', msAllowedEmail: 'owner@example.test' } };
+    await db.query("INSERT INTO instance_settings(scope,setting_key,value) VALUES ('system','settings',$1)", [settings]);
+    const id = '00000000-0000-4000-8000-000000000101';
+    await db.query('INSERT INTO admin_users VALUES ($1,$2,$3,$4,$5,$6)',
+      [id, 'reader', 'reader', 3, false, JSON.stringify([{ email: 'linked@example.test' }])]);
+    const identity = { issuer: 'fixture-issuer', subject: 'fixture-subject' };
+    const principal = 'microsoft:' + crypto.createHash('sha256')
+      .update(JSON.stringify([identity.issuer, identity.subject])).digest('hex');
+    const base = { authenticated: true, createdAt: Date.now() };
+    const actors = {
+      reader: { ...base, username: 'reader', userId: 'admin:' + id, credentialVersion: 3 },
+      linked: { ...base, username: 'linked@example.test', userId: principal, microsoftIdentity: identity,
+        linkedAdminId: id, credentialVersion: 3 },
+      global: { ...base, username: 'owner@example.test', userId: principal, microsoftIdentity: identity,
+        microsoftOwnerGeneration: 1 },
+    };
+    for (const [sid, actor] of Object.entries(actors)) {
+      await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", [sid, actor]);
+    }
+    const pool = { connect: async () => ({ query: (...args) => db.query(...args), release() {} }) };
     const app = express();
-    const microsoft = { clientId: 'configured-client', allowedEmail: 'owner@example.test' };
-    const linkedAdmins = new Set(['linked@example.test']);
     app.use(express.json());
     app.use((req, res, next) => {
-      req.session = req.headers['x-test-user'] ? {
-        authenticated: true, username: req.headers['x-test-user'],
-        ...(req.headers['x-microsoft'] ? { microsoftIdentity: { issuer: 'verified', subject: 'subject' } } : {}),
-        createdAt: req.headers['x-expired'] ? Date.now() - 25 * 3600000 : Date.now(),
-      } : {};
+      req.sessionID = req.headers['x-test-user'];
+      req.session = actors[req.sessionID] ? { ...actors[req.sessionID] } : {};
+      if (req.headers['x-expired']) req.session.createdAt = Date.now() - 25 * 3600000;
+      if (req.headers['x-missing-version']) delete req.session.credentialVersion;
+      if (req.headers['x-missing-id']) delete req.session.userId;
+      if (req.headers['x-old-version']) req.session.credentialVersion = 2;
       next();
     });
     const service = {
@@ -1658,40 +1684,40 @@ async function main() {
     app.use('/api/admin/updates', createUpdatesRouter({
       requireAuth: sessionGuard.requireAuth,
       verifyCsrf: (req, res, next) => req.headers['x-csrf-token'] === 'test-token' ? next() : res.sendStatus(403),
-      users: {
-        getByUsername: async username => username === 'missing'
-          ? null
-          : { role: username === 'admin' ? 'admin' : 'reader' },
-        isAdminAllowedEmail: async email => linkedAdmins.has(email),
-      }, microsoftConfig: () => microsoft, service,
+      getPool: () => pool, service,
     }));
     const server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
     const url = `http://127.0.0.1:${server.address().port}/api/admin/updates`;
     try {
       assert.equal((await fetch(url)).status, 401);
-      assert.equal((await fetch(url, { headers: { 'x-test-user': 'missing' } })).status, 403);
       assert.equal((await fetch(url, { headers: { 'x-test-user': 'reader' } })).status, 200);
-      assert.equal((await fetch(url, { headers: { 'x-test-user': 'admin', 'x-expired': '1' } })).status, 401);
-      assert.equal((await fetch(url, { headers: { 'x-test-user': 'admin' } })).status, 200);
-      const msHeaders = { 'x-test-user': 'owner@example.test', 'x-microsoft': '1' };
-      assert.equal((await fetch(url, { headers: msHeaders })).status, 200);
-      assert.equal((await fetch(url, { headers: { 'x-test-user': 'owner@example.test' } })).status, 403,
-        'An email-shaped local username is not proof of Microsoft login');
-      assert.equal((await fetch(url, { headers: { ...msHeaders, 'x-expired': '1' } })).status, 401);
-      assert.equal((await fetch(url, { headers: { ...msHeaders, 'x-test-user': 'linked@example.test' } })).status, 200);
-      assert.equal((await fetch(url, { headers: { ...msHeaders, 'x-test-user': 'reader@example.test' } })).status, 403);
-      linkedAdmins.clear();
-      assert.equal((await fetch(url, { headers: { ...msHeaders, 'x-test-user': 'linked@example.test' } })).status, 403);
-      microsoft.allowedEmail = 'replacement@example.test';
-      assert.equal((await fetch(url, { headers: msHeaders })).status, 403, 'Existing session loses revoked authority');
-      microsoft.clientId = '';
-      assert.equal((await fetch(url, { headers: { ...msHeaders, 'x-test-user': 'replacement@example.test' } })).status, 403);
-      assert.equal((await fetch(url + '/check', { method: 'POST', headers: { 'x-test-user': 'admin' } })).status, 403);
-      const headers = { 'x-test-user': 'admin', 'x-csrf-token': 'test-token', 'Content-Type': 'application/json' };
+      for (const name of ['reader', 'linked']) {
+        assert.equal((await fetch(url, { headers: { 'x-test-user': name, 'x-missing-version': '1' } })).status, 403);
+        assert.equal((await fetch(url, { headers: { 'x-test-user': name, 'x-old-version': '1' } })).status, 403);
+        assert.equal((await fetch(url, { headers: { 'x-test-user': name, 'x-missing-id': '1' } })).status, 403);
+      }
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'reader', 'x-expired': '1' } })).status, 401);
+      for (const name of ['linked', 'global']) assert.equal((await fetch(url, { headers: { 'x-test-user': name } })).status, 200);
+      await db.query("UPDATE admin_users SET credential_version=4 WHERE id=$1", [id]);
+      for (const name of ['reader', 'linked']) assert.equal((await fetch(url, { headers: { 'x-test-user': name } })).status, 403);
+      await db.query("UPDATE admin_users SET credential_version=3,allowed_emails='[]' WHERE id=$1", [id]);
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'linked' } })).status, 403);
+      await db.query("DELETE FROM user_sessions WHERE sid='linked'");
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'linked' } })).status, 403);
+      await db.query("UPDATE instance_settings SET value=$1 WHERE scope='system' AND setting_key='settings'",
+        [{ integrations: { ...settings.integrations, msAllowedEmail: 'replacement@example.test' } }]);
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'global' } })).status, 403);
+      await db.query("UPDATE instance_settings SET value=$1 WHERE scope='system' AND setting_key='settings'", [settings]);
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'global' } })).status, 403,
+        'Restoring the allowlist never revives a revoked Microsoft session');
+      assert.equal((await fetch(url + '/check', { method: 'POST', headers: { 'x-test-user': 'reader' } })).status, 403);
+      const headers = { 'x-test-user': 'reader', 'x-csrf-token': 'test-token', 'Content-Type': 'application/json' };
       assert.equal((await fetch(url + '/apply', { method: 'POST', headers, body: JSON.stringify({ version: release.version, shell: 'bad' }) })).status, 400);
       assert.equal((await fetch(url + '/apply', { method: 'POST', headers, body: JSON.stringify({ version: release.version }) })).status, 202);
-    } finally { await new Promise(resolve => server.close(resolve)); }
+      await db.query("DELETE FROM user_sessions WHERE sid='reader'");
+      assert.equal((await fetch(url, { headers })).status, 403);
+    } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
   });
   await test('checkpoint journal measures staged files and hard links for updates and named backups', async () => {
     for (const kind of ['update', 'named']) {

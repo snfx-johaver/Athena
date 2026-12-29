@@ -206,7 +206,7 @@ const users = {
   // The account a Microsoft email is linked to; ambiguous links return null.
   async getLinkedAdmin(email) {
     const { rows } = await getPool().query(
-      `SELECT id, credential_version, must_change_credentials FROM admin_users
+      `SELECT id, credential_version FROM admin_users
         WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(allowed_emails) AS entry
           WHERE lower(btrim(entry->>'email')) = $1) LIMIT 2`,
       [email]

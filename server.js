@@ -1716,9 +1716,8 @@ const accountSecurity = createAccountSecurity({
   users: dal.users, getPool: () => dal.getPool(), encryptionSecret: process.env.SESSION_SECRET,
 });
 app.use('/api/admin/security', createAccountSecurityRouter({
-  security: accountSecurity, users: dal.users, requireAuth, verifyCsrf, limiter: authLimiter,
+  security: accountSecurity, users: dal.users, getPool: dal.getPool, requireAuth, verifyCsrf, limiter: authLimiter,
   audit: (...args) => dal.audit.log(...args), logger,
-  microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 }));
 app.use('/api/auth/passkey', createPasskeyLoginRouter({
   security: accountSecurity, verifyCsrf, limiter: authLimiter,
@@ -1728,14 +1727,13 @@ app.use('/api/auth/passkey', createPasskeyLoginRouter({
 const platformUpdateService = createUpdateService({
   getGithubToken: () => instanceSettingsPersistence.readGithubCredential().token,
 });
-app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users,
-  service: platformUpdateService, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')) }));
+app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, getPool: dal.getPool,
+  service: platformUpdateService }));
 
-const moduleAccountAccess = createAuthenticatedAccountGuard({
-  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+const moduleAdministrator = createAuthenticatedAccountGuard({
+  getPool: dal.getPool,
 });
-const moduleAdministrator = moduleAccountAccess;
-app.get('/api/admin/github', requireAuth, moduleAccountAccess, async (req, res) => {
+app.get('/api/admin/github', requireAuth, moduleAdministrator, async (req, res) => {
   try {
     const status = await instanceSettingsPersistence.refreshGithubIntegration();
     res.setHeader('Cache-Control', 'private, no-store');
@@ -2116,7 +2114,7 @@ app.use('/api/frost/calendar', requireAuth, verifyCsrfUnsafe, createCalendarRout
   onError: details => logger.warn('app', 'Native calendar read failed', details),
 }));
 app.use('/api/frost/calls', requireAuth, verifyCsrfUnsafe, createAuthenticatedAccountGuard({
-  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+  getPool: dal.getPool,
 }), createFrostCallsRouter({
   enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
@@ -2139,7 +2137,7 @@ app.use('/api/frost/cameras', requireAuth, verifyCsrfUnsafe, createUnifiCameraRo
   onError: details => logger.warn('app', 'Native UniFi camera viewer failed', details),
 }));
 app.use('/api/admin/frost/navigator', requireAuth, createAuthenticatedAccountGuard({
-  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+  getPool: dal.getPool,
 }), verifyCsrfUnsafe, createNavigatorAdminRouter({
   connect: () => connectGateway({
     env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
@@ -4162,11 +4160,9 @@ const corpusAuthorization = (req, writable = false) => ({
   assertCurrent: async () => productModules.isEnabled('communication') && !req.aborted && !req.socket.destroyed
     && (req.communicationActor === 'openclaw' ? req.communicationAuthority?.() === true
       : sessionGuard.evaluateSession(req) === sessionGuard.SESSION_OK
-        && (!writable || await require('./lib/platformUpdates').isAdministrator(req, {
-          users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
-        }))),
+        && (!writable || await require('./lib/platformUpdates').isActiveAuthenticatedAccount(req, { getPool: dal.getPool }))),
 });
-app.use('/api/admin/communication/corpus', requireAuth, moduleAccountAccess, verifyCsrfUnsafe,
+app.use('/api/admin/communication/corpus', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
   require('./lib/communicationCorpus').createCorpusRouter({
     corpus: communicationCorpus, authorize: req => corpusAuthorization(req, true), onError: communicationError,
   }));

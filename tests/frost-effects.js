@@ -924,14 +924,7 @@ async function checkCalendarWidgetReview() {
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => { req.sessionID = 'widget-session'; req.session = session; next(); });
   app.use('/approval', requireAuth, csrf, createAdministratorGuard({
-    users: {
-      getByUsername: async () => ({
-        id: '00000000-0000-4000-8000-000000000101',
-        role: 'admin',
-        credential_version: 3,
-        must_change_credentials: false,
-      }),
-    },
+    getPool: () => pool,
   }), createFrostWidgetCalendarApprovalRouter({
     service, receipts: createFrostWidgetReceipts({ getPool: () => pool }),
     enabled: () => true, dispatchEnabled: () => true,
