@@ -147,8 +147,8 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     return response.json();
   }
 
-  async function catalog() {
-    const data = await request("/presentation/catalog", {});
+  async function catalog(signal, assertCurrent) {
+    const data = await request("/presentation/catalog", {}, assertCurrent, signal);
     if (data?.version !== 1 || !Array.isArray(data.catalog)
         || data.widgetPresentation?.type !== "widget.present" || data.widgetPresentation.version !== 1
         || !Array.isArray(data.boards?.personas)
@@ -340,9 +340,20 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         }),
         required: ["widgetId", "behavior"],
       },
-      async execute(_id, params) {
+      async execute(_id, params, signal) {
+        const assertCurrent = () => {
+          signal?.throwIfAborted();
+          if (typeof context?.agentId !== "string" || !context.agentId.trim()
+              || typeof context.sessionKey !== "string" || !context.sessionKey.trim()
+              || typeof context.assertInvocationCurrent !== "function") {
+            throw new Error("Widget presentation requires current native session invocation context");
+          }
+          context.assertInvocationCurrent();
+        };
+        assertCurrent();
         exactObject(params, ["widgetId", "behavior", "calendar"]);
-        const data = await catalog();
+        const data = await catalog(signal, assertCurrent);
+        assertCurrent();
         const known = new Set(data.catalog.map(widget => widget.id));
         const enabled = new Set(data.catalog.filter(widget => widget.enabled).map(widget => widget.id));
         const validated = validateWidgetPresentation({
@@ -354,6 +365,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         if (!validated.ok) throw new Error(validated.error.message);
         const title = requiredText(CATALOG.find(widget => widget.id === validated.action.widgetId)?.title,
           128, "Canonical widget title");
+        assertCurrent();
         return result({ status: "requested", presentation: validated.action,
           acknowledgement: validated.action.calendar?.action === 'refresh' ? 'Refreshing the Calendar view.'
             : ['next', 'previous'].includes(validated.action.calendar?.action) ? 'Changing the Calendar page.'

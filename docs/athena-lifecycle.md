@@ -139,16 +139,15 @@ It is the platform, not the configured instance name. `package.json.version`
 is the single authoritative semantic product version.
 Release tags and the lockfile must match that version. `/api/version`
 retains `version` and adds product metadata; installed/latest/update availability
-are private administrator-only status, not public configuration.
+are private authenticated-owner status, not public configuration.
 
-Updates recognize both local administrator accounts and verified Microsoft
-sessions. The configured primary Microsoft account or an email currently linked
-to an administrator has update authority; linked non-admin accounts do not.
-Current configuration and database roles are checked on every request, so
-revocation applies to existing sessions too. A completed operation remains
-visible as history but does not prevent a fresh preflight for the next release.
-Expired sessions require sign-in rather than appearing as an administrator-role
-failure.
+Updates are available to every authenticated active account regardless of role,
+including local accounts, eligible linked Microsoft sessions and the configured
+globally authorized Microsoft account. Each request checks the persisted session,
+current account credentials and applicable Microsoft authorization, so revocation
+applies to existing sessions too. A completed operation remains visible as
+history but does not prevent a fresh preflight for the next release. Expired
+sessions require sign-in.
 
 Deployment provenance distinguishes **current observation** from **last
 operation**. A fresh ready executor heartbeat includes `installed` with the
@@ -890,9 +889,9 @@ the reconciliation socket, including during an existing-deployment bootstrap.
 
 The primary Admin **Administration > Updates** panel displays installed/latest,
 notes/date/migration/compatibility warnings, executor readiness and operation
-phase/checkpoint/error. Database `admin` role is checked on every API call;
-authentication alone is insufficient. Existing OAuth accounts without an
-`admin_users` username/role record are not implicitly granted update permission.
+phase/checkpoint/error. Every API call verifies an active persisted owner session
+and its current account or Microsoft authorization, regardless of role. Eligible
+globally authorized Microsoft sessions need not have an `admin_users` record.
 All mutations also require the existing CSRF token.
 
 | Route | Contract |

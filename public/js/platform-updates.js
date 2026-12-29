@@ -32,7 +32,7 @@
       clearReady();
       hideBadges();
       throw new Error(response.status === 401 ? 'Session expired; sign in again to manage updates'
-        : 'Administrator permission required');
+        : 'Authenticated account access required');
     }
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Update request failed');

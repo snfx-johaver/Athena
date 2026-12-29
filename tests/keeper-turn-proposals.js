@@ -42,6 +42,10 @@ async function migrationControls() {
     await db.exec(migration);
     await applyKeeperMigration(pool);
     await migratePlatform(platformClient);
+    for (const table of ['frost_widget_receipts', 'frost_widget_effect_locks']) {
+      const { rows } = await db.query('SELECT to_regclass($1)::text AS name', [table]);
+      assert.equal(rows[0].name, table, `The installed migration path must create ${table}`);
+    }
     const after = (await db.query('SELECT * FROM keeper.turn_proposals ORDER BY owner')).rows;
     assert.deepEqual(after, before.map(row => ({ ...row, source_agent: 'frost' })));
     await db.exec(migration);
@@ -79,7 +83,7 @@ async function compatibilityControls() {
     await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', '003_keeper.sql'), 'utf8'));
     const schema = fs.readFileSync(path.join(__dirname, '..', 'migrate', '014_keeper_turn_proposals.sql'), 'utf8');
     await db.exec(schema.replace("source_agent = 'frost'", "source_agent = 'frost-mind'"));
-    await db.exec(`CREATE TABLE admin_users(id uuid PRIMARY KEY,username text,credential_version integer,must_change_credentials boolean);
+    await db.exec(`CREATE TABLE admin_users(id uuid PRIMARY KEY,username text,credential_version integer,must_change_credentials boolean,role text DEFAULT 'admin');
       CREATE TABLE frost_agent_tasks(id uuid PRIMARY KEY,owner text,runtime_id text,status text,
         agent_id text,sensitivity text,repository_context jsonb)`);
     const user = randomUUID();
@@ -91,7 +95,7 @@ async function compatibilityControls() {
     await db.query("INSERT INTO admin_users VALUES($1,'owner-fixture',1,false)", [user]);
     await db.query(`INSERT INTO frost_agent_tasks VALUES($1,'owner-fixture','openclaw','running','frost','private',$2::jsonb)`,
       [task, JSON.stringify(context(identity.runId))]);
-    const proposals = createKeeperTurnProposals({ pool, ownerPrincipal: () => `admin:${user}` });
+    const proposals = createKeeperTurnProposals({ pool });
     const old = await proposals.propose('private', identity, payload);
     assert.deepEqual(await proposals.propose('private', identity, payload), { id: old.id, created: false });
     assert.equal((await db.query('SELECT source_agent FROM keeper.turn_proposals WHERE id=$1', [old.id])).rows[0].source_agent,
@@ -141,14 +145,21 @@ async function main() {
     for (const file of ['003_keeper.sql', '014_keeper_turn_proposals.sql']) {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', file), 'utf8'));
     }
-    await db.exec(`CREATE TABLE admin_users(id uuid PRIMARY KEY,username text,credential_version integer,must_change_credentials boolean)`);
+    await db.exec(`CREATE TABLE admin_users(id uuid PRIMARY KEY,username text,credential_version integer,must_change_credentials boolean,role text DEFAULT 'admin');
+      CREATE TABLE user_sessions(sid text PRIMARY KEY,sess json NOT NULL,expire timestamp NOT NULL)`);
     await db.exec(`CREATE TABLE frost_agent_tasks(id uuid PRIMARY KEY,owner text,runtime_id text,status text,
       agent_id text,sensitivity text,repository_context jsonb)`);
     const user = randomUUID();
-    const actor = { userId: 'admin:' + user, username: 'owner-fixture', credentialVersion: 1 };
-    await db.query('INSERT INTO admin_users VALUES($1,$2,1,false)', [user, actor.username]);
-    let principal = actor.userId;
-    const proposals = createKeeperTurnProposals({ pool, ownerPrincipal: () => principal });
+    const reviewer = async (id, username, sessionId) => {
+      const session = { authenticated: true, userId: 'admin:' + id, username, credentialVersion: 1, createdAt: Date.now() };
+      await db.query('INSERT INTO admin_users VALUES($1,$2,1,false)', [id, username]);
+      await db.query("INSERT INTO user_sessions VALUES($1,$2,clock_timestamp() + interval '1 hour')", [sessionId, session]);
+      return { userId: session.userId, session, sessionId };
+    };
+    const username = 'owner-fixture';
+    const actor = await reviewer(user, username, 'owner-session');
+    const second = await reviewer(randomUUID(), 'second-fixture', 'second-session');
+    const proposals = createKeeperTurnProposals({ pool });
     const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', runId: randomUUID() };
     const payload = { claim: 'The fixture project prefers blue.', confidence: 0.8 };
     const task = randomUUID();
@@ -156,7 +167,7 @@ async function main() {
       sessionKey: identity.sessionKey, runId: identity.runId } };
     await assert.rejects(proposals.propose('private', identity, payload), { status: 403 });
     await db.query(`INSERT INTO frost_agent_tasks VALUES($1,$2,'openclaw','running','frost','private',$3::jsonb)`,
-      [task, actor.username, JSON.stringify(context)]);
+      [task, username, JSON.stringify(context)]);
     await assert.rejects(proposals.propose('private', { ...identity, runId: randomUUID() }, payload), { status: 403 });
     await assert.rejects(proposals.propose('private', { ...identity, sessionKey: 'agent:frost:other' }, payload), { status: 403 });
     const receipt = await proposals.propose('private', identity, payload);
@@ -185,11 +196,11 @@ async function main() {
       (SELECT count(*)::int FROM keeper.revisions) AS revisions`);
     assert.deepEqual(canonical.rows[0], { observations: 0, revisions: 0 });
     assert.equal((await db.query('SELECT count(*)::int AS n FROM keeper.turn_proposals')).rows[0].n, 1);
-    principal = '';
-    await assert.rejects(proposals.listPending('private', actor), { status: 503 });
-    principal = actor.userId;
+    assert.equal((await proposals.listPending('private', second)).length, 1);
     await assert.rejects(proposals.listPending('private', { ...actor, userId: 'admin:' + randomUUID() }), { status: 403 });
-    await assert.rejects(proposals.review('private', { ...actor, credentialVersion: 0 }, receipt.id, 'approved'), { status: 403 });
+    await assert.rejects(proposals.listPending('private', { ...actor, sessionId: 'second-session' }), { status: 403 });
+    await assert.rejects(proposals.review('private', { ...actor, session: { ...actor.session, credentialVersion: 0 } },
+      receipt.id, 'approved'), { status: 403 });
     await db.query('UPDATE admin_users SET credential_version=2 WHERE id=$1', [user]);
     await assert.rejects(proposals.listPending('private', actor), { status: 403 });
     await db.query('UPDATE admin_users SET credential_version=1 WHERE id=$1', [user]);
@@ -224,7 +235,7 @@ async function main() {
     await assert.rejects(proposals.propose('private', secondIdentity, payload), { status: 403 });
     const legacy = { agentId: 'frost-mind', sessionKey: 'agent:frost-mind:fixture', runId: randomUUID() };
     await db.query(`UPDATE frost_agent_tasks SET owner=$2,agent_id=$3,repository_context=$4::jsonb WHERE id=$1`,
-      [task, actor.username, legacy.agentId, JSON.stringify({ nativeAgent: {
+      [task, username, legacy.agentId, JSON.stringify({ nativeAgent: {
         origin: 'openclaw-native-v1', agentId: legacy.agentId, sessionKey: legacy.sessionKey, runId: legacy.runId,
       } })]);
     const legacyReceipt = await proposals.propose('private', legacy, payload);

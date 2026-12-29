@@ -1708,6 +1708,7 @@ snfx-online/
     sessionArchivePolicy.js   Reads validated stock OpenClaw archive windows
     sessionArchiveAdmin.js    Review-before-apply local archive Admin editor controls
     adminAccounts.js          First-login credential validation and database-backed restricted-session gate
+    ownerAccount.js           Shared owner check: active administrator with current server session
     accountSecurity.js        Authenticator MFA, verified WebAuthn, recovery and scoped access-token issuance
     accountSecurityStore.js   Transactional security state, one-use challenges and token revocation
     accountSecurityRouter.js  Local account security settings and passkey sign-in routes
@@ -2280,6 +2281,7 @@ snfx-online/
     frost-calls.js            Reviewed briefs, single dial admission, native outcomes and Calls widget
     frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
     widget-interactions.js    Docked dimensions, theme rotation and usage refresh deadlines
+    widget-presentation-binding.js  Catalogue-wide presentation invocation lifecycle
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
     control-widgets.js        Native control evidence, freshness, caching and unavailable-source contracts
     control-widgets-browser.cjs Disposable Frost dashboard, light/dark controls and Browser form acceptance
@@ -2534,6 +2536,7 @@ snfx-online/
     release-as-hook.js        Release-As footers reach the version bump, not just the changelog
     voice-endpointing.js      End-of-utterance windows and a poller that survives a hidden tab
     voice-acceptance.js       Acceptance corpus, private session and evidence controls
+    voice-acceptance-browser.cjs  Isolated fake-microphone transcript attribution
     deploy-rollback-scripts.js  Deploy and rollback guards, and the LF line-ending policy
     frost-visual-states.js    Every state is producible, styled and scoped
     frost-classic-script-scope.js  Classic scripts share one scope and must not collide

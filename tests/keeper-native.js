@@ -24,8 +24,9 @@ async function main() {
     for (const file of ['003_keeper.sql', '004_keeper_ontology.sql', '013_keeper_memory_review.sql', '014_keeper_turn_proposals.sql']) {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', file), 'utf8'));
     }
-    await db.exec(`CREATE TABLE admin_users(id uuid PRIMARY KEY,username text,credential_version integer,must_change_credentials boolean);
+    await db.exec(`CREATE TABLE admin_users(id uuid PRIMARY KEY,username text,credential_version integer,must_change_credentials boolean,role text DEFAULT 'admin');
       CREATE TABLE frost_agent_tasks(id uuid PRIMARY KEY,owner text,runtime_id text,status text,agent_id text,sensitivity text,repository_context jsonb);
+      CREATE TABLE user_sessions(sid text PRIMARY KEY,sess json NOT NULL,expire timestamp NOT NULL);
       INSERT INTO admin_users VALUES('123e4567-e89b-42d3-a456-426614174002','owner-fixture',1,false);
       INSERT INTO frost_agent_tasks VALUES('123e4567-e89b-42d3-a456-426614174003','owner-fixture','openclaw','running','frost-mind','private',
         '{"nativeAgent":{"origin":"openclaw-native-v1","agentId":"frost-mind","sessionKey":"agent:frost-mind:fixture","runId":"123e4567-e89b-42d3-a456-426614174000"}}'::jsonb)`);
@@ -54,8 +55,7 @@ async function main() {
     let graphUnavailable = false;
     const discoveryCalls = [];
     const memoryReview = createKeeperMemoryReview({ pool });
-    const turnProposals = createKeeperTurnProposals({ pool,
-      ownerPrincipal: () => 'admin:123e4567-e89b-42d3-a456-426614174002' });
+    const turnProposals = createKeeperTurnProposals({ pool });
     let waitForDisconnect = false;
     let completionStarted;
     let completionAborted;
@@ -109,14 +109,17 @@ async function main() {
         next();
       },
     }));
+    const ownerSession = { authenticated: true, username: 'owner-fixture',
+      userId: 'admin:123e4567-e89b-42d3-a456-426614174002', credentialVersion: 1, createdAt: Date.now() };
+    await db.query("INSERT INTO user_sessions VALUES('owner-session',$1,clock_timestamp() + interval '1 hour')", [ownerSession]);
     app.use('/browser', createKeeperRouter({
       pool,
       turnProposals,
       requireAuth(req, res, next) {
         if (!req.get('x-fixture-login')) return res.sendStatus(401);
-        req.session = { authenticated: true, username: req.get('x-fixture-login'),
-          ...(req.get('x-fixture-login') === 'owner-fixture'
-            ? { userId: 'admin:123e4567-e89b-42d3-a456-426614174002', credentialVersion: 1 } : {}) };
+        req.sessionID = 'owner-session';
+        req.session = req.get('x-fixture-login') === 'owner-fixture'
+          ? ownerSession : { authenticated: true, username: req.get('x-fixture-login'), createdAt: Date.now() };
         next();
       },
       verifyCsrfUnsafe: (req, res, next) => req.method === 'GET' || req.get('x-fixture-csrf') === 'valid'

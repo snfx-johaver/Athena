@@ -56,10 +56,11 @@ const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTa
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
+const { microsoftOwnerGeneration } = require('./lib/ownerAccount');
 const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
 const { createAccountSecurity } = require('./lib/accountSecurity');
 const { createAccountSecurityRouter, createPasskeyLoginRouter, establishAccountSession } = require('./lib/accountSecurityRouter');
-const { createUpdatesRouter, createUpdateService, updateMaintenance, createAdministratorGuard } = require('./lib/platformUpdates');
+const { createUpdatesRouter, createUpdateService, updateMaintenance, createAuthenticatedAccountGuard } = require('./lib/platformUpdates');
 const { product: platformProduct } = require('./lib/platformRelease');
 const { platformSchema } = require('./lib/platformSchema');
 const postOrder = require('./lib/postOrder');
@@ -1485,7 +1486,22 @@ const gridServiceSessions = createGridServiceSessions({
   },
 });
 app.use(gridServiceSessions.scopeGuard);
-app.use(createAccountSessionGate(dal.users));
+app.use(createAccountSessionGate(dal.users, {
+  onReject: (req, reason) => {
+    if (req.path.startsWith('/api/frost/calendar/approval')) recordCalendarApprovalRefusal(req, reason);
+  },
+}));
+
+// Reason codes go to the audit log and Admin diagnostics only; widget responses stay generic.
+// The reason is part of the message because the Logs panel does not render metadata.
+async function recordCalendarApprovalRefusal(req, reason, code) {
+  const details = { reason, ...(code ? { code } : {}) };
+  const ip = req.ip;
+  logger.warn('app', `Frost Calendar approval refused: ${reason}`, details, ip);
+  if (!await dal.audit.log(req.session?.username || null, 'frost.widget.approval.refused', details, ip)) {
+    logger.error('security', `Frost Calendar approval refusal audit write failed: ${reason}`, details, ip);
+  }
+}
 
 function ensureSessionState(req) {
   if (!req.session.csrfToken) {
@@ -1781,9 +1797,8 @@ const accountSecurity = createAccountSecurity({
   users: dal.users, getPool: () => dal.getPool(), encryptionSecret: process.env.SESSION_SECRET,
 });
 app.use('/api/admin/security', createAccountSecurityRouter({
-  security: accountSecurity, users: dal.users, requireAuth, verifyCsrf, limiter: authLimiter,
+  security: accountSecurity, users: dal.users, getPool: dal.getPool, requireAuth, verifyCsrf, limiter: authLimiter,
   audit: (...args) => dal.audit.log(...args), logger,
-  microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 }));
 app.use('/api/auth/passkey', createPasskeyLoginRouter({
   security: accountSecurity, verifyCsrf, limiter: authLimiter,
@@ -1793,11 +1808,11 @@ app.use('/api/auth/passkey', createPasskeyLoginRouter({
 const platformUpdateService = createUpdateService({
   getGithubToken: () => instanceSettingsPersistence.readGithubCredential().token,
 });
-app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users,
-  service: platformUpdateService, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')) }));
+app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, getPool: dal.getPool,
+  service: platformUpdateService }));
 
-const moduleAdministrator = createAdministratorGuard({
-  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+const moduleAdministrator = createAuthenticatedAccountGuard({
+  getPool: dal.getPool,
 });
 const sessionArchiveAdmin = createSessionArchiveAdmin({
   readState: readSessionArchiveState,
@@ -2234,8 +2249,8 @@ app.use('/api/frost/calendar', requireAuth, verifyCsrfUnsafe, createCalendarRout
   }),
   onError: details => logger.warn('app', 'Native calendar read failed', details),
 }));
-app.use('/api/frost/calls', requireAuth, verifyCsrfUnsafe, createAdministratorGuard({
-  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+app.use('/api/frost/calls', requireAuth, verifyCsrfUnsafe, createAuthenticatedAccountGuard({
+  getPool: dal.getPool,
 }), createFrostCallsRouter({
   enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
@@ -2257,8 +2272,8 @@ app.use('/api/frost/cameras', requireAuth, verifyCsrfUnsafe, createUnifiCameraRo
   }),
   onError: details => logger.warn('app', 'Native UniFi camera viewer failed', details),
 }));
-app.use('/api/admin/frost/navigator', requireAuth, createAdministratorGuard({
-  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+app.use('/api/admin/frost/navigator', requireAuth, createAuthenticatedAccountGuard({
+  getPool: dal.getPool,
 }), verifyCsrfUnsafe, createNavigatorAdminRouter({
   connect: () => connectGateway({
     env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
@@ -4236,9 +4251,17 @@ const communicationCalendarService = require('./lib/communicationCalendar').crea
   apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),
   effects: frostEffectsStore,
 });
-app.use('/api/frost/calendar/approval', requireAuth, verifyCsrfUnsafe, createAdministratorGuard({
-  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
-}), require('./lib/frostWidgetCalendarApproval').createFrostWidgetCalendarApprovalRouter({
+const calendarApprovalAuth = sessionGuard.createSessionGuard(sessionGuard.rejectJson, (req, verdict) => {
+  if (sessionGuard.requestHasCookie(req, '__snfx_sid')) recordCalendarApprovalRefusal(req,
+    verdict === sessionGuard.SESSION_CREDENTIAL_CHANGE_REQUIRED ? 'must-change-credentials' : 'session-stale');
+});
+function calendarApprovalCsrf(req, res, next) {
+  let passed = false;
+  verifyCsrfUnsafe(req, res, () => { passed = true; });
+  if (passed) return next();
+  recordCalendarApprovalRefusal(req, 'csrf');
+}
+app.use('/api/frost/calendar/approval', calendarApprovalAuth, calendarApprovalCsrf, require('./lib/frostWidgetCalendarApproval').createFrostWidgetCalendarApprovalRouter({
   service: communicationCalendarService,
   receipts: require('./lib/frostWidgetReceipts').createFrostWidgetReceipts({ getPool: dal.getPool }),
   readConversation: nativeConversations.get,
@@ -4246,7 +4269,8 @@ app.use('/api/frost/calendar/approval', requireAuth, verifyCsrfUnsafe, createAdm
   dispatchEnabled: () => true,
   ownerTestTarget: () => ({ accountId: process.env.FROST_OWNER_TEST_CALENDAR_ACCOUNT_ID,
     calendarId: process.env.FROST_OWNER_TEST_CALENDAR_ID, name: 'Haverkort - Family Calendar' }),
-  onError: details => logger.warn('app', 'Frost Calendar approval failed', details),
+  onError: (details, req) => (details.reason ? recordCalendarApprovalRefusal(req, details.reason, details.code)
+    : logger.warn('app', 'Frost Calendar approval failed', details)),
 }));
 const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({
   accounts: communicationAccounts, effects: frostEffectsStore,
@@ -4272,9 +4296,7 @@ const corpusAuthorization = (req, writable = false) => ({
   assertCurrent: async () => productModules.isEnabled('communication') && !req.aborted && !req.socket.destroyed
     && (req.communicationActor === 'openclaw' ? req.communicationAuthority?.() === true
       : sessionGuard.evaluateSession(req) === sessionGuard.SESSION_OK
-        && (!writable || await require('./lib/platformUpdates').isAdministrator(req, {
-          users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
-        }))),
+        && (!writable || await require('./lib/platformUpdates').isActiveAuthenticatedAccount(req, { getPool: dal.getPool }))),
 });
 app.use('/api/admin/communication/corpus', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
   require('./lib/communicationCorpus').createCorpusRouter({
@@ -6792,6 +6814,11 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       return res.status(403).json({ error: 'This Microsoft account is not authorized' });
     }
 
+    const linkedAdmin = await dal.users.getLinkedAdmin(email);
+    const ownerGeneration = !linkedAdmin && email === microsoftAuth.allowedEmail
+      ? await microsoftOwnerGeneration(dal.getPool(), email, microsoftAuth.clientId)
+      : undefined;
+
     // Create session
     const oldCsrf = req.session.csrfToken;
     req.session.regenerate((err) => {
@@ -6803,6 +6830,11 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       req.session.username = email;
       req.session.userId = userId;
       req.session.microsoftIdentity = { issuer: payload.iss, subject: payload.sub };
+      if (ownerGeneration !== undefined) req.session.microsoftOwnerGeneration = ownerGeneration;
+      if (linkedAdmin) {
+        req.session.linkedAdminId = linkedAdmin.id;
+        req.session.credentialVersion = linkedAdmin.credential_version;
+      }
       if (Number.isSafeInteger(payload.auth_time) && payload.auth_time > 0 && payload.auth_time * 1000 <= Date.now()) {
         req.session.microsoftAuthenticatedAt = payload.auth_time * 1000;
       }

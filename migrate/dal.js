@@ -203,6 +203,17 @@ const users = {
     return all;
   },
 
+  // The account a Microsoft email is linked to; ambiguous links return null.
+  async getLinkedAdmin(email) {
+    const { rows } = await getPool().query(
+      `SELECT id, credential_version FROM admin_users
+        WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(allowed_emails) AS entry
+          WHERE lower(btrim(entry->>'email')) = $1) LIMIT 2`,
+      [email]
+    );
+    return rows.length === 1 ? rows[0] : null;
+  },
+
   async isAdminAllowedEmail(email) {
     const { rows } = await getPool().query(
       `SELECT EXISTS (
@@ -426,8 +437,10 @@ const audit = {
         'INSERT INTO audit_log (username, action, details, ip) VALUES ($1, $2, $3, $4)',
         [username || null, action, details ? JSON.stringify(details) : null, ip || null]
       );
+      return true;
     } catch (err) {
       console.error('[DAL] Audit log write failed:', err.message);
+      return false;
     }
   },
 

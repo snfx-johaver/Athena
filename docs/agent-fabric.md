@@ -75,10 +75,10 @@ first. Other widgets explicitly report refresh unavailable.
 
 `presentation_clear_widget` means `mode: dismiss`: it uses the existing widget
 close control and layout preference, preserving positions, source data, boards
-and task/audit history. Both tools require current native agent/session identity
+and task/audit history. Present, update and clear require current native agent/session identity
 and the V2 `assertInvocationCurrent` capability, which owns invocation/run
 currency. The native plugin factory does not expose a `runId` field; it must
-not be invented or required from model arguments. Both tools
+not be invented or required from model arguments. Update and clear
 accept only `widgetId`, and return **requested**, never refreshed or cleared.
 Their direct/deferred tool results require exact tool/type/run/session binding;
 SNFX supplies task/run/request IDs and the browser's current owned conversation
@@ -87,6 +87,46 @@ reads, rejects results retired by account, conversation or newer chat turns,
 and reports source failures explicitly.
 No browser acknowledgement is sent back to the model; a tool result alone
 cannot certify that the browser applied the request.
+
+### Widget state and domain-action gaps
+
+All enabled catalogue widgets share the typed present and dismiss requests;
+this is not a universal domain-action API. Present rechecks the invocation
+before and after its catalogue read. The separate authenticated conversation
+widget-session resolver is currently consumed only by Navigator. It must not be
+added mechanically to source-scoped plugins or used as permission to act.
+
+| Widget/domain | Current contract | Gap and next step |
+| --- | --- | --- |
+| Navigator | `frost_navigator` binds route state to the owned conversation. | Keep journey-state and rendered-widget acceptance coverage; a presentation receipt alone does not prove a route was planned. |
+| Calls | `frost_call` prepares or snapshots using its native invocation identity; starting a call remains separately reviewed. | Conversation continuity is not on the shared resolver. Integrate with the owner-receipt work in #976 without changing call authorization or replaying effects. |
+| Calendar | Present supports view, page and refresh. Calendar reads and reviewed edits use their existing provider/receipt paths. | Generic source refresh does not include Calendar, and presentation is not an event write. Preserve account, session and approval checks when unifying controls. |
+| Microsoft To Do | `microsoft_todo` operates on source lists and revisions; the widget loads its selected account and list. | Generic source refresh does not include To Do; a source edit does not certify the displayed list refreshed. Add a verified asynchronous refresh contract before enabling it. |
+| Spotify/Sonos and cameras | `music_control` and `unifi_camera_widget` operate on their own source/viewer state with current invocation checks. | They do not consume the conversation resolver or generic source refresh. Define and test source-to-widget synchronization before claiming shared state; retain camera privacy and playback permissions. |
+| Clock, infrastructure, GitHub, website sections and Council personas | Existing generic source refresh is available for the advertised IDs. | Refresh is a browser request, not proof of rendering; persona writes still use board publication. |
+| Other catalogue widgets, including weather, home, lights, energy, security, tasks, code and local camera | Enabled widgets can be presented or dismissed; any domain-specific controls remain separate. | No generic source refresh or universal domain-action contract is advertised. Add each only with an explicit safe action, source and observable result; do not infer an effect from presentation. |
+
+#### Plugin binding inventory
+
+The following inventory distinguishes conversation-keyed widget state from
+source state and from invocation-bound authorization. Paths are relative to the
+repository root. The resolver accepts only an owned, current Frost root task;
+it is not a general substitute for agent, worker, source or effect authority.
+
+| Plugin | Binding decision and evidence |
+| --- | --- |
+| `snfx-navigator` | **Integrated.** Its [store](../integrations/openclaw/snfx-navigator/store.cjs) hashes the three-part identity; [tool and gateway](../integrations/openclaw/snfx-navigator/index.mjs) resolve and revalidate the conversation identity before writes. |
+| `snfx-calls` | **Applicable, blocked by #976.** [Tool](../integrations/openclaw/snfx-calls/index.mjs) prepares with native turn identity, while the [widget route](../lib/frostCalls.js) derives conversation identity; [engine](../integrations/openclaw/snfx-calls/engine.cjs) filters by all three identity fields. An offline engine fixture prepared one call under a turn identity: its snapshot contained one call, whereas the conversation snapshot contained zero. Rebind presentation without replacing the originating identity used by receipts, requester delivery and authorization; qualify session retirement, owner review and generation fencing together with #976. |
+| `snfx-communications` | **Applicable to draft continuity, blocked by #976.** [Drafts and dashboard](../integrations/openclaw/snfx-communications/send-policy.mjs) retain and filter by exact originating session and lifecycle revision; the [UI route](../lib/communicationMessaging.js) invokes the dashboard against the conversation session. [Caller grants](../integrations/openclaw/snfx-communications/access.mjs) also authorize that identity. A presentation mapping must be separate from caller/receipt authority, not a substituted context or broader grant. Qualify draft visibility and one-use receipt binding with #976. |
+| `snfx-board-publisher` presentation | **Shared already.** [Present/update/clear](../integrations/openclaw/snfx-board-publisher/presentation.mjs) emit typed active-turn requests; server correlation and the browser guard select the conversation. These tools do not own a conversation-keyed widget store. |
+| `snfx-board-publisher` Browser dashboard | **Applicable, blocked on native dashboard routing.** Its [tool hook](../integrations/openclaw/snfx-board-publisher/browser-dashboard.mjs) reads and creates a board for the invoking native session; the [Browser UI](../lib/nativeBrowser.js) reads the owned conversation's board instead. A resolver alone cannot make the stock Browser tool execute against another session's dashboard: the hook only rewrites its dashboard selector. Qualify a stock-supported target-session operation and instance/lifecycle checks before changing this path; do not alias session keys or bypass native Browser authority. |
+| `snfx-todo` | **Not a conversation-store consumer.** Its [client](../integrations/openclaw/snfx-todo/client.cjs) uses configured Microsoft credentials and list IDs, not session-keyed widget records; the [widget](../public/js/frost/microsoftTodoWidget.js) may instead use a selected Communication account. Match the actual selected account and verify source refresh before asserting that a native edit updated that widget; a conversation resolver does not select an account. |
+| `snfx-calendar` | **Not a conversation-store consumer.** Its [Google client](../integrations/openclaw/snfx-calendar/client.cjs) reads an explicit account, calendar and range through `gog`; [widget](../public/js/frost/calendarWidget.js) reads selected provider/accounts and separately reviews edits. Preserve provider selection and approval receipts; the resolver does not unify those sources. |
+| `snfx-communication` | **Not a conversation-store consumer.** Its [bridge](../integrations/openclaw/snfx-communication/index.mjs) forwards bounded service/account reads to Athena. Match selected account and operation rather than replacing invocation identity. |
+| `snfx-media` | **Not a conversation-store consumer.** Its [client](../integrations/openclaw/snfx-media/client.cjs) operates on configured provider/device sources; the [widget](../public/js/frost/mediaWidgets.js) reads media endpoints. Qualify source-to-view refresh and selected-device behavior independently of conversation binding. |
+| `snfx-unifi` | **Not a conversation-store consumer.** Its [camera controller](../integrations/openclaw/snfx-unifi/camera-widget.mjs) maintains one plugin-instance viewer state and persisted privacy lock, while the [widget](../public/js/frost/unifiCameraWidget.js) calls the same camera service. A conversation key would not improve that shared state and must not weaken privacy; network reads use the configured source. |
+| `snfx-keeper-native` | **Not a widget-state consumer.** Its [board snapshot](../integrations/openclaw/snfx-keeper-native/board-tools.mjs) is deliberately invocation/session-bound evidence for later board publication; the durable board is a separate source. Do not rebind evidence ownership merely to present a widget. |
+| `snfx-portainer`, `snfx-market-data` | **Not widget-state consumers.** Their [inventory](../integrations/openclaw/snfx-portainer/index.mjs) and [quote](../integrations/openclaw/snfx-market-data/index.mjs) tools query configured external sources; they do not store widget state by conversation. Their source results and refresh limitations still require independent verification. |
 
 To qualify this binding against an installed native build, run
 `node integrations/openclaw/qualify-presentation-context.mjs DISPOSABLE_DIST PACKAGED_PRESENTATION_MODULE`

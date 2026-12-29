@@ -3017,7 +3017,7 @@ export class VoiceController {
       if (!response.ok) throw new Error('Audio event persistence returned HTTP ' + response.status);
     }).catch(error => {
       console.error('[Frost] Audio event was not persisted:', error.message);
-      this.onError('Voice measurement could not be saved. This turn cannot pass audio acceptance.');
+      this.onError('Voice measurement could not be saved. This turn cannot pass audio acceptance.', { nonFatal: true });
     });
   }
 
@@ -3059,7 +3059,7 @@ export class VoiceController {
     this._audioEvent(timing, 'ack', 'end-of-speech', 'ack');
     if (!audio) {
       this._audioEvent(timing, 'ack', 'playback-error', 'ack');
-      this.onError('Frost XTTS acknowledgement audio is unavailable.');
+      this.onError('Frost XTTS acknowledgement audio is unavailable.', { nonFatal: true });
       return;
     }
     this._cancelAcknowledgement?.();
@@ -3083,7 +3083,7 @@ export class VoiceController {
         if (!ok) {
           audio.pause();
           this._audioEvent(timing, 'ack', 'playback-error', 'ack');
-          this.onError('The prerecorded acknowledgement did not play through.');
+          this.onError('The prerecorded acknowledgement did not play through.', { nonFatal: true });
         }
         resolve();
       };

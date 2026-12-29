@@ -37,10 +37,15 @@ contains no provider credentials, phone numbers or raw provider payload. A
 provider status does not establish what was said or whether the task succeeded,
 and this single-call check cannot rule out other account calls.
 
-The configured owner can inspect locked effects in the same Admin panel and
-record a done or failed decision with a note. Owner access uses the existing
-private `KEEPER_REVIEW_OWNER_USER_ID` account binding and current credential
-version. The owner must first verify provider state and that execution has
+The effects owner can inspect locked effects in the same Admin panel and
+record a done or failed decision with a note. The shared owner check accepts an
+authenticated, active account with a live server session, current credential
+state and no pending credential change; no account principal is configured.
+Linked Microsoft sign-ins use the linked account's credential version. A
+globally authorized Microsoft sign-in has its own identity and authorization
+generation. The Admin effects route also retains its administrator guard.
+Refused Calendar widget approvals record a reason code in the Admin Logs and
+Audit Trail only; widget responses stay generic. The owner must first verify provider state and that execution has
 stopped. The decision is stored with an audit record and never sends or retries
 the effect. A later, separately requested call may release the old native
 admission lock only after reading that matching manual decision from the ledger;

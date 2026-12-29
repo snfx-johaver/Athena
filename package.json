@@ -1,6 +1,6 @@
 {
   "name": "snfx-online",
-  "version": "5.148.0",
+  "version": "5.148.9",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -15,7 +15,8 @@
     "test:ci-fast-controls": "node tests/ci-fast.js --fast",
     "pretest:unit": "node tests/frost-background-tasks-flag.js && node tests/frost-background-task-speech.js && node tests/frost-background-tasks-wiring.js",
     "test:ci-controls": "node tests/llama-source.js && node tests/ci-fast.js && node tests/cross-spawn-backport.js",
-    "test:voice-split": "node tests/voice-mind-split.js && node tests/voice-acceptance.js",
+    "test:voice-split": "node tests/voice-mind-split.js && node tests/voice-acceptance.js && npm run test:voice-acceptance:browser",
+    "test:voice-acceptance:browser": "node tests/voice-acceptance-browser.cjs",
     "test:board-framework": "node tests/board-framework.js && node tests/curator-pulse.js && node tests/media-executive.js && node tests/media-workbench.js && node tests/media-processing.js --integration && node tests/executive-boards.js && node tests/council-board-evidence.js",
     "validate:schema": "node scripts/validate-schema.js",
     "scan:secrets": "node scripts/scan-secrets.js",
@@ -151,7 +152,7 @@
     "test:control-widgets:browser": "node tests/control-widgets-browser.cjs",
     "test:lifecycle": "node tests/frost-lifecycle-projections.js",
     "test:executive-boards": "node tests/frost-executive-boards.js && node tests/scout-board-action-consumer.js",
-    "test:frost-presentation": "node tests/frost-admin-runtime.js && node tests/installation-defaults.js && node tests/frost-runtime-presentation.js && node tests/frost-presentation-boards.js && node tests/pulse-source-boards.js && node tests/frost-hologram.js && node tests/frost-visual-audio.js && node tests/frost-request-journey.js && node tests/code-rain.js && node tests/athena-instance-defaults.js",
+    "test:frost-presentation": "node tests/frost-admin-runtime.js && node tests/installation-defaults.js && node tests/frost-runtime-presentation.js && node tests/widget-presentation-binding.js && node tests/frost-presentation-boards.js && node tests/pulse-source-boards.js && node tests/frost-hologram.js && node tests/frost-visual-audio.js && node tests/frost-request-journey.js && node tests/code-rain.js && node tests/athena-instance-defaults.js",
     "test:media": "node tests/media-widgets.js && node tests/spotify-browser-playback.js && npm run test:native-widgets",
     "test:calendar": "node tests/frost-calendar.js",
     "test:native-widgets": "node tests/microsoft-todo.js && node tests/unifi-camera-widget.js && node tests/camera-live-streams.js",

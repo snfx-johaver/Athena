@@ -21,6 +21,7 @@ const { createAccountSessionGate, credentialError } = require('../lib/adminAccou
 const sessionGuard = require('../lib/sessionGuard');
 const { getMicrosoftAuthConfig, isMicrosoftEmailAllowed } = require('../lib/microsoftAuth');
 const { microsoftWidgetOwner } = require('../lib/widgetLayout');
+const { microsoftOwnerGeneration } = require('../lib/ownerAccount');
 
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -68,7 +69,8 @@ async function main() {
   try {
     await db.waitReady;
     for (let pass = 0; pass < 2; pass++) {
-      for (const file of ['schema.sql', '002_auth_audit.sql', '007_admin_bootstrap.sql', '008_account_security.sql']) {
+      for (const file of ['schema.sql', '002_auth_audit.sql', '006_instance_settings.sql',
+        '007_admin_bootstrap.sql', '008_account_security.sql', '021_microsoft_owner_identity.sql']) {
         await db.exec(read('migrate/' + file));
       }
     }
@@ -83,6 +85,17 @@ async function main() {
         await previous;
         return { query: pool.query, release };
       },
+    };
+    const memorySet = memory.set.bind(memory);
+    memory.set = (sid, value, callback = () => {}) => {
+      pool.query(`INSERT INTO user_sessions(sid,sess,expire) VALUES($1,$2,clock_timestamp() + interval '1 day')
+        ON CONFLICT (sid) DO UPDATE SET sess=excluded.sess,expire=excluded.expire`, [sid, value])
+        .then(() => memorySet(sid, value, callback), callback);
+    };
+    const memoryDestroy = memory.destroy.bind(memory);
+    memory.destroy = (sid, callback = () => {}) => {
+      pool.query('DELETE FROM user_sessions WHERE sid=$1', [sid])
+        .then(() => memoryDestroy(sid, callback), callback);
     };
     const localRequire = createRequire(path.join(root, 'migrate', 'dal.js'));
     const dalContext = vm.createContext({ module: { exports: {} }, Buffer, process: { env: {} }, console,
@@ -111,6 +124,8 @@ async function main() {
     const logger = { security() {}, error(_area, message, details) { console.error(message, details); } };
     const limiter = (_req, _res, next) => next();
     const microsoftSettings = { integrations: { msClientId: 'synthetic-client', msAllowedEmail: 'fixture-ms@example.test' } };
+    await db.query("INSERT INTO instance_settings(scope,setting_key,value) VALUES ('system','settings',$1)",
+      [JSON.stringify(microsoftSettings)]);
     const microsoftClaims = token => ({
       iss: 'https://login.microsoftonline.com/consumers/v2.0', sub: 'synthetic-microsoft-subject',
       email: 'fixture-ms@example.test',
@@ -126,6 +141,7 @@ async function main() {
       frostBoardProducts: require('../public/js/frost/boardProducts'),
       frostHubTeam: require('../lib/frostHubTeam'), catalogActionItems: require('../lib/frostBoardActionCatalog').catalogActionItems,
       readJSON: () => microsoftSettings, getMicrosoftAuthConfig, isMicrosoftEmailAllowed, microsoftWidgetOwner,
+      microsoftOwnerGeneration,
       verifyMsIdToken: async token => microsoftClaims(token),
     });
     for (const name of ['verifyCsrf', 'frostSlug', 'normaliseFrostBoard']) {
@@ -140,9 +156,8 @@ async function main() {
       assert(start > 0 && end > start);
       vm.runInContext(source.slice(start, end + 4), context);
     }
-    const common = { security, users: dal.users, requireAuth: sessionGuard.requireAuth,
-      verifyCsrf: context.verifyCsrf, limiter, audit, logger,
-      microsoftConfig: () => getMicrosoftAuthConfig(microsoftSettings) };
+    const common = { security, users: dal.users, getPool: () => pool, requireAuth: sessionGuard.requireAuth,
+      verifyCsrf: context.verifyCsrf, limiter, audit, logger };
     app.use('/api/admin/security', createAccountSecurityRouter(common));
     // Retained personal-token behavior is exercised without exposing creation in production.
     app.post('/fixture/personal-tokens', sessionGuard.requireAuth, context.verifyCsrf, async (req, res) => {
@@ -229,10 +244,14 @@ async function main() {
     assert(microsoftToken.token, 'A recently authenticated Microsoft administrator can create system tokens');
     assert.equal((await ms(prefix + '/totp/setup', 'POST', proof)).status, 403, 'Microsoft identity still cannot manage local MFA');
     microsoftSettings.integrations.msAllowedEmail = 'removed@example.test';
+    await db.query("UPDATE instance_settings SET value=$1 WHERE scope='system' AND setting_key='settings'", [microsoftSettings]);
     assert.equal((await ms(prefix + '/tokens')).status, 403, 'Current administrator authority is rechecked');
     assert.equal((await ms(prefix + '/tokens', 'POST', systemInput)).status, 403);
     assert.equal((await ms(prefix + '/tokens/' + systemToken.id, 'DELETE', {})).status, 403);
     microsoftSettings.integrations.msAllowedEmail = 'fixture-ms@example.test';
+    await db.query("UPDATE instance_settings SET value=$1 WHERE scope='system' AND setting_key='settings'", [microsoftSettings]);
+    assert.equal((await ms(prefix + '/tokens')).status, 403, 'Reauthorization does not revive a revoked session');
+    assert.equal((await ms('/api/auth/microsoft', 'POST', { idToken: 'fresh' })).status, 200);
     assert.equal((await bearer(initialToken, '/boards', 'GET', null, { origin: 'https://attacker.invalid' })).status, 403);
     assert.equal((await primary(prefix + '/tokens', 'POST', { ...proof, label: 'bad', days: 366, scopes: ['boards:read'] })).status, 400);
     assert.equal((await newToken(primary, ['admin'])).status, 400);
@@ -400,12 +419,14 @@ async function main() {
     assert(systemOverview.tokens.some(token => token.id === systemToken.id));
     assert(!JSON.stringify(systemOverview).includes(systemToken.token), 'System token listings never reveal token secrets');
     await db.query("UPDATE admin_users SET role='viewer' WHERE username='fixture-other'");
-    assert.equal((await other(prefix + '/tokens')).status, 403);
-    assert.equal((await other(prefix + '/tokens', 'POST', systemInput)).status, 403);
-    assert.equal((await other(prefix + '/tokens/' + systemToken.id, 'DELETE', proof)).status, 403);
+    assert.equal((await other(prefix + '/tokens')).status, 200);
+    const crossRoleCreated = (await other(prefix + '/tokens', 'POST', systemInput)).data;
+    assert(crossRoleCreated.token);
+    assert.equal((await other(prefix + '/tokens/' + systemToken.id, 'DELETE', proof)).status, 200);
+    assert.equal((await other(prefix + '/tokens/' + crossRoleCreated.id, 'DELETE', proof)).status, 200);
     await db.query("UPDATE admin_users SET role='admin' WHERE username='fixture-other'");
-    assert.equal((await ms(prefix + '/tokens/' + systemToken.id, 'DELETE', {})).status, 200,
-      'Microsoft administrators can revoke another administrator token');
+    assert.equal((await ms(prefix + '/tokens/' + systemToken.id, 'DELETE', {})).status, 404,
+      'The cross-role deletion already consumed the system token');
     assert.equal((await bearer(systemToken.token, '/boards')).status, 401);
     const expiringSystem = (await other(prefix + '/tokens', 'POST', systemInput)).data;
     await db.query("UPDATE system_access_tokens SET expires_at=NOW()-INTERVAL '1 second' WHERE id=$1", [expiringSystem.id]);

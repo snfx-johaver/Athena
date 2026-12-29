@@ -40,10 +40,44 @@
       : [];
   }
 
-  function languageScores(text) {
-    const withoutUrls = typeof text === 'string'
-      ? text.replace(/\b(?:https?:\/\/|www\.)\S+/gi, ' ') : '';
-    const words = normalize(withoutUrls.replace(/\b(?:De|Van)\s+(?=[A-Z][a-z])/g, ' '));
+  function languageScores(text, sourceEntities = []) {
+    let input = typeof text === 'string' ? text : '';
+    const counts = new Map();
+    for (const entity of Array.isArray(sourceEntities) ? sourceEntities : []) {
+      if (typeof entity === 'string' && entity
+          && normalize(entity).some(word => CUES.en.has(word) || CUES.nl.has(word))) {
+        counts.set(entity, (counts.get(entity) || 0) + 1);
+      }
+    }
+    const entities = [...counts.keys()].sort((a, b) => b.length - a.length);
+    if (entities.length) {
+      const alternatives = entities.map(entity => entity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+      input = input.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives})(?![\\p{L}\\p{N}])`, 'gu'), match => {
+        const remaining = counts.get(match);
+        if (!remaining) return match;
+        counts.set(match, remaining - 1);
+        return ' ';
+      });
+    }
+    const prose = input
+      .replace(/^[ \t]*(?:#{1,6}[ \t]+)?(?:source|bron):[^\r\n]*/gim, ' ')
+      .replace(/^[ \t]*>[^\r\n]*/gm, ' ')
+      .replace(/\[[^\]]+\]\((?:https?:\/\/|www\.)[^)]+\)/gi, ' ')
+      .replace(/\b(?:https?:\/\/|www\.)\S+/gi, ' ')
+      .replace(/"[^"]*"|“[^”]*”|‘[^’]*’|(?<![\p{L}\p{N}])'[^'\r\n]*'(?![\p{L}\p{N}])/gu, ' ')
+      .replace(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}'’-]*(?:[ \t]+(?:(?:de|den|der|van|von|of|the)[ \t]+)*\p{Lu}[\p{L}\p{M}'’-]*)+/gu, match => {
+        const parts = match.split(/[ \t]+/);
+        const first = normalize(parts[0])[0];
+        if (parts.every(part => {
+          const word = normalize(part)[0];
+          return CUES.en.has(word) || CUES.nl.has(word);
+        })) return match;
+        if ((CUES.en.has(first) || CUES.nl.has(first)) && !/^(?:de|van)$/i.test(first)) {
+          return parts[0];
+        }
+        return ' ';
+      });
+    const words = normalize(prose);
     const scores = { en: 0, nl: 0 };
     for (const word of words) {
       scores.en += CUES.en.get(word) || 0;
@@ -52,8 +86,8 @@
     return { words, scores };
   }
 
-  function detectResponseLanguage(text) {
-    const { words, scores } = languageScores(text);
+  function detectResponseLanguage(text, sourceEntities) {
+    const { words, scores } = languageScores(text, sourceEntities);
     if (!words.length) return null;
     if (scores.en >= 2 && scores.en - scores.nl >= 2) return 'en';
     if (scores.nl >= 2 && scores.nl - scores.en >= 2) return 'nl';
