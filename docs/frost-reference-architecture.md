@@ -49,10 +49,11 @@ belong in private runtime configuration, never in shared documentation.
 
 - NEXUS owns messaging and calls as separate tools. Messaging covers WhatsApp
   and Signal; calls cover Twilio.
-- Outbound sends and calls require the authenticated owner's explicit approval.
-  The owner's tap creates a one-use receipt bound to the exact action and
-  target. Attempt the effect once; report its result or `unknown`, never retry
-  an uncertain effect, and notify the owner.
+- Outbound sends and calls require the authenticated owner's explicit `ask_user`
+  approval. The owner's tap creates a one-use receipt in the effects ledger,
+  bound to the exact action, target, authenticated account and session. Attempt
+  the effect once; report its result or `unknown`, never retry an uncertain
+  effect, and notify the owner.
 - Lasting and security actions require `ask_user` approval in the app.
 - ATHENA is single-household and single-tenant: every authenticated active
   ATHENA account is an owner. Approval requires a valid authenticated session
@@ -68,9 +69,9 @@ belong in private runtime configuration, never in shared documentation.
 ## Execution and model lanes
 
 Frost uses the live 27B model on slot 0; local persona tasks, scheduled work and
-the graph worker target slot 1. There is no separate voice or background model
-lane. FORGE and Code mode use frontier. Slot routing must be verified against
-the model server, not inferred from model names.
+the graph worker target slot 1. The retired 4B model is removed; there is no
+separate voice or background model lane. FORGE and Code mode use frontier. Slot
+routing must be verified against the model server, not inferred from model names.
 There is one background inference globally. Mid-run messages can steer the
 current turn. Acknowledgement is not completion; completion requires verified
 source evidence. Release one change at a time, check health, and roll back on
