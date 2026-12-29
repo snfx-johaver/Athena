@@ -62,6 +62,26 @@ function fake(entities, states = {}) {
     assert.match((await run('What is the office humidity sensor level')).text, /Office Humidity is 43/);
   });
 
+  await check('general living-room actions resolve one configured entity and never use the read fast path', async () => {
+    const f = fake([
+      { entity_id: 'light.living_room_main', friendly_name: 'Living Room Main' },
+      { entity_id: 'light.office', friendly_name: 'Office Light' },
+    ], {
+      'light.living_room_main': { entity_id: 'light.living_room_main', state: 'off' },
+    });
+    const run = createHouseholdFastPath(f.options);
+    const result = await run('Turn the living room lights on');
+    assert.equal(result?.action, 'on');
+    assert.equal(result?.entityId, 'light.living_room_main');
+    assert.ok(f.calls.some(([name, args]) => name === 'ha_call_service'
+      && args.domain === 'light' && args.service === 'turn_on'
+      && args.entity_id === 'light.living_room_main'));
+    const serviceCalls = f.calls.filter(([name]) => name === 'ha_call_service').length;
+    const read = await run('Are the living room lights on', { readOnly: true });
+    assert.equal(read?.action, 'state');
+    assert.equal(f.calls.filter(([name]) => name === 'ha_call_service').length, serviceCalls);
+  });
+
   await check('read-only admission never dispatches household effects for questions or commands', async () => {
     const f = fake([{ entity_id: 'light.office', friendly_name: 'Office Light' }], {
       'light.office': { entity_id: 'light.office', state: 'on' },
