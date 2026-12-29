@@ -59,6 +59,9 @@ belong in private runtime configuration, never in shared documentation.
   ATHENA account is an owner. Approval requires a valid authenticated session
   with matching session and current credential state; no one principal is the
   sole owner. Only owners review Keeper proposals; agents only propose.
+  Current implementation limitation: owner-tap receipts and reviews require an
+  admin-role account, so non-admin active accounts cannot yet exercise this
+  owner authority.
 - Model choice is per-session local/frontier. FORGE is always frontier and the
   graph worker is always local. There is no global switch or automatic fallback.
 - Skill Workshop uses a stock plugin with auto-learn enabled for reusable
