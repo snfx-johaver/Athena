@@ -1636,7 +1636,7 @@ async function main() {
     assert.equal(result.updateAvailable, false);
     assert.match(result.checkError, /failed/);
   });
-  await test('HTTP authorization: anonymous, expired, nonadmin, CSRF and arbitrary target controls', async () => {
+  await test('HTTP authorization: anonymous, expired, cross-role, CSRF and arbitrary target controls', async () => {
     const app = express();
     const microsoft = { clientId: 'configured-client', allowedEmail: 'owner@example.test' };
     const linkedAdmins = new Set(['linked@example.test']);
@@ -1659,7 +1659,9 @@ async function main() {
       requireAuth: sessionGuard.requireAuth,
       verifyCsrf: (req, res, next) => req.headers['x-csrf-token'] === 'test-token' ? next() : res.sendStatus(403),
       users: {
-        getByUsername: async username => ({ role: username === 'admin' ? 'admin' : 'reader' }),
+        getByUsername: async username => username === 'missing'
+          ? null
+          : { role: username === 'admin' ? 'admin' : 'reader' },
         isAdminAllowedEmail: async email => linkedAdmins.has(email),
       }, microsoftConfig: () => microsoft, service,
     }));
@@ -1668,7 +1670,8 @@ async function main() {
     const url = `http://127.0.0.1:${server.address().port}/api/admin/updates`;
     try {
       assert.equal((await fetch(url)).status, 401);
-      assert.equal((await fetch(url, { headers: { 'x-test-user': 'reader' } })).status, 403);
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'missing' } })).status, 403);
+      assert.equal((await fetch(url, { headers: { 'x-test-user': 'reader' } })).status, 200);
       assert.equal((await fetch(url, { headers: { 'x-test-user': 'admin', 'x-expired': '1' } })).status, 401);
       assert.equal((await fetch(url, { headers: { 'x-test-user': 'admin' } })).status, 200);
       const msHeaders = { 'x-test-user': 'owner@example.test', 'x-microsoft': '1' };
@@ -2252,7 +2255,7 @@ async function main() {
     ui.control.denied = 403;
     ui.listeners.visibilitychange();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(ui.elements['updates-message'].textContent, 'Administrator permission required');
+    assert.equal(ui.elements['updates-message'].textContent, 'Authenticated account access required');
     ui.control.denied = false;
     ui.listeners['snfx-auth']({ detail: { authenticated: true } });
     await new Promise(resolve => setImmediate(resolve));

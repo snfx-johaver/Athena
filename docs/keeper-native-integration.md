@@ -53,8 +53,9 @@ session, current credential version and no pending credential change. Linked
 Microsoft sign-ins use the linked account's credential version; globally
 authorized Microsoft sign-ins use their own identity and authorization
 generation. The same definition guards Calendar widget approval, effect review
-and call/message approvals; no principal variable is required. Separate Admin
-routes can apply additional guards. Stale sessions fail closed. The app's Knowledge discovery panel lists proposals and allows the
+and call/message approvals; no principal variable is required. Existing Admin
+pages and routes admit every active authenticated account. Stale sessions fail
+closed. The app's Knowledge discovery panel lists proposals and allows the
 owner to approve, edit-then-approve or reject. Approval atomically creates an
 `owner-approved` Keeper fact, followed by semantic indexing; an indexing
 failure is reported separately and must not be presented as successful recall.

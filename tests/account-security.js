@@ -405,12 +405,14 @@ async function main() {
     assert(systemOverview.tokens.some(token => token.id === systemToken.id));
     assert(!JSON.stringify(systemOverview).includes(systemToken.token), 'System token listings never reveal token secrets');
     await db.query("UPDATE admin_users SET role='viewer' WHERE username='fixture-other'");
-    assert.equal((await other(prefix + '/tokens')).status, 403);
-    assert.equal((await other(prefix + '/tokens', 'POST', systemInput)).status, 403);
-    assert.equal((await other(prefix + '/tokens/' + systemToken.id, 'DELETE', proof)).status, 403);
+    assert.equal((await other(prefix + '/tokens')).status, 200);
+    const crossRoleCreated = (await other(prefix + '/tokens', 'POST', systemInput)).data;
+    assert(crossRoleCreated.token);
+    assert.equal((await other(prefix + '/tokens/' + systemToken.id, 'DELETE', proof)).status, 200);
+    assert.equal((await other(prefix + '/tokens/' + crossRoleCreated.id, 'DELETE', proof)).status, 200);
     await db.query("UPDATE admin_users SET role='admin' WHERE username='fixture-other'");
-    assert.equal((await ms(prefix + '/tokens/' + systemToken.id, 'DELETE', {})).status, 200,
-      'Microsoft administrators can revoke another administrator token');
+    assert.equal((await ms(prefix + '/tokens/' + systemToken.id, 'DELETE', {})).status, 404,
+      'The cross-role deletion already consumed the system token');
     assert.equal((await bearer(systemToken.token, '/boards')).status, 401);
     const expiringSystem = (await other(prefix + '/tokens', 'POST', systemInput)).data;
     await db.query("UPDATE system_access_tokens SET expires_at=NOW()-INTERVAL '1 second' WHERE id=$1", [expiringSystem.id]);

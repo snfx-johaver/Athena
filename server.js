@@ -60,7 +60,7 @@ const { microsoftOwnerGeneration } = require('./lib/ownerAccount');
 const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
 const { createAccountSecurity } = require('./lib/accountSecurity');
 const { createAccountSecurityRouter, createPasskeyLoginRouter, establishAccountSession } = require('./lib/accountSecurityRouter');
-const { createUpdatesRouter, createUpdateService, updateMaintenance, createAdministratorGuard } = require('./lib/platformUpdates');
+const { createUpdatesRouter, createUpdateService, updateMaintenance, createAuthenticatedAccountGuard } = require('./lib/platformUpdates');
 const { product: platformProduct } = require('./lib/platformRelease');
 const { platformSchema } = require('./lib/platformSchema');
 const postOrder = require('./lib/postOrder');
@@ -1731,10 +1731,10 @@ const platformUpdateService = createUpdateService({
 app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users,
   service: platformUpdateService, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')) }));
 
-const moduleAdministrator = createAdministratorGuard({
+const moduleAccountAccess = createAuthenticatedAccountGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 });
-app.get('/api/admin/github', requireAuth, moduleAdministrator, async (req, res) => {
+app.get('/api/admin/github', requireAuth, moduleAccountAccess, async (req, res) => {
   try {
     const status = await instanceSettingsPersistence.refreshGithubIntegration();
     res.setHeader('Cache-Control', 'private, no-store');
@@ -2114,7 +2114,7 @@ app.use('/api/frost/calendar', requireAuth, verifyCsrfUnsafe, createCalendarRout
   }),
   onError: details => logger.warn('app', 'Native calendar read failed', details),
 }));
-app.use('/api/frost/calls', requireAuth, verifyCsrfUnsafe, createAdministratorGuard({
+app.use('/api/frost/calls', requireAuth, verifyCsrfUnsafe, createAuthenticatedAccountGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 }), createFrostCallsRouter({
   enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
@@ -2137,7 +2137,7 @@ app.use('/api/frost/cameras', requireAuth, verifyCsrfUnsafe, createUnifiCameraRo
   }),
   onError: details => logger.warn('app', 'Native UniFi camera viewer failed', details),
 }));
-app.use('/api/admin/frost/navigator', requireAuth, createAdministratorGuard({
+app.use('/api/admin/frost/navigator', requireAuth, createAuthenticatedAccountGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 }), verifyCsrfUnsafe, createNavigatorAdminRouter({
   connect: () => connectGateway({
@@ -4165,7 +4165,7 @@ const corpusAuthorization = (req, writable = false) => ({
           users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
         }))),
 });
-app.use('/api/admin/communication/corpus', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
+app.use('/api/admin/communication/corpus', requireAuth, moduleAccountAccess, verifyCsrfUnsafe,
   require('./lib/communicationCorpus').createCorpusRouter({
     corpus: communicationCorpus, authorize: req => corpusAuthorization(req, true), onError: communicationError,
   }));
