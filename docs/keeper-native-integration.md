@@ -48,12 +48,13 @@ including its reserved native run and session. The stock plugin also requires it
 call. The service credential is shared; task correlation is not a cryptographic
 attestation of the caller.
 
-The owner is any authenticated, active local administrator account: a live
-server session with the current credential version and no pending credential
-change. A Microsoft sign-in counts when its email is linked to exactly one
-administrator account. The same definition guards Calendar widget approval, effect review and
-call/message approvals; no principal variable is required. Other roles and
-stale sessions fail closed. The app's Knowledge discovery panel lists proposals and allows the
+The owner is any authenticated, active local account with a live server
+session, current credential version and no pending credential change. Linked
+Microsoft sign-ins use the linked account's credential version; globally
+authorized Microsoft sign-ins use their own identity and authorization
+generation. The same definition guards Calendar widget approval, effect review
+and call/message approvals; no principal variable is required. Separate Admin
+routes can apply additional guards. Stale sessions fail closed. The app's Knowledge discovery panel lists proposals and allows the
 owner to approve, edit-then-approve or reject. Approval atomically creates an
 `owner-approved` Keeper fact, followed by semantic indexing; an indexing
 failure is reported separately and must not be presented as successful recall.

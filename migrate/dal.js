@@ -203,11 +203,11 @@ const users = {
     return all;
   },
 
-  // The single administrator account a Microsoft email is linked to; ambiguous links return null.
+  // The account a Microsoft email is linked to; ambiguous links return null.
   async getLinkedAdmin(email) {
     const { rows } = await getPool().query(
       `SELECT id, credential_version FROM admin_users
-        WHERE role = 'admin' AND EXISTS (SELECT 1 FROM jsonb_array_elements(allowed_emails) AS entry
+        WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(allowed_emails) AS entry
           WHERE lower(btrim(entry->>'email')) = $1) LIMIT 2`,
       [email]
     );

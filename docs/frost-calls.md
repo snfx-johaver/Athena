@@ -38,11 +38,12 @@ provider status does not establish what was said or whether the task succeeded,
 and this single-call check cannot rule out other account calls.
 
 The effects owner can inspect locked effects in the same Admin panel and
-record a done or failed decision with a note. Owner access is any
-authenticated, active administrator account with a live server session, current
-credential version and no pending credential change; no account principal is
-configured. A Microsoft sign-in counts when its email is linked to exactly one
-administrator account; the session carries that account's credential version.
+record a done or failed decision with a note. The shared owner check accepts an
+authenticated, active account with a live server session, current credential
+state and no pending credential change; no account principal is configured.
+Linked Microsoft sign-ins use the linked account's credential version. A
+globally authorized Microsoft sign-in has its own identity and authorization
+generation. The Admin effects route also retains its administrator guard.
 Refused Calendar widget approvals record a reason code in the Admin Logs and
 Audit Trail only; widget responses stay generic. The owner must first verify provider state and that execution has
 stopped. The decision is stored with an audit record and never sends or retries

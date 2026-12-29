@@ -119,7 +119,7 @@ async function checkOwnerReview() {
     actor = second; sessionId = 'second-session';
     assert.equal((await fetch(url)).status, 200, 'Every active administrator account can review');
     await db.query("UPDATE admin_users SET role='viewer' WHERE username='second'");
-    assert.equal((await fetch(url)).status, 403, 'A non-administrator cannot review');
+    assert.equal((await fetch(url)).status, 200, 'An active account can review regardless of its role');
     actor = webSession('00000000-0000-4000-8000-000000000101', 'owner', 3); sessionId = 'owner-session';
     const listing = await (await fetch(url)).json();
     assert.equal(listing.effects.length, 1);
@@ -388,16 +388,19 @@ async function checkWidgetCalendarHttpReceipt() {
   const { createFrostWidgetReceipts } = require('../lib/frostWidgetReceipts');
   const { createFrostWidgetCalendarApprovalRouter } = require('../lib/frostWidgetCalendarApproval');
   const { requireAuth } = require('../lib/sessionGuard');
-  const { createAdministratorGuard } = require('../lib/platformUpdates');
   const csrf = fixtureCsrf;
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8'));
-  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean, role text DEFAULT 'admin');
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean, role text DEFAULT 'admin', allowed_emails jsonb DEFAULT '[]');
     CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
     CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
     INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false),
       ('00000000-0000-4000-8000-000000000103','second',5,false);`);
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/006_instance_settings.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_microsoft_owner_identity.sql'), 'utf8'));
+  await db.query("INSERT INTO instance_settings(scope,setting_key,value) VALUES ('system','settings',$1)",
+    [JSON.stringify({ integrations: { msClientId: 'fixture-client', msAllowedEmail: 'microsoft@example.test' } })]);
   const principal = 'admin:00000000-0000-4000-8000-000000000101';
   const session = { authenticated: true, userId: principal, username: 'owner', credentialVersion: 3,
     createdAt: Date.now(), csrfToken: 'fixture-csrf' };
@@ -406,6 +409,11 @@ async function checkWidgetCalendarHttpReceipt() {
   }
   let second = { ...webSession('00000000-0000-4000-8000-000000000103', 'second', 5), csrfToken: 'fixture-csrf' };
   await insertSession(db, 'second-session', second);
+  const identity = { issuer: 'https://issuer.example.test', subject: 'fixture-subject' };
+  const microsoft = { authenticated: true, username: 'microsoft@example.test',
+    userId: require('../lib/widgetLayout').microsoftWidgetOwner({ iss: identity.issuer, sub: identity.subject }),
+    microsoftIdentity: identity, microsoftOwnerGeneration: 1, createdAt: Date.now(), csrfToken: 'fixture-csrf' };
+  await insertSession(db, 'microsoft-session', microsoft);
   const reasons = [];
   const query = (...args) => db.query(...args);
   const pool = { query, connect: async () => ({ query, release() {} }) };
@@ -446,20 +454,19 @@ async function checkWidgetCalendarHttpReceipt() {
   } };
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
-    req.sessionID = req.get('x-second') ? 'second-session' : req.get('x-session') || 'calendar-owner';
-    req.session = req.get('x-second') ? second
+    req.sessionID = req.get('x-microsoft') ? 'microsoft-session'
+      : req.get('x-second') ? 'second-session' : req.get('x-session') || 'calendar-owner';
+    req.session = req.get('x-microsoft') ? microsoft : req.get('x-second') ? second
       : req.get('x-unauthenticated') ? { ...session, authenticated: false }
       : req.get('x-not-owner') ? { ...session, userId: 'admin:00000000-0000-4000-8000-000000000102' }
         : req.get('x-not-admin') ? { ...session, username: 'nonadmin' } : session;
     next();
   });
-  app.use('/approval', requireAuth, csrf, createAdministratorGuard({
-    users: { getByUsername: async name => ({ role: name === 'nonadmin' ? 'viewer' : 'admin' }) },
-  }), createFrostWidgetCalendarApprovalRouter({ service, receipts, enabled: () => true, dispatchEnabled: () => dispatchEnabled,
+  app.use('/approval', requireAuth, csrf, createFrostWidgetCalendarApprovalRouter({ service, receipts, enabled: () => true, dispatchEnabled: () => dispatchEnabled,
     ownerTestTarget: () => ({ accountId: 'account-one', calendarId: 'calendar-one', name: 'Haverkort - Family Calendar' }),
     onError: ({ reason }) => reasons.push(reason),
     readConversation: async (owner, id, options) => {
-      assert.ok(['owner', 'second'].includes(owner)); assert.deepEqual(options, { offset: 0 });
+      assert.ok(['owner', 'second', 'microsoft@example.test'].includes(owner)); assert.deepEqual(options, { offset: 0 });
       if (historyFails) throw new Error('synthetic history failure');
       if (!historyAvailable || id !== conversationId) return null;
       return { id, messages: [
@@ -601,7 +608,8 @@ async function checkWidgetCalendarHttpReceipt() {
     const auth = { request: { sessionID: 'calendar-owner', session, socket: { destroyed: false } },
       receipt: decision.receipt, origin: valid.origin };
 
-    // A second administrator reviews and approves; receipts never cross accounts.
+    // A second active account reviews and approves; receipts never cross accounts.
+    await db.query("UPDATE admin_users SET role='viewer' WHERE username='second'");
     const asSecond = { 'x-second': '1' };
     const secondReview = await (await post('/review',
       { ...input, event: { ...input.event, description: 'Second administrator' } }, asSecond)).json();
@@ -615,6 +623,21 @@ async function checkWidgetCalendarHttpReceipt() {
     await assert.rejects(effects.beginWithWidgetReceipt(secondReview.action, { ...auth, receipt: secondDecision.receipt,
       origin: secondReview.origin }), { code: 'widget-receipt-unavailable' });
     assert.equal((await effects.beginWithWidgetReceipt(secondReview.action, secondAuth)).state, 'intended');
+
+    const asMicrosoft = { 'x-microsoft': '1' };
+    const microsoftResponse = await post('/review',
+      { ...input, event: { ...input.event, description: 'Microsoft owner' } }, asMicrosoft);
+    assert.equal(microsoftResponse.status, 200);
+    const microsoftReview = await microsoftResponse.json();
+    assert.equal((await post('/decision', { reviewId: microsoftReview.reviewId }, asSecond)).status, 403);
+    const microsoftDecision = await (await post('/decision', { reviewId: microsoftReview.reviewId }, asMicrosoft)).json();
+    const microsoftAuth = { request: { sessionID: 'microsoft-session', session: microsoft, socket: { destroyed: false } },
+      receipt: microsoftDecision.receipt, origin: microsoftReview.origin };
+    await assert.rejects(effects.beginWithWidgetReceipt(microsoftReview.action, { ...secondAuth,
+      receipt: microsoftDecision.receipt, origin: microsoftReview.origin }), { code: 'widget-receipt-unavailable' });
+    assert.equal((await effects.beginWithWidgetReceipt(microsoftReview.action, microsoftAuth)).state, 'intended');
+    await assert.rejects(effects.beginWithWidgetReceipt(microsoftReview.action, microsoftAuth),
+      { code: 'widget-receipt-unavailable' });
 
     for (const [reason, change, restore] of [
       ['credential-version', () => db.query("UPDATE admin_users SET credential_version=6 WHERE username='second'"),
@@ -651,18 +674,22 @@ async function checkWidgetCalendarDispatch() {
   const { createFrostWidgetCalendarApprovalRouter } = require('../lib/frostWidgetCalendarApproval');
   const { createCommunicationCalendarService } = require('../lib/communicationCalendar');
   const { requireAuth } = require('../lib/sessionGuard');
-  const { createAdministratorGuard } = require('../lib/platformUpdates');
   const csrf = fixtureCsrf;
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/020_frost_widget_receipts.sql'), 'utf8'));
-  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean, role text DEFAULT 'admin');
+  await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean, role text DEFAULT 'admin', allowed_emails jsonb DEFAULT '[]');
     CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
     CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
     INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
-  const principal = 'admin:00000000-0000-4000-8000-000000000101';
-  const session = { authenticated: true, userId: principal, username: 'owner', credentialVersion: 3,
-    createdAt: Date.now(), csrfToken: 'fixture-csrf' };
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/006_instance_settings.sql'), 'utf8'));
+  await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/021_microsoft_owner_identity.sql'), 'utf8'));
+  await db.query("INSERT INTO instance_settings(scope,setting_key,value) VALUES ('system','settings',$1)",
+    [JSON.stringify({ integrations: { msClientId: 'fixture-client', msAllowedEmail: 'microsoft@example.test' } })]);
+  const identity = { issuer: 'https://issuer.example.test', subject: 'fixture-subject' };
+  const session = { authenticated: true, username: 'microsoft@example.test',
+    userId: require('../lib/widgetLayout').microsoftWidgetOwner({ iss: identity.issuer, sub: identity.subject }),
+    microsoftIdentity: identity, microsoftOwnerGeneration: 1, createdAt: Date.now(), csrfToken: 'fixture-csrf' };
   for (const id of ['owner-session', 'other-session']) {
     await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", [id, session]);
   }
@@ -715,13 +742,11 @@ async function checkWidgetCalendarDispatch() {
     next();
   });
   const readConversation = async (owner, id, options) => {
-    assert.equal(owner, 'owner'); assert.deepEqual(options, { offset: 0 });
+    assert.equal(owner, 'microsoft@example.test'); assert.deepEqual(options, { offset: 0 });
     if (!historyAvailable || ![conversationId, otherConversation].includes(id)) return null;
     return { id, messages: [{ role: 'user', id: 'fixture-turn:user', content: ownerTurn }] };
   };
-  app.use('/approval', requireAuth, csrf, createAdministratorGuard({
-    users: { getByUsername: async () => ({ role: 'admin' }) },
-  }), createFrostWidgetCalendarApprovalRouter({ service, receipts, enabled: () => enabled,
+  app.use('/approval', requireAuth, csrf, createFrostWidgetCalendarApprovalRouter({ service, receipts, enabled: () => enabled,
     dispatchEnabled: () => dispatchEnabled, readConversation,
     ownerTestTarget: () => ({ accountId: 'personal', calendarId: 'calendar-one', name: 'Haverkort - Family Calendar' }) }));
   app.use('/held', requireAuth, csrf, createFrostWidgetCalendarApprovalRouter({
