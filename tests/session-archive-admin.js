@@ -13,6 +13,12 @@ function nativeState(overrides = {}) {
   };
 }
 
+function deferred() {
+  let resolve;
+  const promise = new Promise(complete => { resolve = complete; });
+  return { promise, resolve };
+}
+
 async function main() {
   let state = { enabled: false, revision: 'local-1', native: nativeState() };
   const writes = [];
@@ -65,6 +71,40 @@ async function main() {
   time += REVIEW_TTL_MS + 1;
   await assert.rejects(expiring.apply(expiringReview.reviewId, true, 'owner', 'session-b'),
     error => error.code === 'SESSION_ARCHIVE_REVIEW_EXPIRED');
+
+  let concurrentState = { enabled: false, revision: 'concurrent-0', native: nativeState() };
+  const firstWriteStarted = deferred();
+  const releaseFirstWrite = deferred();
+  const concurrentWrites = [];
+  let holdFirstWrite = true;
+  const concurrentEditor = createSessionArchiveAdmin({
+    readState: async () => structuredClone(concurrentState),
+    writeEnabled: async enabled => {
+      concurrentWrites.push(enabled);
+      concurrentState = {
+        ...concurrentState,
+        enabled,
+        revision: `concurrent-${concurrentWrites.length}`,
+      };
+      if (enabled && holdFirstWrite) {
+        holdFirstWrite = false;
+        firstWriteStarted.resolve();
+        await releaseFirstWrite.promise;
+      }
+    },
+  });
+  const enableReview = await concurrentEditor.review(true, 'owner', 'session-c');
+  const enableApply = concurrentEditor.apply(enableReview.reviewId, true, 'owner', 'session-c');
+  await firstWriteStarted.promise;
+  const concurrentDisableReview = await concurrentEditor.review(false, 'owner', 'session-c');
+  const disableApply = concurrentEditor.apply(concurrentDisableReview.reviewId, true, 'owner', 'session-c');
+  await new Promise(resolve => setImmediate(resolve));
+  releaseFirstWrite.resolve();
+  const concurrentResults = await Promise.allSettled([enableApply, disableApply]);
+  assert.deepEqual(concurrentResults.map(result => result.status), ['fulfilled', 'fulfilled'],
+    'overlapping opposite applies must serialize without making the earlier outcome unconfirmed');
+  assert.deepEqual(concurrentWrites, [true, false]);
+  assert.equal(concurrentState.enabled, false, 'the later reviewed disable remains effective');
 
   console.log('ok  session archive Admin review is one-use, session-bound, stale-safe, and fail-closed');
 }
