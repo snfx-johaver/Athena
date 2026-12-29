@@ -1734,6 +1734,7 @@ app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, use
 const moduleAccountAccess = createAuthenticatedAccountGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 });
+const moduleAdministrator = moduleAccountAccess;
 app.get('/api/admin/github', requireAuth, moduleAccountAccess, async (req, res) => {
   try {
     const status = await instanceSettingsPersistence.refreshGithubIntegration();
