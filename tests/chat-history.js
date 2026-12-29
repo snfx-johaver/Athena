@@ -578,8 +578,10 @@ function testLateRouting(app) {
 }
 function testLateVoiceResponses() {
   const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
-  const source = frost.slice(frost.indexOf('    onTranscript: (text, options) => {'),
-    frost.indexOf('    onError: (msg) => {', frost.indexOf('    onTranscript: (text, options) => {')));
+  const start = frost.indexOf('    onTranscript: (text, options) => {');
+  const end = frost.indexOf('    onError:', start);
+  assert(start >= 0 && end > start, 'Voice callbacks must be available to exercise');
+  const source = frost.slice(start, end);
   assert.ok(source.includes('onResponseComplete:'));
   const effects = [];
   let generation = 0;

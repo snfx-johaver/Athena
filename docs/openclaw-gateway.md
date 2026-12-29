@@ -77,8 +77,10 @@ to the S7 live run; offline smoke does not establish perceptual voice quality.
 `npm run test:voice-acceptance:browser` uses an isolated Edge browser, a
 synthetic microphone recording and local fixture APIs to check
 transcript-to-task attribution when acknowledgement playback and voice
-measurement fail. Set `FROST_EXPERIENCE_BROWSER` to an absolute browser path
-if Edge is not at the default location. The fixture supplies the transcript; it
+measurement fail. It also runs in `test:unit`; a missing browser fails the
+suite. Set `FROST_EXPERIENCE_BROWSER` to an absolute Chromium-compatible
+browser path if Edge is not at the default location. Hosted Regression checks
+and uses its installed Google Chrome. The fixture supplies the transcript; it
 does not test speech recognition accuracy.
 
 ## Removing a saved Hermes credential
