@@ -43,15 +43,17 @@ native agent, session, run, timestamp and confidence in `keeper.turn_proposals`.
 It does not create facts, vectors or graph entries. Exact retries are
 idempotent and a full queue returns an error. Credential-pattern detection is
 heuristic, not a guarantee. A proposal must match a running, private
-`frost` or transitional `frost-mind` task belonging to the configured owner,
+`frost` or transitional `frost-mind` task belonging to an administrator owner,
 including its reserved native run and session. The stock plugin also requires its finalized native
 call. The service credential is shared; task correlation is not a cryptographic
 attestation of the caller.
 
-The operator supplies `KEEPER_REVIEW_OWNER_USER_ID` privately as the existing
-owner's authenticated local-account principal (`admin:<account UUID>`), not a
-new account, role or grant. Unconfigured, other-account and stale sessions fail
-closed. The app's Knowledge discovery panel lists proposals and allows the
+The owner is any authenticated, active local administrator account: a live
+server session with the current credential version and no pending credential
+change. A Microsoft sign-in counts when its email is linked to exactly one
+administrator account. The same definition guards Calendar widget approval, effect review and
+call/message approvals; no principal variable is required. Other roles and
+stale sessions fail closed. The app's Knowledge discovery panel lists proposals and allows the
 owner to approve, edit-then-approve or reject. Approval atomically creates an
 `owner-approved` Keeper fact, followed by semantic indexing; an indexing
 failure is reported separately and must not be presented as successful recall.

@@ -5986,7 +5986,7 @@ async function setupVoice() {
       if (window.SNFXUpdateRequestPath) window.SNFXUpdateRequestPath('interrupted');
     },
 
-    onError: (msg) => {
+    onError: (msg, options) => {
       console.warn('[Frost]', msg);
       for (const hologram of holograms) hologram.error();
 
@@ -6029,6 +6029,7 @@ async function setupVoice() {
       // while it holds the correct explanation in its hand.
       if (/mic|microphone|permission/i.test(msg)) retractWakeWordPromise(panel);
 
+      if (options?.nonFatal) return;
       voiceController.conversationActive = false;
       const mic = panel.querySelector('.frost-mic-btn');
       const micIcon = panel.querySelector('.frost-mic-icon');
