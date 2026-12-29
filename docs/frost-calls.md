@@ -41,7 +41,10 @@ The effects owner can inspect locked effects in the same Admin panel and
 record a done or failed decision with a note. Owner access is any
 authenticated, active administrator account with a live server session, current
 credential version and no pending credential change; no account principal is
-configured. The owner must first verify provider state and that execution has
+configured. A Microsoft sign-in counts when its email is linked to exactly one
+administrator account; the session carries that account's credential version.
+Refused Calendar widget approvals record a reason code in the Admin Logs and
+Audit Trail only; widget responses stay generic. The owner must first verify provider state and that execution has
 stopped. The decision is stored with an audit record and never sends or retries
 the effect. A later, separately requested call may release the old native
 admission lock only after reading that matching manual decision from the ledger;

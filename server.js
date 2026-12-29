@@ -1411,11 +1411,14 @@ app.use(createAccountSessionGate(dal.users, {
 }));
 
 // Reason codes go to the audit log and Admin diagnostics only; widget responses stay generic.
-function recordCalendarApprovalRefusal(req, reason, code) {
+// The reason is part of the message because the Logs panel does not render metadata.
+async function recordCalendarApprovalRefusal(req, reason, code) {
   const details = { reason, ...(code ? { code } : {}) };
-  logger.warn('app', 'Frost Calendar approval refused', details, req.ip);
-  const username = req.session?.username || null;
-  (async () => dal.audit.log(username, 'frost.widget.approval.refused', details, req.ip))().catch(() => {});
+  const ip = req.ip;
+  logger.warn('app', `Frost Calendar approval refused: ${reason}`, details, ip);
+  if (!await dal.audit.log(req.session?.username || null, 'frost.widget.approval.refused', details, ip)) {
+    logger.error('security', `Frost Calendar approval refusal audit write failed: ${reason}`, details, ip);
+  }
 }
 
 function ensureSessionState(req) {
@@ -4122,9 +4125,15 @@ function calendarApprovalCsrf(req, res, next) {
   if (passed) return next();
   recordCalendarApprovalRefusal(req, 'csrf');
 }
-app.use('/api/frost/calendar/approval', calendarApprovalAuth, calendarApprovalCsrf, createAdministratorGuard({
+const calendarAdministratorGuard = createAdministratorGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
-}), require('./lib/frostWidgetCalendarApproval').createFrostWidgetCalendarApprovalRouter({
+});
+async function calendarApprovalAdministrator(req, res, next) {
+  let passed = false;
+  await calendarAdministratorGuard(req, res, error => { passed = true; next(error); });
+  if (!passed && res.statusCode === 403) recordCalendarApprovalRefusal(req, 'session-stale', 'administrator-required');
+}
+app.use('/api/frost/calendar/approval', calendarApprovalAuth, calendarApprovalCsrf, calendarApprovalAdministrator, require('./lib/frostWidgetCalendarApproval').createFrostWidgetCalendarApprovalRouter({
   service: communicationCalendarService,
   receipts: require('./lib/frostWidgetReceipts').createFrostWidgetReceipts({ getPool: dal.getPool }),
   readConversation: nativeConversations.get,
@@ -6679,6 +6688,8 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       return res.status(403).json({ error: 'This Microsoft account is not authorized' });
     }
 
+    const linkedAdmin = await dal.users.getLinkedAdmin(email);
+
     // Create session
     const oldCsrf = req.session.csrfToken;
     req.session.regenerate((err) => {
@@ -6690,6 +6701,10 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       req.session.username = email;
       req.session.userId = userId;
       req.session.microsoftIdentity = { issuer: payload.iss, subject: payload.sub };
+      if (linkedAdmin) {
+        req.session.linkedAdminId = linkedAdmin.id;
+        req.session.credentialVersion = linkedAdmin.credential_version;
+      }
       if (Number.isSafeInteger(payload.auth_time) && payload.auth_time > 0 && payload.auth_time * 1000 <= Date.now()) {
         req.session.microsoftAuthenticatedAt = payload.auth_time * 1000;
       }

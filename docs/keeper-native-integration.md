@@ -50,7 +50,8 @@ attestation of the caller.
 
 The owner is any authenticated, active local administrator account: a live
 server session with the current credential version and no pending credential
-change. The same definition guards Calendar widget approval, effect review and
+change. A Microsoft sign-in counts when its email is linked to exactly one
+administrator account. The same definition guards Calendar widget approval, effect review and
 call/message approvals; no principal variable is required. Other roles and
 stale sessions fail closed. The app's Knowledge discovery panel lists proposals and allows the
 owner to approve, edit-then-approve or reject. Approval atomically creates an
