@@ -16,7 +16,7 @@ async function migrate(client = new Client({
     await client.query('BEGIN');
     await client.query("SET LOCAL lock_timeout = '30s'");
     await client.query("SET LOCAL statement_timeout = '120s'");
-    for (const name of ['schema.sql', '002_auth_audit.sql', '003_keeper.sql', '004_keeper_ontology.sql', '006_instance_settings.sql', '007_admin_bootstrap.sql', '008_account_security.sql', '009_communication_corpus.sql', '010_email_cache_period.sql', '011_whatsapp_archive_metadata.sql', '011_keeper_graph_sync.sql', '012_keeper_content.sql', '013_keeper_memory_review.sql', '014_keeper_turn_proposals.sql', '015_frost_effects.sql', '016_frost_todo_effect_guard.sql', '017_frost_effect_approval_receipts.sql', '018_frost_remaining_effect_guards.sql', '019_frost_approval_receipts.sql']) {
+    for (const name of ['schema.sql', '002_auth_audit.sql', '003_keeper.sql', '004_keeper_ontology.sql', '006_instance_settings.sql', '007_admin_bootstrap.sql', '008_account_security.sql', '009_communication_corpus.sql', '010_email_cache_period.sql', '011_whatsapp_archive_metadata.sql', '011_keeper_graph_sync.sql', '012_keeper_content.sql', '013_keeper_memory_review.sql', '014_keeper_turn_proposals.sql', '015_frost_effects.sql', '016_frost_todo_effect_guard.sql', '017_frost_effect_approval_receipts.sql', '018_frost_remaining_effect_guards.sql', '019_frost_approval_receipts.sql', '020_frost_widget_receipts.sql']) {
       const sql = fs.readFileSync(path.join(__dirname, name), 'utf8');
       await client.query(name === 'schema.sql' ? platformSchema(sql, { ATHENA_INSTANCE_MODE: 'clean' }) : sql);
     }

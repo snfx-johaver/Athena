@@ -791,6 +791,10 @@ CREATE TABLE IF NOT EXISTS frost_approval_intents (
   expires_at TIMESTAMPTZ NOT NULL
 );
 
+-- Rows without a session hash never match a session and stay unusable.
+ALTER TABLE frost_approval_intents
+  ADD COLUMN IF NOT EXISTS session_hash TEXT CHECK (session_hash ~ '^[a-f0-9]{64}$');
+
 CREATE TABLE IF NOT EXISTS frost_approval_receipts (
   intent_id UUID PRIMARY KEY REFERENCES frost_approval_intents(id),
   owner_id UUID NOT NULL,

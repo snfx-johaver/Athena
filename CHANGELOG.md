@@ -3,6 +3,34 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.148.4](https://github.com/snfx-johaver/Athena/compare/v5.148.3...v5.148.4) (2026-12-29)
+
+
+### Fixed
+
+* prevent quoted text and names skewing language detection ([#1016](https://github.com/snfx-johaver/Athena/issues/1016)) ([121bddf](https://github.com/snfx-johaver/Athena/commit/121bddf3e0de850accd8830548ec4dc044c677f4))
+
+## [5.148.3](https://github.com/snfx-johaver/Athena/compare/v5.148.2...v5.148.3) (2026-12-29)
+
+
+### Fixed
+
+* **frost:** accept Dutch and English calendar read variants ([#1017](https://github.com/snfx-johaver/Athena/issues/1017)) ([52d58e3](https://github.com/snfx-johaver/Athena/commit/52d58e3d742df14b261edb7dc8997fec8cc12b65))
+
+## [5.148.2](https://github.com/snfx-johaver/Athena/compare/v5.148.1...v5.148.2) (2026-12-29)
+
+
+### Fixed
+
+* accept every active admin account for owner approval receipts ([#1019](https://github.com/snfx-johaver/Athena/issues/1019)) ([f85c35e](https://github.com/snfx-johaver/Athena/commit/f85c35e60eed1b45f12a395eabec904b9fe1ac4f))
+
+## [5.148.1](https://github.com/snfx-johaver/Athena/compare/v5.148.0...v5.148.1) (2026-12-29)
+
+
+### Documentation
+
+* record owner decisions 11, 14, and 18 ([#1014](https://github.com/snfx-johaver/Athena/issues/1014)) ([c357f65](https://github.com/snfx-johaver/Athena/commit/c357f653f8f74fc19f5d322c7e88250353dcacae))
+
 ## [5.148.0](https://github.com/snfx-johaver/Athena/compare/v5.147.1...v5.148.0) (2026-12-28)
 
 

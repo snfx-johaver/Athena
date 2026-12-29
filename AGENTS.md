@@ -8,7 +8,7 @@ Short on purpose. Reference material lives in `docs/`.
 3. Never re-open or re-qualify an owner decision. On a conflict, the owner decision wins; log one line and continue.
 
 ## Owner decisions 27-12-2026 (binding)
-1. **Workshop:** off until the owner asks for it.
+1. **Workshop:** superseded by decision 15; Workshop is on.
 2. **Operator:** replace with a signed release image by pinning its verified digest in the recovery-sealed Compose definition, resealing with stock tooling, same volumes, previous image rollback-tagged, verify health. This is the approved procedure.
 3. **Read-only by construction:** home state, weather, mail, To Do and calendar reads use fixed app-code reads (allowlisted HA state GETs, weather source, Graph GETs). The model only phrases the result, with zero tools. No write-capable client, no `dispatch_action`, no MCP catalog.
 4. **No fall-through:** a recognised read intent that misses returns a named failure in the turn language, never a write-capable `frost` session.
@@ -27,6 +27,11 @@ Short on purpose. Reference material lives in `docs/`.
 15. **Workshop:** on. Skill Workshop replaces the 27-12-2026 Workshop hold.
 16. **4B model:** delete entirely. The owner approves the inventory.
 17. **Wider fast path:** greeting, time, weather, household, calendar, mail, To Do and Keeper recall use fixed app reads. The model phrases the result with zero tools.
+
+## Owner decisions 29-12-2026 (binding)
+11. **Read-only verification:** each session verifies its own read-only paths.
+14. **Outbound owner receipts:** restored for calls and messages.
+18. **Single-tenant:** every authenticated active Athena account is an owner; no single-principal pinning.
 
 ## Authorisation
 - **GO (log one line):** code, PRs, merge on green, releases, installs, operator replacement, config/allowlists, Workshop mode, restarts, rollbacks, bookkeeping deletes, read-only calls and self-tests, smoke tests.
