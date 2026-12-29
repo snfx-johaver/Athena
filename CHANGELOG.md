@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.148.4](https://github.com/snfx-johaver/Athena/compare/v5.148.3...v5.148.4) (2026-12-29)
+
+
+### Fixed
+
+* prevent quoted text and names skewing language detection ([#1016](https://github.com/snfx-johaver/Athena/issues/1016)) ([121bddf](https://github.com/snfx-johaver/Athena/commit/121bddf3e0de850accd8830548ec4dc044c677f4))
+
 ## [5.148.3](https://github.com/snfx-johaver/Athena/compare/v5.148.2...v5.148.3) (2026-12-29)
 
 
