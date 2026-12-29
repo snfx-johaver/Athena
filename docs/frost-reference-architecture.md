@@ -60,8 +60,8 @@ belong in private runtime configuration, never in shared documentation.
   with matching session and current credential state; no one principal is the
   sole owner. Only owners review Keeper proposals; agents only propose.
   The shared receipt and review check accepts active local accounts and
-  authorized Microsoft sign-ins without an admin-role requirement. Some
-  separate Admin routes still enforce an administrator role.
+  authorized Microsoft sign-ins without an admin-role requirement. Existing
+  Admin pages and their backing routes use the same active-account policy.
 - Model choice is per-session local/frontier. FORGE is always frontier and the
   graph worker is always local. There is no global switch or automatic fallback.
 - Skill Workshop uses a stock plugin with auto-learn enabled for reusable

@@ -2032,13 +2032,54 @@ test('journal retention compacts terminal snapshots but keeps uncertain-operatio
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 
-test('shared administrator evaluation observes local demotion and Microsoft grant revocation', async () => {
-  const { isAdministrator } = require('../lib/platformUpdates');
-  let allowed = true;
-  const options = { users: { getByUsername: async () => ({ role: allowed ? 'admin' : 'reader' }),
-    isAdminAllowedEmail: async () => allowed }, microsoftConfig: () => ({ clientId: 'fixture', allowedEmail: 'other@example.test' }) };
-  const local = { session: { username: 'fixture' } }, ms = { session: { username: 'fixture@example.test', microsoftIdentity: true } };
-  assert.equal(await isAdministrator(local, options), true); assert.equal(await isAdministrator(ms, options), true);
-  allowed = false;
-  assert.equal(await isAdministrator(local, options), false); assert.equal(await isAdministrator(ms, options), false);
+test('Admin corpus writes accept an active non-admin and reject a revoked session', async () => {
+  const express = require('express');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const { createRequire } = require('node:module');
+  const { createAuthenticatedAccountGuard } = require('../lib/platformUpdates');
+  const sessionGuard = require('../lib/sessionGuard');
+  await fixture(async repository => {
+    const authDb = new PGlite();
+    let server;
+    try {
+      await authDb.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, role text,
+        credential_version integer, must_change_credentials boolean, allowed_emails jsonb DEFAULT '[]');
+        CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
+        INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','reader','viewer',3,false,'[]');`);
+      const session = { authenticated: true, username: 'reader',
+        userId: 'admin:00000000-0000-4000-8000-000000000101', credentialVersion: 3, createdAt: Date.now() };
+      await authDb.query("INSERT INTO user_sessions VALUES ('reader-session',$1,clock_timestamp() + interval '1 hour')", [session]);
+      const pool = { connect: async () => ({ query: (...args) => authDb.query(...args), release() {} }) };
+      const corpus = createCommunicationCorpus({ repository });
+      const row = await source(repository);
+      const app = express(); app.use(express.json());
+      app.use((req, _res, next) => { req.session = session; req.sessionID = 'reader-session'; next(); });
+      const file = path.join(__dirname, '..', 'server.js');
+      const sourceText = fs.readFileSync(file, 'utf8');
+      const start = sourceText.indexOf('const corpusAuthorization = ');
+      const end = sourceText.indexOf("\napp.use('/api/admin/communication/corpus'", start);
+      assert(start >= 0 && end > start);
+      const authorize = vm.runInNewContext(sourceText.slice(start, end) + '\ncorpusAuthorization', {
+        require: createRequire(file), sessionGuard, dal: { getPool: () => pool },
+        productModules: { isEnabled: () => true },
+      });
+      app.use('/corpus', sessionGuard.requireAuth, createAuthenticatedAccountGuard({ getPool: () => pool }),
+        (req, res, next) => req.headers['x-csrf-token'] === 'fixture' ? next() : res.sendStatus(403),
+        require('../lib/communicationCorpus').createCorpusRouter({ corpus, authorize: req => authorize(req, true) }));
+      server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+      const url = `http://127.0.0.1:${server.address().port}/corpus`;
+      const write = csrf => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json',
+        ...(csrf ? { 'x-csrf-token': 'fixture' } : {}) },
+      body: JSON.stringify({ operation: 'configure', sourceId: row.id, config: { enabled: false } }) });
+      assert.equal((await write(false)).status, 403);
+      assert.equal((await write(true)).status, 200);
+      await authDb.query("DELETE FROM user_sessions WHERE sid='reader-session'");
+      assert.equal((await write(true)).status, 403);
+    } finally {
+      if (server) await new Promise(resolve => server.close(resolve));
+      await authDb.close();
+    }
+  });
 });
