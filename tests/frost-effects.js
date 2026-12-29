@@ -234,6 +234,13 @@ async function checkApprovalReceipts() {
       'Another administrator cannot approve this account\'s intent');
     assert.deepEqual((await (await fetch(url)).json()).intents, []);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_approval_receipts')).rows[0].n, 0);
+    const secondSession = { ...session, id: 'approval-owner-second' };
+    await insertSession(db, secondSession.id, secondSession);
+    actor = secondSession;
+    assert.deepEqual((await (await fetch(url)).json()).intents, [], 'A second session of the account sees no intent');
+    assert.equal((await decision(staged.id, { briefHash: staged.brief_hash, decision: 'approve' })).status, 409);
+    assert.equal((await decision(staged.id, { briefHash: staged.brief_hash, decision: 'deny' })).status, 409);
+    assert.equal((await db.query('SELECT state FROM frost_approval_intents')).rows[0].state, 'pending');
     actor = session;
     const request = { briefHash: staged.brief_hash, decision: 'approve' };
     current.root.sessionId = 'rebound-root';
@@ -254,6 +261,8 @@ async function checkApprovalReceipts() {
       FROM frost_approval_receipts WHERE intent_id=$1`, [staged.id])).rows[0], {
       resolver_id: session.userId.slice(6), resolver_username: session.username, resolver_credential_version: 3,
     });
+    await assert.rejects(store.claim({ session: secondSession, id: staged.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-receipt-unavailable' });
     await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send',
       action: { ...action, message: 'changed' }, origin }), { code: 'approval-receipt-unavailable' });
     await assert.rejects(store.claim({ session, id: staged.id, tool: 'messaging.send', action,

@@ -42,6 +42,10 @@ async function migrationControls() {
     await db.exec(migration);
     await applyKeeperMigration(pool);
     await migratePlatform(platformClient);
+    for (const table of ['frost_widget_receipts', 'frost_widget_effect_locks']) {
+      const { rows } = await db.query('SELECT to_regclass($1)::text AS name', [table]);
+      assert.equal(rows[0].name, table, `The installed migration path must create ${table}`);
+    }
     const after = (await db.query('SELECT * FROM keeper.turn_proposals ORDER BY owner')).rows;
     assert.deepEqual(after, before.map(row => ({ ...row, source_agent: 'frost' })));
     await db.exec(migration);
