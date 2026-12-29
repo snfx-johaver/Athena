@@ -451,6 +451,11 @@ function fixture(create = createNativeBrowser) {
           url: state.widget.props.url, ...(state.running
             ? { browserTab: { target: 'host', profile: 'private-native-profile', targetId: 'private-target' } } : {}) };
       }
+      if (params.path === '/navigate') {
+        state.paused = false;
+        state.running = true;
+        state.widget.props.url = params.body.url;
+      }
       if (params.path === '/screencast') return { token: 'a'.repeat(48),
         wsPath: '/browser/screencast?token=' + 'a'.repeat(48), expiresAtMs: Date.now() + 60000 };
       return { ok: true };
@@ -559,6 +564,26 @@ test('native inspect without a resident tab is not ready; only explicit open sta
     'The planted guard removal must actually admit an action into a non-running view');
 });
 
+test('explicit open resumes an existing paused or stopped native browser before navigating', async () => {
+  for (const paused of [false, true]) {
+    const f = fixture();
+    f.state.running = false;
+    f.state.paused = paused;
+    const opened = await f.execute('open', {
+      name: 'snfx-browser',
+      instanceId: 'browser-instance-1',
+      url: 'https://fixture.invalid/resumed',
+    });
+    assert.equal(opened.dashboard.running, true);
+    assert.equal(opened.dashboard.paused, false);
+    assert.deepEqual(opened.frame, image);
+    assert.deepEqual(f.calls.find(call => call.params.path === '/dashboard' && call.params.method === 'POST').params.body,
+      { resume: true });
+    assert.deepEqual(f.calls.find(call => call.params.path === '/navigate').params.body,
+      { url: 'https://fixture.invalid/resumed' });
+  }
+});
+
 test('foreign ownership, disabled native mode, forged selectors and invalid actions cannot reach Gateway effects', async () => {
   const f = fixture();
   await assert.rejects(f.browser.execute('another-owner', id, 'open', {}), /not found/);
@@ -636,7 +661,8 @@ test('browser admission rereads owner metadata without loading transcripts or re
 test('controls map to the actual native dashboard routes and pause does not remove a board widget', async () => {
   const f = fixture();
   const identity = { name: 'snfx-browser', instanceId: 'browser-instance-1' };
-  await f.execute('navigate', { ...identity, url: 'https://fixture.invalid/next' });
+  const navigated = await f.execute('navigate', { ...identity, url: 'https://fixture.invalid/next' });
+  assert.equal(navigated.dashboard.url, 'https://fixture.invalid/next');
   await f.execute('act', { ...identity, action: { kind: 'insertText', text: 'fixture text' } });
   await f.execute('act', { ...identity, action: { kind: 'clickCoords', x: 42, y: 61 } });
   await f.execute('act', { ...identity, action: { kind: 'press', key: 'Enter' } });
