@@ -887,8 +887,10 @@ async function main() {
         let reads = 0;
         registerPresentationTools({ registerTool(tool, options) {
           if (options?.names?.includes('presentation_present_widget')) {
-            tools.set('presentation_present_widget', tool.create({ agentId: 'main' }));
-            tools.set('hearth_presentation', tool.create({ agentId: 'hearth' }));
+            const actor = agentId => ({ agentId, sessionKey: 'agent:' + agentId + ':fixture',
+              assertInvocationCurrent() {} });
+            tools.set('presentation_present_widget', tool.create(actor('main')));
+            tools.set('hearth_presentation', tool.create(actor('hearth')));
           } else tools.set(tool.name, tool);
         } }, {
           endpoint: 'https://presentation.invalid/api/frost/boards', token: 'x'.repeat(32),

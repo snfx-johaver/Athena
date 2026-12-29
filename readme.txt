@@ -2279,6 +2279,7 @@ snfx-online/
     frost-calls.js            Reviewed briefs, single dial admission, native outcomes and Calls widget
     frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
     widget-interactions.js    Docked dimensions, theme rotation and usage refresh deadlines
+    widget-presentation-binding.js  Catalogue-wide presentation invocation lifecycle
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
     control-widgets.js        Native control evidence, freshness, caching and unavailable-source contracts
     control-widgets-browser.cjs Disposable Frost dashboard, light/dark controls and Browser form acceptance
