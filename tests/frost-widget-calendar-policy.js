@@ -60,7 +60,7 @@ async function main() {
     for (const file of ['015_frost_effects.sql', '020_frost_widget_receipts.sql']) {
       await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', file), 'utf8'));
     }
-    await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean);
+    await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, credential_version integer, must_change_credentials boolean, role text DEFAULT 'admin');
       CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
       CREATE TABLE audit_log (username text, action text, details jsonb, ip text);
       INSERT INTO admin_users VALUES ('00000000-0000-4000-8000-000000000101','owner',3,false);`);
@@ -69,9 +69,8 @@ async function main() {
     await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", ['fixture', session]);
     const query = (...args) => db.query(...args);
     const pool = { query, connect: async () => ({ query, release() {} }) };
-    const ownerPrincipal = () => principal;
-    const receipts = createFrostWidgetReceipts({ getPool: () => pool, ownerPrincipal });
-    const effects = createFrostEffectsStore(() => pool, { widgetOwnerPrincipal: ownerPrincipal });
+    const receipts = createFrostWidgetReceipts({ getPool: () => pool });
+    const effects = createFrostEffectsStore(() => pool);
     const request = { sessionID: 'fixture', session, socket: { destroyed: false } };
     const origin = { widget: 'calendar', conversationId: randomUUID(), language: 'en',
       turnRef: 'a'.repeat(64), reviewHash: 'b'.repeat(64), execution: true };

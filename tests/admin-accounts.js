@@ -74,7 +74,8 @@ async function main() {
     const app = express();
     app.use(express.json());
     app.use(session({ secret: 'synthetic-offline-session-secret', resave: false, saveUninitialized: false }));
-    app.use(createAccountSessionGate(users));
+    const rejected = new Set();
+    app.use(createAccountSessionGate(users, { onReject: (_req, reason) => rejected.add(reason) }));
     const settings = { integrations: { unrelated: 'preserved' } };
     let writes = 0;
     const context = vm.createContext({
@@ -157,6 +158,7 @@ async function main() {
     assert.equal(after.data.mustChangeCredentials, false);
     assert.equal((await first('/api/admin/dashboard')).status, 200);
     assert.equal((await stale('/api/admin/dashboard')).status, 401, 'Parallel bootstrap session is revoked');
+    assert.deepEqual([...rejected].sort(), ['must-change-credentials', 'session-stale']);
     assert.equal(await users.verifyPassword('admin', initial), null);
     assert(await users.verifyPassword('fixture-admin', replacement));
     await assert.rejects(users.rotateCredentials(seeded, 'racing-fixture', replacement), /concurrently/);
@@ -185,7 +187,7 @@ async function main() {
     assert.equal(credentialError({ ...rotation, newPassword: 'Aa1!' + 'x'.repeat(69) }, seeded), 'Password must be 8-72 UTF-8 bytes');
     assert.equal(sessionGuard.evaluateSession({ session: { authenticated: true, mustChangeCredentials: true } }),
       sessionGuard.SESSION_CREDENTIAL_CHANGE_REQUIRED, 'WebSocket/session guards reject setup sessions too');
-    assert(source.indexOf('app.use(createAccountSessionGate(dal.users))') < source.indexOf('app.use(express.static('),
+    assert(source.indexOf('app.use(createAccountSessionGate(dal.users') < source.indexOf('app.use(express.static('),
       'Bootstrap restriction must precede all static/public and privileged routes');
     await uiContracts(overview.data);
     await inventoryContracts();
@@ -209,11 +211,180 @@ async function main() {
       assert(await users.verifyPassword(password === replacement ? 'ci-admin' : 'admin',
         password === replacement ? replacement : initial));
     }
+    await calendarRefusalDiagnostics(db, users, dalContext.module.exports.audit);
     console.log('Admin accounts: disposable PostgreSQL migration/seed/rotation, real HTTP sessions, scoped Microsoft save, Users DOM and native form handler controls passed');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
     await db.close();
   }
+}
+
+// Runs the shipped approval middleware, Microsoft login, Admin log/audit APIs and panel renderers.
+async function calendarRefusalDiagnostics(db, users, audit) {
+  await db.exec(`DELETE FROM admin_users; DELETE FROM audit_log;
+    CREATE TABLE IF NOT EXISTS user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
+    CREATE TABLE logs (id serial PRIMARY KEY, level text, category text, message text, metadata jsonb, ip text,
+      created_at timestamptz DEFAULT now());`);
+  await users.createUser('diag-admin', replacement);
+  await users.createUser('diag-linked', replacement);
+  await users.addAllowedEmail('diag-linked', 'linked@example.test');
+  await db.query("UPDATE admin_users SET credential_version=4 WHERE username='diag-linked'");
+  assert.equal((await users.getLinkedAdmin('linked@example.test')).credential_version, 4);
+  assert.equal(await users.getLinkedAdmin('unlinked@example.test'), null);
+  await users.addAllowedEmail('diag-admin', 'linked@example.test');
+  assert.equal(await users.getLinkedAdmin('linked@example.test'), null, 'Ambiguous links are refused');
+  await db.query("UPDATE admin_users SET allowed_emails='[]' WHERE username='diag-admin'");
+  const query = (sql, args) => db.query(sql, args);
+  const pool = { query, connect: async () => ({ query, release() {} }) };
+  const writes = [];
+  const log = (level, category, message, metadata) => writes.push(query(
+    'INSERT INTO logs(level,category,message,metadata) VALUES($1,$2,$3,$4)',
+    [level, category, message, JSON.stringify(metadata || {})]));
+  const app = express();
+  app.use(express.json());
+  app.use(session({ secret: 'synthetic-offline-session-secret', resave: false, saveUninitialized: false }));
+  app.get('/api/csrf', (req, res) => { req.session.csrfToken ||= 'fixture-csrf'; res.json({ token: req.session.csrfToken }); });
+  app.get('/fixture/persist', async (req, res) => {
+    await query(`INSERT INTO user_sessions VALUES($1,$2,clock_timestamp() + interval '1 hour')
+      ON CONFLICT (sid) DO UPDATE SET sess=excluded.sess`, [req.sessionID, JSON.stringify(req.session)]);
+    res.json({});
+  });
+  const conversationId = require('node:crypto').randomUUID();
+  const context = vm.createContext({
+    app, Buffer, Date, Promise, console: { log() {}, error() {} }, process: { env: {} },
+    require: createRequire(path.join(root, 'server.js')), crypto: require('node:crypto'), sessionGuard,
+    createAccountSessionGate, createAdministratorGuard: require('../lib/platformUpdates').createAdministratorGuard,
+    CSRF_SAFE_METHODS: new Set(['GET', 'HEAD', 'OPTIONS']), getMicrosoftAuthConfig,
+    isMicrosoftEmailAllowed: require('../lib/microsoftAuth').isMicrosoftEmailAllowed,
+    microsoftWidgetOwner: require('../lib/widgetLayout').microsoftWidgetOwner,
+    verifyMsIdToken: async email => ({ sub: 'fixture-subject', iss: 'https://issuer.example.test', email }),
+    readJSON: () => ({ integrations: { msClientId: '11111111-2222-3333-4444-555555555555' } }),
+    dal: { users, audit, getPool: () => pool },
+    logger: { isReady: true, voiceTextRetentionDays: 30,
+      warn: (category, message, meta) => log('warn', category, message, meta),
+      error: (category, message, meta) => log('error', category, message, meta),
+      security: (level, message, meta) => log(level, 'security', message, meta) },
+    accountSecurity: { passwordFactor: async () => false }, authLimiter: (_req, _res, next) => next(),
+    requireAuth: sessionGuard.requireAuth, communicationCalendarService: {},
+    nativeConversations: { get: async (_owner, id) => ({ id, messages: [{ role: 'user', id: 't', content: 'Hello' }] }) },
+    productModules: { isEnabled: () => true }, frostEnabledWidgetIds: () => ['calendar'],
+  });
+  const between = (from, to) => {
+    const start = source.indexOf(from), end = source.indexOf(to, start);
+    assert(start >= 0 && end > start, 'Missing server source ' + from);
+    return source.slice(start, end);
+  };
+  vm.runInContext(between('function verifyCsrfUnsafe(', 'function verifyCsrf(')
+    + between('function verifyCsrf(', '\n}') + '\n}', context);
+  vm.runInContext(between('// Reason codes go to the audit log', 'function ensureSessionState'), context);
+  vm.runInContext(between('app.use(createAccountSessionGate(dal.users, {', '\n}));') + '\n}));', context);
+  mount(context, 'post', '/api/login');
+  mount(context, 'post', '/api/auth/microsoft');
+  vm.runInContext(between('const calendarApprovalAuth', 'const communicationTodoService'), context);
+  mount(context, 'get', '/api/admin/logs');
+  mount(context, 'get', '/api/admin/audit');
+  app.use((error, _req, res, _next) => res.status(500).json({ error: error.message }));
+  const server = await new Promise(resolve => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const client = async () => {
+    let cookie = '';
+    const request = async (url, body, csrf = 'fixture-csrf') => {
+      const response = await fetch(origin + url, { method: body ? 'POST' : 'GET',
+        headers: { cookie, 'content-type': 'application/json', 'x-csrf-token': csrf },
+        ...(body ? { body: JSON.stringify(body) } : {}) });
+      cookie = response.headers.get('set-cookie')?.split(';')[0] || cookie;
+      return { status: response.status, data: await response.json() };
+    };
+    await request('/api/csrf');
+    return request;
+  };
+  const signIn = async (username, persist = true) => {
+    const request = await client();
+    assert.equal((await request('/api/login', { username, password: replacement })).status, 200);
+    if (persist) await request('/fixture/persist');
+    return request;
+  };
+  // The session cookie name is production's; the shipped auth hook only records requests carrying it.
+  const originalCookieCheck = sessionGuard.requestHasCookie;
+  context.sessionGuard = { ...sessionGuard, requestHasCookie: req => originalCookieCheck(req, 'connect.sid') };
+  const setUser = (column, value, username = 'diag-admin') =>
+    query(`UPDATE admin_users SET ${column}=$1 WHERE username=$2`, [value, username]);
+  const refused = async (request, status, reason, csrf) => {
+    await query('DELETE FROM logs'); await query('DELETE FROM audit_log');
+    const response = await request('/api/frost/calendar/approval/context', { conversationId }, csrf);
+    assert.equal(response.status, status, reason);
+    assert.doesNotMatch(JSON.stringify(response.data), /session-stale|credential-version|session-row|must-change-credentials/);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    await Promise.all(writes);
+  };
+  try {
+    const admin = await signIn('diag-admin');
+    const viewer = await signIn('diag-admin');
+    const panels = async reason => {
+      const logs = await admin('/api/admin/logs');
+      assert(logs.data.entries.some(entry => entry.message === 'Frost Calendar approval refused: ' + reason), reason);
+      const trail = await admin('/api/admin/audit?action=frost.widget.approval.refused');
+      assert(trail.data.entries.some(entry => entry.details.reason === reason), reason);
+      const nodes = new Map();
+      const node = id => {
+        if (!nodes.has(id)) nodes.set(id, { value: '', innerHTML: '', querySelectorAll: () => [] });
+        return nodes.get(id);
+      };
+      const view = vm.createContext({
+        document: { getElementById: node }, URLSearchParams, console, logsPage: 0, auditPage: 0,
+        LOGS_PER_PAGE: 100, AUDIT_PER_PAGE: 100, escapeHtml: value => String(value).replaceAll('<', '&lt;'),
+        window: { SNFXTime: { dateTime: String } },
+        fetch: async url => ({ json: async () => url.startsWith('/api/admin/logs') ? logs.data : trail.data }),
+      });
+      vm.runInContext(shippedFunction('loadLogs') + '\n' + shippedFunction('loadAudit'), view);
+      await view.loadLogs(); await view.loadAudit();
+      assert(node('logs-tbody').innerHTML.includes(reason), 'Logs panel shows ' + reason);
+      assert(node('audit-tbody').innerHTML.includes(reason), 'Audit panel shows ' + reason);
+    };
+
+    await refused(await client(), 401, 'session-stale'); await panels('session-stale');
+    await refused(admin, 403, 'csrf', 'wrong'); await panels('csrf');
+    await refused(await signIn('diag-admin', false), 403, 'session-row-missing'); await panels('session-row-missing');
+    await setUser('role', 'viewer');
+    await refused(viewer, 403, 'session-stale');
+    await setUser('role', 'admin'); await panels('session-stale');
+    await setUser('must_change_credentials', true);
+    await refused(viewer, 403, 'must-change-credentials');
+    await setUser('must_change_credentials', false); await panels('must-change-credentials');
+    await setUser('credential_version', 1);
+    await refused(viewer, 401, 'credential-version');
+    await setUser('credential_version', 0);
+    const reader = await signIn('diag-admin');
+    const admin2Logs = await reader('/api/admin/logs');
+    assert(admin2Logs.data.entries.some(entry => entry.message.endsWith(': credential-version')));
+
+    const microsoft = await client();
+    assert.equal((await microsoft('/api/auth/microsoft', { idToken: 'linked@example.test' })).status, 200);
+    await microsoft('/fixture/persist');
+    const context200 = () => microsoft('/api/frost/calendar/approval/context', { conversationId });
+    assert.equal((await context200()).status, 200, 'linked Microsoft session is an owner');
+    for (const [column, value, restore, reason] of [['credential_version', 5, 4, 'credential-version'],
+      ['must_change_credentials', true, false, 'must-change-credentials']]) {
+      await setUser(column, value, 'diag-linked');
+      await refused(microsoft, 403, reason);
+      assert((await reader('/api/admin/logs')).data.entries.some(entry => entry.message.endsWith(': ' + reason)));
+      await setUser(column, restore, 'diag-linked');
+    }
+    await users.removeAllowedEmail('diag-linked', 'linked@example.test');
+    assert.equal((await context200()).status, 403, 'Unlinking revokes the Microsoft session');
+
+    await db.exec('ALTER TABLE audit_log RENAME TO audit_log_offline');
+    try {
+      await query('DELETE FROM logs');
+      assert.equal((await reader('/api/frost/calendar/approval/context', { conversationId }, 'wrong')).status, 403);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      await Promise.all(writes);
+      const failure = await query("SELECT message FROM logs WHERE level='error'");
+      assert.deepEqual(failure.rows.map(row => row.message), ['Frost Calendar approval refusal audit write failed: csrf']);
+    } finally { await db.exec('ALTER TABLE audit_log_offline RENAME TO audit_log'); }
+  } finally { await new Promise(resolve => server.close(resolve)); }
 }
 
 function uiContracts(overview) {
