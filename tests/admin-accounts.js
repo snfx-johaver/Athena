@@ -74,7 +74,8 @@ async function main() {
     const app = express();
     app.use(express.json());
     app.use(session({ secret: 'synthetic-offline-session-secret', resave: false, saveUninitialized: false }));
-    app.use(createAccountSessionGate(users));
+    const rejected = new Set();
+    app.use(createAccountSessionGate(users, { onReject: (_req, reason) => rejected.add(reason) }));
     const settings = { integrations: { unrelated: 'preserved' } };
     let writes = 0;
     const context = vm.createContext({
@@ -157,6 +158,7 @@ async function main() {
     assert.equal(after.data.mustChangeCredentials, false);
     assert.equal((await first('/api/admin/dashboard')).status, 200);
     assert.equal((await stale('/api/admin/dashboard')).status, 401, 'Parallel bootstrap session is revoked');
+    assert.deepEqual([...rejected].sort(), ['must-change-credentials', 'session-stale']);
     assert.equal(await users.verifyPassword('admin', initial), null);
     assert(await users.verifyPassword('fixture-admin', replacement));
     await assert.rejects(users.rotateCredentials(seeded, 'racing-fixture', replacement), /concurrently/);
@@ -185,7 +187,7 @@ async function main() {
     assert.equal(credentialError({ ...rotation, newPassword: 'Aa1!' + 'x'.repeat(69) }, seeded), 'Password must be 8-72 UTF-8 bytes');
     assert.equal(sessionGuard.evaluateSession({ session: { authenticated: true, mustChangeCredentials: true } }),
       sessionGuard.SESSION_CREDENTIAL_CHANGE_REQUIRED, 'WebSocket/session guards reject setup sessions too');
-    assert(source.indexOf('app.use(createAccountSessionGate(dal.users))') < source.indexOf('app.use(express.static('),
+    assert(source.indexOf('app.use(createAccountSessionGate(dal.users') < source.indexOf('app.use(express.static('),
       'Bootstrap restriction must precede all static/public and privileged routes');
     await uiContracts(overview.data);
     await inventoryContracts();

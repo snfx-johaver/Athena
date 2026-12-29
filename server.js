@@ -1404,7 +1404,19 @@ const gridServiceSessions = createGridServiceSessions({
   },
 });
 app.use(gridServiceSessions.scopeGuard);
-app.use(createAccountSessionGate(dal.users));
+app.use(createAccountSessionGate(dal.users, {
+  onReject: (req, reason) => {
+    if (req.path.startsWith('/api/frost/calendar/approval')) recordCalendarApprovalRefusal(req, reason);
+  },
+}));
+
+// Reason codes go to the audit log and Admin diagnostics only; widget responses stay generic.
+function recordCalendarApprovalRefusal(req, reason, code) {
+  const details = { reason, ...(code ? { code } : {}) };
+  logger.warn('app', 'Frost Calendar approval refused', details, req.ip);
+  const username = req.session?.username || null;
+  (async () => dal.audit.log(username, 'frost.widget.approval.refused', details, req.ip))().catch(() => {});
+}
 
 function ensureSessionState(req) {
   if (!req.session.csrfToken) {
@@ -4100,7 +4112,17 @@ const communicationCalendarService = require('./lib/communicationCalendar').crea
   apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),
   effects: frostEffectsStore,
 });
-app.use('/api/frost/calendar/approval', requireAuth, verifyCsrfUnsafe, createAdministratorGuard({
+const calendarApprovalAuth = sessionGuard.createSessionGuard(sessionGuard.rejectJson, (req, verdict) => {
+  if (sessionGuard.requestHasCookie(req, '__snfx_sid')) recordCalendarApprovalRefusal(req,
+    verdict === sessionGuard.SESSION_CREDENTIAL_CHANGE_REQUIRED ? 'must-change-credentials' : 'session-stale');
+});
+function calendarApprovalCsrf(req, res, next) {
+  let passed = false;
+  verifyCsrfUnsafe(req, res, () => { passed = true; });
+  if (passed) return next();
+  recordCalendarApprovalRefusal(req, 'csrf');
+}
+app.use('/api/frost/calendar/approval', calendarApprovalAuth, calendarApprovalCsrf, createAdministratorGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 }), require('./lib/frostWidgetCalendarApproval').createFrostWidgetCalendarApprovalRouter({
   service: communicationCalendarService,
@@ -4110,7 +4132,8 @@ app.use('/api/frost/calendar/approval', requireAuth, verifyCsrfUnsafe, createAdm
   dispatchEnabled: () => true,
   ownerTestTarget: () => ({ accountId: process.env.FROST_OWNER_TEST_CALENDAR_ACCOUNT_ID,
     calendarId: process.env.FROST_OWNER_TEST_CALENDAR_ID, name: 'Haverkort - Family Calendar' }),
-  onError: details => logger.warn('app', 'Frost Calendar approval failed', details),
+  onError: (details, req) => (details.reason ? recordCalendarApprovalRefusal(req, details.reason, details.code)
+    : logger.warn('app', 'Frost Calendar approval failed', details)),
 }));
 const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({
   accounts: communicationAccounts, effects: frostEffectsStore,

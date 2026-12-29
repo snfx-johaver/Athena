@@ -1707,6 +1707,7 @@ snfx-online/
     sessionGuard.js           Shared auth gate & 24h absolute session cap
     sessionArchivePolicy.js   Reads validated stock OpenClaw archive windows
     adminAccounts.js          First-login credential validation and database-backed restricted-session gate
+    ownerAccount.js           Shared owner check: active administrator with current server session
     accountSecurity.js        Authenticator MFA, verified WebAuthn, recovery and scoped access-token issuance
     accountSecurityStore.js   Transactional security state, one-use challenges and token revocation
     accountSecurityRouter.js  Local account security settings and passkey sign-in routes
