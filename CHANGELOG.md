@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.148.8](https://github.com/snfx-johaver/Athena/compare/v5.148.7...v5.148.8) (2026-12-29)
+
+
+### Fixed
+
+* **auth:** allow all active accounts to approve owner actions ([#1022](https://github.com/snfx-johaver/Athena/issues/1022)) ([f6ebed5](https://github.com/snfx-johaver/Athena/commit/f6ebed5f2cdcc4038e4b8185aa5cd2291c4c9d4a))
+
 ## [5.148.7](https://github.com/snfx-johaver/Athena/compare/v5.148.6...v5.148.7) (2026-12-29)
 
 
