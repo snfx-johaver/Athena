@@ -19,6 +19,8 @@ assert.equal(classifyTurn('what’s the weather going to be tomorrow').route, 'f
 assert.equal(classifyTurn('Do I need an umbrella tomorrow?').route, 'fast-path');
 assert.equal(classifyTurn('What is the temperature in the office?').route, 'fast-path');
 assert.equal(classifyTurn('Are the lights on in my office?').reason, 'household-state');
+assert.equal(classifyTurn('Are the living room lights on?').reason, 'household-state');
+assert.equal(classifyTurn('Zijn de lampen aan in de woonkamer?').reason, 'household-state');
 assert.equal(classifyTurn('Zijn de lampen aan in mijn kantoor?').reason, 'household-state');
 assert.equal(classifyTurn('Are the lights on in my offkce?').reason, 'household-state');
 assert.equal(classifyTurn('How many lights are on in my office?').reason, 'household-state');
