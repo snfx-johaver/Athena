@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.0](https://github.com/snfx-johaver/Athena/compare/v5.148.9...v5.149.0) (2026-12-29)
+
+
+### Added
+
+* **admin:** add reviewed session archive editor ([8cc6383](https://github.com/snfx-johaver/Athena/commit/8cc638303f5ff4a9350d588301e9d448cbe56503))
+
+
+### Fixed
+
+* **admin:** save archive setting through the existing batch repository contract ([89ba28d](https://github.com/snfx-johaver/Athena/commit/89ba28db0de117a7a44104bcf0b00d8d9aa3ba77))
+* **admin:** serialize session archive applies ([b0e01af](https://github.com/snfx-johaver/Athena/commit/b0e01af6250afef0e4d6bc0d4057633abba341bd))
+
 ## [5.148.9](https://github.com/snfx-johaver/Athena/compare/v5.148.8...v5.148.9) (2026-12-29)
 
 
