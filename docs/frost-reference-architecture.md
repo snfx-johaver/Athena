@@ -1,8 +1,9 @@
 # Frost Reference Architecture
 
-Source: owner decision dated 23-12-2026. This is the binding Frost Option B
-architecture. It is a target and migration specification, not a claim that every
-capability is deployed. `AGENTS.md` and this document are the precedence sources.
+Source: owner decisions dated 23-12-2026 and 28-12-2026, including the
+single-tenant owner decision. This is the binding Frost Option B architecture.
+It is a target and migration specification, not a claim that every capability is
+deployed. `AGENTS.md` and this document are the precedence sources.
 Hostnames, addresses, accounts, credentials and private infrastructure values
 belong in private runtime configuration, never in shared documentation.
 
@@ -48,10 +49,17 @@ belong in private runtime configuration, never in shared documentation.
 
 - NEXUS owns messaging and calls as separate tools. Messaging covers WhatsApp
   and Signal; calls cover Twilio.
-- Outbound sends and calls require the owner's `ask_user` approval and a receipt
-  in the effects ledger. Uncertain effects remain `unknown`; they are not retried.
+- Outbound sends and calls require an owner's `ask_user` approval and a receipt
+  in the effects ledger. The owner reviews the action before execution; the
+  one-use receipt is bound to the action and authenticated account and session,
+  and the acting account is recorded in the audit log. Uncertain effects remain
+  `unknown`; they are not retried automatically.
 - Lasting and security actions require `ask_user` approval in the app.
-- Joris is the only reviewer of Keeper proposals; agents only propose.
+- ATHENA is single-household and single-tenant: every authenticated active
+  ATHENA account is an owner. Owner approval requires a valid session, matching
+  session record and current credential version, with no pending mandatory
+  credential change; it is not pinned to one principal. Only owners review
+  Keeper proposals; agents only propose.
 - Model choice is per-session local/frontier. FORGE is always frontier and the
   graph worker is always local. There is no global switch or automatic fallback.
 - Skill Workshop uses a stock plugin with auto-learn enabled for reusable
@@ -62,8 +70,9 @@ belong in private runtime configuration, never in shared documentation.
 ## Execution and model lanes
 
 Frost uses the live 27B model on slot 0; local persona tasks, scheduled work and
-the graph worker use slot 1. FORGE and Code mode use frontier. Slot routing
-must be verified against the model server, not inferred from model names.
+the graph worker target slot 1. The retired local 4B model is removed, not a
+separate voice or background lane. FORGE and Code mode use frontier. Slot
+routing must be verified against the model server, not inferred from model names.
 There is one background inference globally. Mid-run messages can steer the
 current turn. Acknowledgement is not completion; completion requires verified
 source evidence. Release one change at a time, check health, and roll back on
@@ -111,10 +120,15 @@ approval for sends, payments or deletion. Wake and greeting are deterministic;
 the first real voice turn goes to the same router and tools as chat.
 
 The stock Skill Workshop learns reusable procedures, not personal facts.
-Auto-learning is enabled; reviews use the background lane, each change has an
-undo path, and unused skills are archived after 30 days. Tool Search uses
-English and stock per-agent permissions; direct access is retained for common
-tools.
+Auto-learning and channel notices are enabled; the target is to run reviews in
+the background lane, provide an undo path for changes and archive unused skills
+after 30 days. A 29-12-2026 read-only qualification observed no attributable
+review or new learned entry. The installed stock review inherits the source
+turn's model, and shared model names and slot occupancy do not establish which
+physical slot ran a review. Slot-1 review and the reason no entry appeared remain
+unverified; a no-change review can produce no notice or ledger entry. Tool Search
+uses English and stock per-agent permissions; direct access is retained for
+common tools.
 
 ## Workspace guidance
 
