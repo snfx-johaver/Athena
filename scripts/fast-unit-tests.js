@@ -33,6 +33,7 @@ const suites = [
   'plugin-effect-async-probe.mjs',
   'plugin-effect-async-consumers.mjs',
   'app-deployment-readiness.js',
+  'session-archive-admin.js',
   'keeper-inventory-sources.js',
   'keeper-chat-context.js',
   'keeper-source-boards.js',

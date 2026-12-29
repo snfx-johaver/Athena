@@ -155,6 +155,7 @@
       </div>
       <div class="admin-section-tablist" data-admin-tabs="operations" hidden>
         <a href="#logs" class="sidebar-link" data-panel="logs">Logs</a>
+        <a href="#session-archive" class="sidebar-link" data-panel="session-archive">Session History</a>
         <a href="#audit" class="sidebar-link" data-panel="audit">Audit Trail</a>
       </div>
       <div class="admin-section-tablist" data-admin-tabs="administration" hidden>
@@ -215,6 +216,9 @@
           <div class="sidebar-group-label">Operations</div>
         <a href="#" class="sidebar-link" data-panel="logs">
           <span class="icon" aria-hidden="true">📋</span> Logs
+        </a>
+        <a href="#session-archive" class="sidebar-link" data-panel="session-archive">
+          <span class="icon" aria-hidden="true">🗄️</span> Session History
         </a>
         <a href="#" class="sidebar-link" data-panel="audit">
           <span class="icon" aria-hidden="true">🔍</span> Audit Trail
@@ -2353,6 +2357,55 @@
           </div>
         </div>
       </div>
+
+      <!-- Session Archive Panel -->
+      <section class="panel" id="panel-session-archive" aria-labelledby="session-archive-heading">
+        <div class="panel-header-sticky">
+          <div>
+            <h2 id="session-archive-heading">Session History</h2>
+            <p class="panel-desc">Review ATHENA's local archive sweep. OpenClaw owns its native retention policy; this editor never changes Gateway configuration.</p>
+          </div>
+        </div>
+        <div class="content-block">
+          <h3>ATHENA local archive sweep</h3>
+          <p>When enabled, ATHENA marks only eligible ATHENA conversation and settled task rows as archived using the read-only OpenClaw policy below. It does not delete transcripts or archive native Gateway sessions. A scheduled sweep may take up to five minutes to observe a change.</p>
+          <label class="checkbox-label" for="session-archive-enabled">
+            <input id="session-archive-enabled" type="checkbox" disabled />
+            Enable ATHENA local archiving
+          </label>
+          <p class="form-hint">The saved Admin choice overrides the deployment default. A reviewed Admin change is required; the default remains off.</p>
+          <div class="panel-header-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="session-archive-reload">Reload status</button>
+            <button type="button" class="btn btn-primary btn-sm" id="session-archive-review-btn" disabled>Review change</button>
+          </div>
+          <span id="session-archive-status" role="status" aria-live="polite"></span>
+        </div>
+        <div class="content-block">
+          <h3>Read-only OpenClaw policy</h3>
+          <p class="form-hint">Enabling ATHENA archiving requires a valid policy and explicit native cleanup safeguards: warning mode, no native age/disk cleanup, no cron session retention, and cold storage disabled.</p>
+          <p id="session-archive-native-status" role="status" aria-live="polite">Not loaded.</p>
+          <dl class="version-info" id="session-archive-native-policy">
+            <div><dt>Sub-agent window</dt><dd id="session-archive-subagent-window">—</dd></div>
+            <div><dt>Conversation window</dt><dd id="session-archive-conversation-window">—</dd></div>
+            <div><dt>Archived retention window</dt><dd id="session-archive-retention-window">—</dd></div>
+            <div><dt>Native cleanup mode</dt><dd id="session-archive-cleanup-mode">—</dd></div>
+            <div><dt>Native disk cleanup</dt><dd id="session-archive-disk-cleanup">—</dd></div>
+            <div><dt>Cold storage / cron retention</dt><dd id="session-archive-storage-cleanup">—</dd></div>
+          </dl>
+        </div>
+        <div class="content-block" id="session-archive-review" hidden>
+          <h3>Review before applying</h3>
+          <p id="session-archive-review-summary"></p>
+          <label class="checkbox-label" for="session-archive-confirm">
+            <input id="session-archive-confirm" type="checkbox" />
+            I reviewed this exact change and authorize it.
+          </label>
+          <div class="panel-header-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="session-archive-cancel">Cancel review</button>
+            <button type="button" class="btn btn-primary btn-sm" id="session-archive-apply" disabled>Apply reviewed change</button>
+          </div>
+        </div>
+      </section>
 
       <!-- Logs Panel -->
       <div class="panel" id="panel-logs">

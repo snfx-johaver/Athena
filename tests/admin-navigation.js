@@ -181,6 +181,11 @@ test('public-style primary navigation delegates child pages to tabs', () => {
     [...new Set(panelIds)].sort(),
     'top navigation and tabs must expose every admin panel'
   );
+  const operations = tabs[0].match(/data-admin-tabs="operations"[^>]*>([\s\S]*?)<\/div>/)?.[1];
+  assert.deepStrictEqual([...operations.matchAll(/data-panel="([^"]+)"/g)].map(match => match[1]),
+    ['logs', 'session-archive', 'audit']);
+  assert.match(js, /'session-archive': 'operations'/);
+  assert.match(js, /'session-archive': 'Session History'/);
   assert(js.includes("tablist.hidden = tablist.dataset.adminTabs !== activeGroup"));
   assert(js.includes("const hasSectionTabs = activeGroup !== 'overview';"));
   assert(js.includes("classList.toggle('has-section-tabs', hasSectionTabs)"));
@@ -457,7 +462,7 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
     'Content &amp; Layout': ['content', 'layout', 'blog', 'design'],
     Frost: ['command', 'widgets'],
     Integrations: ['integrations'],
-    Operations: ['logs', 'audit'],
+    Operations: ['logs', 'session-archive', 'audit'],
     Administration: ['users', 'identity', 'music', 'settings', 'updates', 'modules'],
   };
   const drawer = html.match(/<nav class="sidebar-nav"[^>]*>([\s\S]*?)<\/nav>/);

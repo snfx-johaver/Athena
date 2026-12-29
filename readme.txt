@@ -1706,6 +1706,7 @@ snfx-online/
     navigator.js              Owned native journeys, private Maps setup and mapped Audi observations
     sessionGuard.js           Shared auth gate & 24h absolute session cap
     sessionArchivePolicy.js   Reads validated stock OpenClaw archive windows
+    sessionArchiveAdmin.js    Review-before-apply local archive Admin editor controls
     adminAccounts.js          First-login credential validation and database-backed restricted-session gate
     ownerAccount.js           Shared owner check: active administrator with current server session
     accountSecurity.js        Authenticator MFA, verified WebAuthn, recovery and scoped access-token issuance
@@ -2272,6 +2273,7 @@ snfx-online/
     browser-task-followup.js  Existing-task correlation, ordered actions and truthful results
     browser-task-polling.js   Visibility cadence, single-flight requests and idle shutdown
     chat-history.js           Owner isolation, persistence, bounds and cross-mode resume
+    session-archive-admin.js Admin archive review, one-use application and fail-closed native safety
     chat-history-intent.js    Async latest-intent navigation and create/write races
     client-abandonment.js     Normal HTTP completion versus genuine browser abandonment
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
