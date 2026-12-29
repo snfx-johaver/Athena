@@ -56,6 +56,7 @@ const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTa
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
+const { microsoftOwnerGeneration } = require('./lib/ownerAccount');
 const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
 const { createAccountSecurity } = require('./lib/accountSecurity');
 const { createAccountSecurityRouter, createPasskeyLoginRouter, establishAccountSession } = require('./lib/accountSecurityRouter');
@@ -4125,15 +4126,7 @@ function calendarApprovalCsrf(req, res, next) {
   if (passed) return next();
   recordCalendarApprovalRefusal(req, 'csrf');
 }
-const calendarAdministratorGuard = createAdministratorGuard({
-  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
-});
-async function calendarApprovalAdministrator(req, res, next) {
-  let passed = false;
-  await calendarAdministratorGuard(req, res, error => { passed = true; next(error); });
-  if (!passed && res.statusCode === 403) recordCalendarApprovalRefusal(req, 'session-stale', 'administrator-required');
-}
-app.use('/api/frost/calendar/approval', calendarApprovalAuth, calendarApprovalCsrf, calendarApprovalAdministrator, require('./lib/frostWidgetCalendarApproval').createFrostWidgetCalendarApprovalRouter({
+app.use('/api/frost/calendar/approval', calendarApprovalAuth, calendarApprovalCsrf, require('./lib/frostWidgetCalendarApproval').createFrostWidgetCalendarApprovalRouter({
   service: communicationCalendarService,
   receipts: require('./lib/frostWidgetReceipts').createFrostWidgetReceipts({ getPool: dal.getPool }),
   readConversation: nativeConversations.get,
@@ -6689,6 +6682,9 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
     }
 
     const linkedAdmin = await dal.users.getLinkedAdmin(email);
+    const ownerGeneration = !linkedAdmin && email === microsoftAuth.allowedEmail
+      ? await microsoftOwnerGeneration(dal.getPool(), email, microsoftAuth.clientId)
+      : undefined;
 
     // Create session
     const oldCsrf = req.session.csrfToken;
@@ -6701,6 +6697,7 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       req.session.username = email;
       req.session.userId = userId;
       req.session.microsoftIdentity = { issuer: payload.iss, subject: payload.sub };
+      if (ownerGeneration !== undefined) req.session.microsoftOwnerGeneration = ownerGeneration;
       if (linkedAdmin) {
         req.session.linkedAdminId = linkedAdmin.id;
         req.session.credentialVersion = linkedAdmin.credential_version;

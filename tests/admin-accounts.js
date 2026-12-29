@@ -212,11 +212,69 @@ async function main() {
         password === replacement ? replacement : initial));
     }
     await calendarRefusalDiagnostics(db, users, dalContext.module.exports.audit);
+    await legacyMicrosoftOwner();
     console.log('Admin accounts: disposable PostgreSQL migration/seed/rotation, real HTTP sessions, scoped Microsoft save, Users DOM and native form handler controls passed');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
     await db.close();
   }
+}
+
+async function legacyMicrosoftOwner() {
+  const { verifyOwnerAccount } = require('../lib/ownerAccount');
+  const { microsoftWidgetOwner } = require('../lib/widgetLayout');
+  const db = new PGlite();
+  try {
+    await db.exec(`CREATE TABLE admin_users (id uuid PRIMARY KEY, username text, role text,
+      credential_version integer, must_change_credentials boolean, allowed_emails jsonb DEFAULT '[]');
+      CREATE TABLE user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);`);
+    await db.exec(read('migrate/006_instance_settings.sql'));
+    const settings = { integrations: { msClientId: 'fixture-client', msAllowedEmail: 'global@example.test' } };
+    await db.query("INSERT INTO instance_settings(scope,setting_key,value) VALUES ('system','settings',$1)",
+      [JSON.stringify(settings)]);
+    await db.exec("UPDATE instance_settings SET updated_at=clock_timestamp() - interval '1 second'");
+    const identity = { issuer: 'https://issuer.example.test', subject: 'legacy-subject' };
+    const session = { authenticated: true, username: 'global@example.test',
+      userId: microsoftWidgetOwner({ iss: identity.issuer, sub: identity.subject }),
+      microsoftIdentity: identity, createdAt: Date.now() };
+    await db.query("INSERT INTO user_sessions VALUES ('legacy-session',$1,clock_timestamp() + interval '1 hour')",
+      [JSON.stringify(session)]);
+    const oldSession = { ...session, createdAt: session.createdAt - 3000 };
+    await db.query("INSERT INTO user_sessions VALUES ('old-session',$1,clock_timestamp() + interval '1 hour')",
+      [JSON.stringify(oldSession)]);
+    await db.exec(read('migrate/021_microsoft_owner_identity.sql'));
+    const verify = (current = session, sessionId = 'legacy-session') =>
+      verifyOwnerAccount(db, { session: current, sessionId });
+    const owner = await verify();
+    assert.equal(owner.username, session.username);
+    assert.equal(owner.credentialVersion, 1);
+    assert.equal((await verify()).id, owner.id, 'Existing sessions have a stable independent owner identity');
+    await assert.rejects(verify(session, 'missing-session'), { ownerReason: 'session-row-missing' });
+    await assert.rejects(verify({ ...session, mustChangeCredentials: true }),
+      { ownerReason: 'must-change-credentials' });
+    await assert.rejects(verify({ ...session, createdAt: 1 }), { ownerReason: 'session-stale' });
+    await assert.rejects(verify({ ...session, microsoftIdentity: { ...identity, subject: 'other' } }),
+      { ownerReason: 'session-stale' });
+    await assert.rejects(verify(oldSession, 'old-session'), { ownerReason: 'credential-version' },
+      'A legacy session is refused when settings may have changed since login');
+    await db.query(`UPDATE instance_settings SET updated_at=to_timestamp($1 / 1000.0)
+      WHERE scope='system' AND setting_key='settings'`, [session.createdAt + 1000]);
+    assert.equal((await verify()).id, owner.id,
+      'Unrelated settings saves do not invalidate an enrolled legacy session');
+    await db.query(`INSERT INTO admin_users(id,username,allowed_emails)
+      VALUES ('00000000-0000-4000-8000-000000000001','other',$1)`,
+    [JSON.stringify([{ email: session.username }])]);
+    await assert.rejects(verify(), { ownerReason: 'credential-version' });
+    await db.exec("DELETE FROM admin_users WHERE username='other'");
+    await assert.rejects(verify(), { ownerReason: 'credential-version' });
+    const generation = (await db.query('SELECT generation FROM microsoft_owner_auth_generation')).rows[0].generation;
+    await db.exec(read('migrate/021_microsoft_owner_identity.sql'));
+    assert.equal((await db.query('SELECT generation FROM microsoft_owner_auth_generation')).rows[0].generation,
+      generation, 'Reapplying the migration never resets the authorization generation');
+    const renewed = { ...session, createdAt: Date.now(), microsoftOwnerGeneration: generation };
+    await db.query("UPDATE user_sessions SET sess=$1 WHERE sid='legacy-session'", [JSON.stringify(renewed)]);
+    assert.equal((await verify(renewed)).id, owner.id);
+  } finally { await db.close(); }
 }
 
 // Runs the shipped approval middleware, Microsoft login, Admin log/audit APIs and panel renderers.
@@ -225,6 +283,12 @@ async function calendarRefusalDiagnostics(db, users, audit) {
     CREATE TABLE IF NOT EXISTS user_sessions (sid text PRIMARY KEY, sess json NOT NULL, expire timestamp NOT NULL);
     CREATE TABLE logs (id serial PRIMARY KEY, level text, category text, message text, metadata jsonb, ip text,
       created_at timestamptz DEFAULT now());`);
+  await db.exec(read('migrate/006_instance_settings.sql'));
+  await db.exec(read('migrate/021_microsoft_owner_identity.sql'));
+  const microsoftSettings = { integrations: { msClientId: '11111111-2222-3333-4444-555555555555',
+    msAllowedEmail: 'global@example.test' } };
+  await db.query("INSERT INTO instance_settings(scope,setting_key,value) VALUES ('system','settings',$1)",
+    [JSON.stringify(microsoftSettings)]);
   await users.createUser('diag-admin', replacement);
   await users.createUser('diag-linked', replacement);
   await users.addAllowedEmail('diag-linked', 'linked@example.test');
@@ -254,11 +318,12 @@ async function calendarRefusalDiagnostics(db, users, audit) {
     app, Buffer, Date, Promise, console: { log() {}, error() {} }, process: { env: {} },
     require: createRequire(path.join(root, 'server.js')), crypto: require('node:crypto'), sessionGuard,
     createAccountSessionGate, createAdministratorGuard: require('../lib/platformUpdates').createAdministratorGuard,
+    microsoftOwnerGeneration: require('../lib/ownerAccount').microsoftOwnerGeneration,
     CSRF_SAFE_METHODS: new Set(['GET', 'HEAD', 'OPTIONS']), getMicrosoftAuthConfig,
     isMicrosoftEmailAllowed: require('../lib/microsoftAuth').isMicrosoftEmailAllowed,
     microsoftWidgetOwner: require('../lib/widgetLayout').microsoftWidgetOwner,
     verifyMsIdToken: async email => ({ sub: 'fixture-subject', iss: 'https://issuer.example.test', email }),
-    readJSON: () => ({ integrations: { msClientId: '11111111-2222-3333-4444-555555555555' } }),
+    readJSON: () => microsoftSettings,
     dal: { users, audit, getPool: () => pool },
     logger: { isReady: true, voiceTextRetentionDays: 30,
       warn: (category, message, meta) => log('warn', category, message, meta),
@@ -348,8 +413,9 @@ async function calendarRefusalDiagnostics(db, users, audit) {
     await refused(admin, 403, 'csrf', 'wrong'); await panels('csrf');
     await refused(await signIn('diag-admin', false), 403, 'session-row-missing'); await panels('session-row-missing');
     await setUser('role', 'viewer');
-    await refused(viewer, 403, 'session-stale');
-    await setUser('role', 'admin'); await panels('session-stale');
+    assert.equal((await viewer('/api/frost/calendar/approval/context', { conversationId })).status, 200,
+      'An authenticated active account is an owner regardless of its role');
+    await setUser('role', 'admin');
     await setUser('must_change_credentials', true);
     await refused(viewer, 403, 'must-change-credentials');
     await setUser('must_change_credentials', false); await panels('must-change-credentials');
@@ -359,6 +425,26 @@ async function calendarRefusalDiagnostics(db, users, audit) {
     const reader = await signIn('diag-admin');
     const admin2Logs = await reader('/api/admin/logs');
     assert(admin2Logs.data.entries.some(entry => entry.message.endsWith(': credential-version')));
+
+    const globalMicrosoft = await client();
+    assert.equal((await globalMicrosoft('/api/auth/microsoft', { idToken: 'global@example.test' })).status, 200);
+    await globalMicrosoft('/fixture/persist');
+    assert.equal((await globalMicrosoft('/api/frost/calendar/approval/context', { conversationId })).status, 200,
+      'A globally allowed Microsoft account can access calendar approval');
+    const changedSettings = { integrations: { ...microsoftSettings.integrations, msAllowedEmail: 'other@example.test' } };
+    await db.query("UPDATE instance_settings SET value=$1 WHERE scope='system' AND setting_key='settings'",
+      [JSON.stringify(changedSettings)]);
+    assert.equal((await globalMicrosoft('/api/frost/calendar/approval/context', { conversationId })).status, 403,
+      'Revoking the Microsoft authorization refuses the existing session');
+    await db.query("UPDATE instance_settings SET value=$1 WHERE scope='system' AND setting_key='settings'",
+      [JSON.stringify(microsoftSettings)]);
+    assert.equal((await globalMicrosoft('/api/frost/calendar/approval/context', { conversationId })).status, 403,
+      'Restoring the allowlist does not revive the old session');
+    const renewedMicrosoft = await client();
+    assert.equal((await renewedMicrosoft('/api/auth/microsoft', { idToken: 'global@example.test' })).status, 200);
+    await renewedMicrosoft('/fixture/persist');
+    assert.equal((await renewedMicrosoft('/api/frost/calendar/approval/context', { conversationId })).status, 200,
+      'A new authorized session uses the current generation');
 
     const microsoft = await client();
     assert.equal((await microsoft('/api/auth/microsoft', { idToken: 'linked@example.test' })).status, 200);
