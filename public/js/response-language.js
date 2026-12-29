@@ -41,9 +41,25 @@
   }
 
   function languageScores(text) {
-    const withoutUrls = typeof text === 'string'
-      ? text.replace(/\b(?:https?:\/\/|www\.)\S+/gi, ' ') : '';
-    const words = normalize(withoutUrls.replace(/\b(?:De|Van)\s+(?=[A-Z][a-z])/g, ' '));
+    const prose = typeof text === 'string' ? text
+      .replace(/^[ \t]*(?:#{1,6}[ \t]+)?(?:source|bron):[^\r\n]*/gim, ' ')
+      .replace(/^[ \t]*>[^\r\n]*/gm, ' ')
+      .replace(/\[[^\]]+\]\((?:https?:\/\/|www\.)[^)]+\)/gi, ' ')
+      .replace(/\b(?:https?:\/\/|www\.)\S+/gi, ' ')
+      .replace(/"[^"]*"|“[^”]*”|‘[^’]*’|(?<![\p{L}\p{N}])'[^'\r\n]*'(?![\p{L}\p{N}])/gu, ' ')
+      .replace(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}'’-]*(?:[ \t]+(?:(?:de|den|der|van|von|of|the)[ \t]+)*\p{Lu}[\p{L}\p{M}'’-]*)+/gu, match => {
+        const parts = match.split(/[ \t]+/);
+        const first = normalize(parts[0])[0];
+        if (parts.every(part => {
+          const word = normalize(part)[0];
+          return CUES.en.has(word) || CUES.nl.has(word);
+        })) return match;
+        if ((CUES.en.has(first) || CUES.nl.has(first)) && !/^(?:de|van)$/i.test(first)) {
+          return parts[0];
+        }
+        return ' ';
+      }) : '';
+    const words = normalize(prose);
     const scores = { en: 0, nl: 0 };
     for (const word of words) {
       scores.en += CUES.en.get(word) || 0;

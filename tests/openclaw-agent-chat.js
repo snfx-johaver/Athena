@@ -4841,6 +4841,32 @@ async function httpTurnFixture(options = {}) {
     assert.equal(validateResponseLanguage('The lamp is on. De lamp is uit.', 'en').status, 'bilingual');
     assert.equal(validateResponseLanguage('The lights are on in De Pijp.', 'en').status, 'match');
     assert.equal(validateResponseLanguage('The source is https://example.test/de/aan.', 'en').status, 'match');
+    for (const [text, language] of [
+      ['Is Jan de Vries on today?', 'en'],
+      ['Can you check Van den Berg?', 'en'],
+      ['The meeting with Éva de Vries is today.', 'en'],
+      ['Is John No aan?', 'nl'],
+      ['Is het van John No?', 'nl'],
+      ['Please check "de lampen zijn uit" today.', 'en'],
+      ['Controleer “the lights are on” vandaag.', 'nl'],
+      ["Please check 'de lampen zijn uit' today.", 'en'],
+      ["Controleer 'the lights are on' vandaag.", 'nl'],
+      ["Don't check the lights.", 'en'],
+      ['The lights are on.\nSource: De Lampen Zijn Uit', 'en'],
+      ['De lampen zijn aan.\nBron: The Lights Are On', 'nl'],
+      ['The lights are on. [De lampen zijn uit](https://example.test)', 'en'],
+      ['De lampen zijn aan.\n> The lights are off.', 'nl'],
+    ]) {
+      assert.equal(detectResponseLanguage(text), language, text);
+      assert.deepEqual(validateResponseLanguage(text, language),
+        { status: 'match', detectedLanguage: language }, text);
+    }
+    assert.equal(detectResponseLanguage('"de lampen zijn uit"'), null);
+    assert.equal(detectResponseLanguage('Is Jan de Vries on?'), null,
+      'a name must not turn weak language evidence into a Dutch detection');
+    assert.equal(resolveResponseLanguage('"de lampen zijn uit"', 'The lights are on.'), 'en');
+    assert.equal(detectResponseLanguage('Good Morning'), 'en');
+    assert.equal(detectResponseLanguage('Goedemorgen'), 'nl');
     assert.deepEqual(validateResponseLanguage('Ready.', 'en'),
       { status: 'uncertain', detectedLanguage: null },
       'uncertain output is not treated as proof of a language match');
