@@ -1,8 +1,8 @@
 # Frost Reference Architecture
 
-Source: owner decision dated 23-12-2026. This is the binding Frost Option B
-architecture. It is a target and migration specification, not a claim that every
-capability is deployed. `AGENTS.md` and this document are the precedence sources.
+Source: the binding Frost Option B architecture and owner decisions 14-18. This
+is a target and migration specification, not a claim that every capability is
+deployed. `AGENTS.md` and this document are the precedence sources.
 Hostnames, addresses, accounts, credentials and private infrastructure values
 belong in private runtime configuration, never in shared documentation.
 
@@ -13,7 +13,8 @@ belong in private runtime configuration, never in shared documentation.
   calendar, mail, To Do and Keeper recall.
 - Supported reads use fixed app-code source requests (allowlisted Home Assistant
   state reads, the weather source and Graph reads). The model phrases the result
-  with zero tools. A recognized read miss fails closed in the turn language.
+  with zero tools. A recognized read miss fails closed in the turn language and
+  never falls through to a Frost session.
 - Everything else goes to one agent, `frost` (qwen3.8-27b, slot 0 live).
 - Talk binds to `frost`. `/api/ai/chat`, realtime and native ingress use the same
   router.
@@ -48,10 +49,19 @@ belong in private runtime configuration, never in shared documentation.
 
 - NEXUS owns messaging and calls as separate tools. Messaging covers WhatsApp
   and Signal; calls cover Twilio.
-- Outbound sends and calls require the owner's `ask_user` approval and a receipt
-  in the effects ledger. Uncertain effects remain `unknown`; they are not retried.
+- Outbound sends and calls require the authenticated owner's explicit `ask_user`
+  approval. The owner's tap creates a one-use receipt in the effects ledger,
+  bound to the exact action, target, authenticated account and session. Attempt
+  the effect once; report its result or `unknown`, never retry an uncertain
+  effect, and notify the owner.
 - Lasting and security actions require `ask_user` approval in the app.
-- Joris is the only reviewer of Keeper proposals; agents only propose.
+- ATHENA is single-household and single-tenant: every authenticated active
+  ATHENA account is an owner. Approval requires a valid authenticated session
+  with matching session and current credential state; no one principal is the
+  sole owner. Only owners review Keeper proposals; agents only propose.
+  Current implementation limitation: owner-tap receipts and reviews require an
+  admin-role account, so non-admin active accounts cannot yet exercise this
+  owner authority.
 - Model choice is per-session local/frontier. FORGE is always frontier and the
   graph worker is always local. There is no global switch or automatic fallback.
 - Skill Workshop uses a stock plugin with auto-learn enabled for reusable
@@ -62,8 +72,9 @@ belong in private runtime configuration, never in shared documentation.
 ## Execution and model lanes
 
 Frost uses the live 27B model on slot 0; local persona tasks, scheduled work and
-the graph worker use slot 1. FORGE and Code mode use frontier. Slot routing
-must be verified against the model server, not inferred from model names.
+the graph worker target slot 1. The retired 4B model is removed; there is no
+separate voice or background model lane. FORGE and Code mode use frontier. Slot
+routing must be verified against the model server, not inferred from model names.
 There is one background inference globally. Mid-run messages can steer the
 current turn. Acknowledgement is not completion; completion requires verified
 source evidence. Release one change at a time, check health, and roll back on
@@ -110,11 +121,15 @@ and report state back as data, not instructions. Widget actions cannot bypass
 approval for sends, payments or deletion. Wake and greeting are deterministic;
 the first real voice turn goes to the same router and tools as chat.
 
-The stock Skill Workshop learns reusable procedures, not personal facts.
-Auto-learning is enabled; reviews use the background lane, each change has an
-undo path, and unused skills are archived after 30 days. Tool Search uses
-English and stock per-agent permissions; direct access is retained for common
-tools.
+Skill Workshop is enabled with auto-learning and channel notices for reusable
+procedures, not personal facts. The target is to run reviews in the background
+lane, provide an undo path for changes and archive unused skills after 30 days.
+A 29-12-2026 read-only qualification observed no attributable review or new
+learned entry. The installed stock review inherits the source turn's model, and
+shared model names and slot occupancy do not establish which physical slot ran
+a review. Slot-1 review and the reason no entry appeared remain unverified; a
+no-change review can produce no notice or ledger entry. Tool Search uses English
+and stock per-agent permissions; direct access is retained for common tools.
 
 ## Workspace guidance
 
