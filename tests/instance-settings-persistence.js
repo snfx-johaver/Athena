@@ -112,6 +112,7 @@ async function main() {
   };
 
   await persistence.initialize({ legacyPresent: true, legacySettings });
+  assert.strictEqual(persistence.readSessionArchiveSetting(), null);
   const storedNormal = await repository.get('system', 'settings');
   const storedSecrets = await repository.get('secrets', 'integrations');
   assert.strictEqual(storedNormal.siteName, 'Legacy station');
@@ -137,6 +138,14 @@ async function main() {
   assert.strictEqual(runtime.frostWidgets.githubTokenEncrypted, existingWidgetCiphertext);
   runtime.siteName = 'mutated outside the store';
   assert.strictEqual(persistence.read().siteName, 'Legacy station');
+  assert.strictEqual(await persistence.writeSessionArchiveSetting(true, 'admin-test'), true);
+  assert.deepStrictEqual(await repository.get('system', 'sessionArchive'), { enabled: true });
+  assert.strictEqual(persistence.readSessionArchiveSetting(), true);
+  await persistence.write(persistence.read(), 'admin-test');
+  assert.strictEqual(persistence.readSessionArchiveSetting(), true,
+    'ordinary settings saves do not overwrite the separately stored archive opt-in');
+  await repository.set('system', 'sessionArchive', { enabled: false }, 'external-test');
+  assert.strictEqual(await persistence.refreshSessionArchiveSetting(), false);
 
   const updated = persistence.read();
   updated.integrations.localaiUrl = 'http://localhost:1234';

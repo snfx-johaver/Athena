@@ -703,6 +703,7 @@
     layout: 'content',
     integrations: 'connections',
     logs: 'operations',
+    'session-archive': 'operations',
     audit: 'operations',
     users: 'administration',
     identity: 'administration',
@@ -722,6 +723,7 @@
     widgets: 'Widgets',
     database: 'Database & Services',
     logs: 'Logs',
+    'session-archive': 'Session History',
     audit: 'Audit Trail',
     users: 'Users',
     identity: 'Identity',
@@ -774,6 +776,7 @@
         : '';
       window.history.replaceState(null, '', integrationGroup ? `#${panel}/${integrationGroup}` : `#${panel}`);
     }
+    if (panel === 'session-archive') void loadSessionArchiveEditor();
 
     closeMobileMenu();
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -6845,6 +6848,172 @@
       loadLogsVersionInfo();
       loadVoiceTextRetention();
     });
+  });
+
+  // ---- SESSION ARCHIVE PANEL ----
+  let sessionArchiveReviewId = '';
+  let sessionArchiveCurrentEnabled = null;
+  let sessionArchiveNative = null;
+
+  function clearSessionArchiveReview() {
+    sessionArchiveReviewId = '';
+    document.getElementById('session-archive-review').hidden = true;
+    document.getElementById('session-archive-confirm').checked = false;
+    document.getElementById('session-archive-apply').disabled = true;
+  }
+
+  function sessionArchiveDuration(milliseconds) {
+    if (!Number.isSafeInteger(milliseconds) || milliseconds <= 0) return 'Unavailable';
+    const day = 24 * 60 * 60 * 1000;
+    const hour = 60 * 60 * 1000;
+    const minute = 60 * 1000;
+    if (milliseconds % day === 0) return `${milliseconds / day} days`;
+    if (milliseconds % hour === 0) return `${milliseconds / hour} hours`;
+    if (milliseconds % minute === 0) return `${milliseconds / minute} minutes`;
+    return `${milliseconds} ms`;
+  }
+
+  function sessionArchiveCleanupDescription(native) {
+    if (!native?.cleanup) return 'Unavailable';
+    const cleanup = native.cleanup;
+    return `${cleanup.mode}; reset archive retention: ${cleanup.resetArchiveRetention}; archive dashboard after: ${cleanup.archiveDashboardAfter}`;
+  }
+
+  async function loadSessionArchiveEditor() {
+    const status = document.getElementById('session-archive-status');
+    const checkbox = document.getElementById('session-archive-enabled');
+    const reviewButton = document.getElementById('session-archive-review-btn');
+    const reloadButton = document.getElementById('session-archive-reload');
+    clearSessionArchiveReview();
+    reviewButton.disabled = true;
+    checkbox.disabled = true;
+    reloadButton.disabled = true;
+    status.textContent = 'Loading current archive settings…';
+    try {
+      const response = await fetch('/api/admin/session-archive', {
+        headers: headers(), cache: 'no-store',
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Session archive status is unavailable.');
+      sessionArchiveCurrentEnabled = data.enabled === true;
+      sessionArchiveNative = data.native || null;
+      checkbox.checked = sessionArchiveCurrentEnabled;
+      checkbox.disabled = false;
+      const source = data.source === 'admin' ? 'saved Admin choice'
+        : data.source === 'deployment' ? 'deployment default' : 'off by default';
+      status.textContent = `Current setting: ${sessionArchiveCurrentEnabled ? 'on' : 'off'} (${source}).`;
+
+      const nativeStatus = document.getElementById('session-archive-native-status');
+      if (sessionArchiveNative?.status === 'ready') {
+        nativeStatus.textContent = 'Policy valid; native cleanup safeguards are explicitly disabled.';
+      } else if (sessionArchiveNative?.status === 'unqualified') {
+        nativeStatus.textContent = sessionArchiveNative.reason === 'native_cleanup_not_explicitly_disabled'
+          ? 'Native cleanup is not explicitly disabled. ATHENA archiving cannot be enabled.'
+          : 'OpenClaw archive windows are invalid or incomplete. ATHENA archiving cannot be enabled.';
+      } else {
+        nativeStatus.textContent = 'OpenClaw policy is unavailable. ATHENA archiving cannot be enabled; disabling remains available.';
+      }
+
+      const policy = sessionArchiveNative?.policy;
+      document.getElementById('session-archive-subagent-window').textContent =
+        sessionArchiveDuration(policy?.completedTaskAfterMs);
+      document.getElementById('session-archive-conversation-window').textContent =
+        sessionArchiveDuration(policy?.conversationAfterMs);
+      document.getElementById('session-archive-retention-window').textContent =
+        sessionArchiveDuration(policy?.archivedRetentionMs);
+      document.getElementById('session-archive-cleanup-mode').textContent =
+        sessionArchiveCleanupDescription(sessionArchiveNative);
+      document.getElementById('session-archive-disk-cleanup').textContent =
+        sessionArchiveNative?.cleanup?.diskLimit || 'Unavailable';
+      document.getElementById('session-archive-storage-cleanup').textContent = sessionArchiveNative?.cleanup
+        ? `Cold storage: ${sessionArchiveNative.cleanup.coldStorage}; cron session retention: ${sessionArchiveNative.cleanup.cronSessionRetention}`
+        : 'Unavailable';
+      reviewButton.disabled = checkbox.checked === sessionArchiveCurrentEnabled
+        || (checkbox.checked && sessionArchiveNative?.safeForLocalSweep !== true);
+    } catch (error) {
+      status.textContent = error.message;
+      checkbox.disabled = true;
+      console.warn('[Session archive] Status load failed:', error.message);
+    } finally {
+      reloadButton.disabled = false;
+    }
+  }
+
+  document.getElementById('session-archive-enabled').addEventListener('change', () => {
+    clearSessionArchiveReview();
+    const checkbox = document.getElementById('session-archive-enabled');
+    document.getElementById('session-archive-review-btn').disabled =
+      checkbox.checked === sessionArchiveCurrentEnabled
+      || (checkbox.checked && sessionArchiveNative?.safeForLocalSweep !== true);
+  });
+  document.getElementById('session-archive-reload').addEventListener('click', loadSessionArchiveEditor);
+  document.getElementById('session-archive-review-btn').addEventListener('click', async () => {
+    const button = document.getElementById('session-archive-review-btn');
+    const status = document.getElementById('session-archive-status');
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/admin/session-archive/review', {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({ enabled: document.getElementById('session-archive-enabled').checked }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Review could not be created.');
+      if (typeof data.reviewId !== 'string' || typeof data.enabled !== 'boolean') {
+        throw new Error('Review response was incomplete. Reload status before continuing.');
+      }
+      sessionArchiveReviewId = data.reviewId;
+      const target = data.enabled ? 'enable' : 'disable';
+      const policy = data.native?.policy;
+      const windows = policy
+        ? `Current policy windows: sub-agents ${sessionArchiveDuration(policy.completedTaskAfterMs)}, conversations ${sessionArchiveDuration(policy.conversationAfterMs)}, archived retention ${sessionArchiveDuration(policy.archivedRetentionMs)}.`
+        : 'The OpenClaw policy is unavailable; this review only permits disabling ATHENA archiving.';
+      document.getElementById('session-archive-review-summary').textContent = data.enabled
+        ? `This will ${target} ATHENA's local sweep. It archives eligible ATHENA conversation and settled task rows only; it does not delete content or change native Gateway sessions or cleanup settings. ${windows}`
+        : `This will ${target} ATHENA's local sweep. Existing archived rows remain available; an in-flight sweep may finish. Native Gateway settings are unchanged.`;
+      document.getElementById('session-archive-review').hidden = false;
+      document.getElementById('session-archive-confirm').checked = false;
+      document.getElementById('session-archive-apply').disabled = true;
+      status.textContent = 'Review the exact change below. Nothing has been applied.';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  document.getElementById('session-archive-confirm').addEventListener('change', event => {
+    document.getElementById('session-archive-apply').disabled =
+      !event.target.checked || !sessionArchiveReviewId;
+  });
+  document.getElementById('session-archive-cancel').addEventListener('click', () => {
+    clearSessionArchiveReview();
+    document.getElementById('session-archive-status').textContent = 'Review canceled. No changes were made.';
+  });
+  document.getElementById('session-archive-apply').addEventListener('click', async () => {
+    const button = document.getElementById('session-archive-apply');
+    const status = document.getElementById('session-archive-status');
+    const reviewId = sessionArchiveReviewId;
+    button.disabled = true;
+    status.textContent = 'Applying the reviewed setting once…';
+    try {
+      const response = await fetch('/api/admin/session-archive/apply', {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({ reviewId, confirmed: document.getElementById('session-archive-confirm').checked }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.verified !== true) {
+        throw new Error(data.error || 'Apply outcome is unconfirmed. Reload status before reviewing again.');
+      }
+      clearSessionArchiveReview();
+      await loadSessionArchiveEditor();
+      status.textContent = `Saved and read back. ATHENA will observe this before its next scheduled sweep; archived content is retained.`;
+    } catch (error) {
+      clearSessionArchiveReview();
+      await loadSessionArchiveEditor();
+      status.textContent = `${error.message} Do not retry the old review; inspect the current status first.`;
+      console.warn('[Session archive] Apply was not confirmed:', error.message);
+    } finally {
+      button.disabled = true;
+    }
   });
 
   // ---- AUDIT TRAIL PANEL ----

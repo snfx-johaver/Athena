@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { createChatHistoryRepository } = require('../migrate/chatHistoryRepository');
-const { autoArchiveEnabled, sessionArchivePolicy } = require('../lib/sessionArchivePolicy');
+const { autoArchiveEnabled, nativeArchiveCleanupSafe, sessionArchivePolicy } = require('../lib/sessionArchivePolicy');
 const { createChatHistoryRouter } = require('../lib/chatHistoryRouter');
 const { createAgentRouter } = require('../lib/agentRouter');
 const {
@@ -1147,6 +1147,8 @@ async function testAutomaticArchive() {
   assert.equal(autoArchiveEnabled({}), false);
   assert.equal(autoArchiveEnabled({ ATHENA_SESSION_AUTO_ARCHIVE_ENABLED: 'false' }), false);
   assert.equal(autoArchiveEnabled({ ATHENA_SESSION_AUTO_ARCHIVE_ENABLED: 'true' }), true);
+  assert.equal(autoArchiveEnabled({ ATHENA_SESSION_AUTO_ARCHIVE_ENABLED: 'true' }, false), false);
+  assert.equal(autoArchiveEnabled({ ATHENA_SESSION_AUTO_ARCHIVE_ENABLED: 'false' }, true), true);
   const policy = sessionArchivePolicy({
     agents: { defaults: { subagents: { archiveAfterMinutes: 90 } } },
     session: { maintenance: { pruneAfter: '7d', coldStorage: { detachArchivedAfterDays: 30 } } },
@@ -1154,6 +1156,17 @@ async function testAutomaticArchive() {
   assert.equal(policy.completedTaskAfterMs, 90 * 60 * 1000);
   assert.equal(policy.conversationAfterMs, 7 * 24 * 60 * 60 * 1000);
   assert.equal(policy.archivedRetentionMs, 30 * 24 * 60 * 60 * 1000);
+  const safeNativeConfig = {
+    cron: { sessionRetention: false },
+    session: { maintenance: {
+      mode: 'warn', maxDiskBytes: false, resetArchiveRetention: false, archiveDashboardAfter: false,
+      pruneAfter: '7d', coldStorage: { enabled: false, detachArchivedAfterDays: 30 },
+    } },
+  };
+  assert.equal(nativeArchiveCleanupSafe(safeNativeConfig), true);
+  assert.equal(nativeArchiveCleanupSafe({ ...safeNativeConfig, session: {
+    maintenance: { ...safeNativeConfig.session.maintenance, mode: 'enforce' },
+  } }), false);
   assert.throws(() => sessionArchivePolicy({ session: { maintenance: { pruneAfter: false } } }),
     error => error.code === 'SESSION_ARCHIVE_POLICY_INVALID');
 

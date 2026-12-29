@@ -385,7 +385,8 @@ const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createNativeConversations } = require('./lib/nativeConversations');
 const { downloadReplyMedia } = require('./lib/nativeReplyMedia');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
-const { autoArchiveEnabled, sessionArchivePolicy } = require('./lib/sessionArchivePolicy');
+const { autoArchiveEnabled, nativeArchiveCleanupSafe, sessionArchivePolicy } = require('./lib/sessionArchivePolicy');
+const { createSessionArchiveAdmin } = require('./lib/sessionArchiveAdmin');
 const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
 const {
@@ -597,9 +598,16 @@ agentFabricService.setDispatcher(agentDispatcher);
 
 let sessionArchiveSweepRunning = false;
 async function archiveInactiveSessionState() {
+  if (sessionArchiveSweepRunning) return;
+  try {
+    if (!autoArchiveEnabled(process.env, instanceSettingsPersistence.readSessionArchiveSetting())) return;
+  } catch {
+    logger.warn('app', 'Automatic session archiving skipped', { code: 'SESSION_ARCHIVE_SETTING_UNAVAILABLE' });
+    return;
+  }
   const env = getGatewayEnv();
   if (env.OPENCLAW_GATEWAY_ENABLED === 'false' || !env.OPENCLAW_GATEWAY_URL
-      || process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'false' || sessionArchiveSweepRunning) return;
+      || process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'false') return;
   sessionArchiveSweepRunning = true;
   let gateway;
   try {
@@ -613,6 +621,10 @@ async function archiveInactiveSessionState() {
         code: 'SESSION_ARCHIVE_CONFIG_UNAVAILABLE',
       });
     }
+    if (!nativeArchiveCleanupSafe(snapshot.config)) {
+      logger.warn('app', 'Automatic session archiving skipped', { code: 'SESSION_ARCHIVE_NATIVE_POLICY_UNSAFE' });
+      return;
+    }
     const policy = sessionArchivePolicy(snapshot.config);
     const hiddenTasks = await agentFabricRepository.archiveCompletedTaskActivity(policy.completedTaskAfterMs);
     const archivedConversations = await createChatHistoryRepository(dal.getPool())
@@ -625,12 +637,81 @@ async function archiveInactiveSessionState() {
       code: error?.code === 'SESSION_ARCHIVE_POLICY_INVALID' ? error.code : 'SESSION_ARCHIVE_UNAVAILABLE',
     });
   } finally {
-    gateway?.stop();
-    sessionArchiveSweepRunning = false;
+    try { await gateway?.stop(); }
+    catch { logger.warn('app', 'Session archive Gateway connection did not close cleanly', { code: 'gateway_close_failed' }); }
+    finally { sessionArchiveSweepRunning = false; }
   }
 }
-if (autoArchiveEnabled(process.env)) {
-  setInterval(() => { archiveInactiveSessionState(); }, 5 * 60 * 1000).unref();
+setInterval(() => { void archiveInactiveSessionState(); }, 5 * 60 * 1000).unref();
+
+async function readSessionArchiveState() {
+  await instanceSettingsPersistence.refreshSessionArchiveSetting();
+  const storedSetting = instanceSettingsPersistence.readSessionArchiveSetting();
+  const enabled = autoArchiveEnabled(process.env, storedSetting);
+  const source = storedSetting !== null
+    ? 'admin'
+    : process.env.ATHENA_SESSION_AUTO_ARCHIVE_ENABLED === 'true' ? 'deployment' : 'default';
+  let gateway;
+  let native = { status: 'unavailable', reason: 'gateway_unavailable', safeForLocalSweep: false };
+  try {
+    gateway = await connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: ['operator.read'], requireExistingScopes: true,
+      clientDisplayName: 'Athena session archive status',
+    });
+    if (!gateway.methods.includes('config.get')) {
+      native = { status: 'unavailable', reason: 'config_read_unsupported', safeForLocalSweep: false };
+    } else {
+      const snapshot = await gateway.request('config.get', {});
+      if (snapshot?.valid !== true || !snapshot.config || typeof snapshot.config !== 'object'
+          || typeof snapshot.hash !== 'string' || !snapshot.hash) {
+        native = { status: 'unavailable', reason: 'config_read_invalid', safeForLocalSweep: false };
+      } else {
+        let policy = null;
+        try { policy = sessionArchivePolicy(snapshot.config); } catch { /* reported as an unqualified policy */ }
+        const maintenance = snapshot.config.session?.maintenance || {};
+        const coldStorage = maintenance.coldStorage || {};
+        const cleanup = {
+          mode: ['warn', 'enforce'].includes(maintenance.mode) ? maintenance.mode : 'unknown',
+          diskLimit: maintenance.maxDiskBytes === false ? 'disabled'
+            : Number.isSafeInteger(maintenance.maxDiskBytes) ? 'configured' : 'unknown',
+          resetArchiveRetention: maintenance.resetArchiveRetention === false ? 'disabled'
+            : maintenance.resetArchiveRetention === true ? 'enabled' : 'unknown',
+          archiveDashboardAfter: maintenance.archiveDashboardAfter === false ? 'disabled'
+            : maintenance.archiveDashboardAfter === true ? 'enabled' : 'unknown',
+          cronSessionRetention: snapshot.config.cron?.sessionRetention === false ? 'disabled'
+            : snapshot.config.cron?.sessionRetention === true ? 'enabled' : 'unknown',
+          coldStorage: coldStorage.enabled === false ? 'disabled'
+            : coldStorage.enabled === true ? 'enabled' : 'unknown',
+        };
+        const safeForLocalSweep = Boolean(policy) && nativeArchiveCleanupSafe(snapshot.config);
+        native = {
+          status: safeForLocalSweep ? 'ready' : 'unqualified',
+          reason: safeForLocalSweep ? null : policy ? 'native_cleanup_not_explicitly_disabled' : 'archive_policy_invalid',
+          revision: snapshot.hash,
+          safeForLocalSweep,
+          policy,
+          cleanup,
+        };
+      }
+    }
+  } catch (error) {
+    const reason = ['gateway_not_configured', 'gateway_scope_required', 'gateway_timeout']
+      .includes(error?.code) ? error.code : 'gateway_unavailable';
+    native = { status: 'unavailable', reason, safeForLocalSweep: false };
+    logger.warn('app', 'Session archive policy read failed', { code: reason });
+  } finally {
+    if (gateway) {
+      try { await gateway.stop(); }
+      catch { logger.warn('app', 'Session archive Gateway connection did not close cleanly', { code: 'gateway_close_failed' }); }
+    }
+  }
+  return {
+    enabled,
+    source,
+    native,
+    revision: JSON.stringify([storedSetting, enabled, native.revision || native.reason]),
+  };
 }
 
 const browserTaskExpiryTimer = setInterval(() => {
@@ -1717,6 +1798,61 @@ app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, use
 
 const moduleAdministrator = createAdministratorGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+});
+const sessionArchiveAdmin = createSessionArchiveAdmin({
+  readState: readSessionArchiveState,
+  writeEnabled: (enabled, actor) => instanceSettingsPersistence.writeSessionArchiveSetting(enabled, actor),
+});
+app.get('/api/admin/session-archive', requireAuth, moduleAdministrator, async (req, res) => {
+  try {
+    const state = await readSessionArchiveState();
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      enabled: state.enabled,
+      source: state.source,
+      native: state.native,
+    });
+  } catch (error) {
+    logger.warn('app', 'Session archive status unavailable', { code: error?.code || 'SESSION_ARCHIVE_STATUS_FAILED' }, req.ip);
+    res.status(503).json({ error: 'Session archive status is unavailable. No changes were made.' });
+  }
+});
+app.post('/api/admin/session-archive/review', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  const keys = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? Object.keys(req.body) : [];
+  if (keys.length !== 1 || keys[0] !== 'enabled') {
+    return res.status(400).json({ error: 'Review accepts only the enabled setting.' });
+  }
+  try {
+    const review = await sessionArchiveAdmin.review(req.body.enabled, req.session.username, req.sessionID);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(review);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message, code: error.code });
+    logger.warn('app', 'Session archive review failed', { code: error?.code || 'SESSION_ARCHIVE_REVIEW_FAILED' }, req.ip);
+    res.status(503).json({ error: 'Session archive review is unavailable. No changes were made.' });
+  }
+});
+app.post('/api/admin/session-archive/apply', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  const keys = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? Object.keys(req.body).sort() : [];
+  if (keys.length !== 2 || keys[0] !== 'confirmed' || keys[1] !== 'reviewId') {
+    return res.status(400).json({ error: 'Apply accepts only the current review and its confirmation.' });
+  }
+  try {
+    const result = await sessionArchiveAdmin.apply(
+      req.body.reviewId, req.body.confirmed, req.session.username, req.sessionID,
+    );
+    dal.audit.log(req.session.username, 'session_archive_setting_updated', {
+      enabled: result.enabled, verified: result.verified,
+    }, req.ip);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(result);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message, code: error.code });
+    logger.warn('app', 'Session archive apply failed', { code: error?.code || 'SESSION_ARCHIVE_APPLY_FAILED' }, req.ip);
+    res.status(503).json({ error: 'Session archive apply could not be confirmed. Reload status before reviewing again.' });
+  }
 });
 app.get('/api/admin/github', requireAuth, moduleAdministrator, async (req, res) => {
   try {

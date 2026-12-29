@@ -889,18 +889,23 @@ fallback-file logs omit transcript text. This policy does not erase existing
 Docker/Loki copies or govern native conversation and memory retention.
 
 Saved conversations are separate from those diagnostic excerpts. ATHENA's
-local automatic archive sweep is disabled by default; setting
-`ATHENA_SESSION_AUTO_ARCHIVE_ENABLED=true` opts in after the safety hold is
-resolved. The sweep marks inactive local conversations and settled task
-activity as archived using the stock OpenClaw sub-agent and session-maintenance windows; archived database
-records and transcripts remain intact. Native OpenClaw sessions remain owned
-and maintained by the Gateway. PR 8 reads the Gateway policy for ATHENA's local
-archive sweep, but does not enable or claim native automatic archiving. Stock
-OpenClaw 2026.12.5 age maintenance does not check dirty Code worktrees and may
-remove disposable automation rows; ATHENA's diff guard protects only
-app-triggered native archives and removals. Do not enable native age cleanup
-for this policy until a stock-supported safety mechanism is verified. The Admin
-editor for these settings is delivered by the separate PR 7 lane.
+local automatic archive sweep is disabled by default. The deployment flag
+`ATHENA_SESSION_AUTO_ARCHIVE_ENABLED=true` remains a fallback; the Admin
+Session History setting is a separate database-backed override and requires a
+one-use review followed by an explicit apply. Enabling is refused unless the
+Gateway policy is valid and native maintenance is explicitly in warning mode
+with age, disk, cold-storage and cron retention cleanup disabled. The sweep
+marks only eligible ATHENA conversations and settled task activity as archived
+using the stock OpenClaw policy windows; archived database records and
+transcripts remain intact. The Admin editor reads those windows but never
+writes Gateway configuration or enables native automatic cleanup. Native
+OpenClaw sessions remain owned and maintained by the Gateway. PR 8 reads the
+Gateway policy for ATHENA's local archive sweep, but does not enable or claim
+native automatic archiving. Stock OpenClaw 2026.12.5 age maintenance does not
+check dirty Code worktrees and may remove disposable automation rows; ATHENA's
+diff guard protects only app-triggered native archives and removals. Do not
+enable native age cleanup for this policy until a stock-supported safety
+mechanism is verified.
 
 For an instance choosing indefinite native chat history, use stock OpenClaw's
 private configuration: `session.maintenance.mode: "warn"`,
