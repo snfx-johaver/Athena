@@ -752,6 +752,9 @@ async function main() {
       delayReview = false; executionAvailable = true;
       ({ dialog } = await open()); find(dialog, inspect).fire('click'); await settle();
       assert.ok(find(dialog, apply));
+      const saveAfterReview = find(dialog, language === 'en' ? 'Save event' : 'Afspraak opslaan');
+      assert.ok(saveAfterReview);
+      assert.equal(saveAfterReview.disabled, false, 'saving is enabled only after a successful executable review');
       assert.match(dialog.textContent, language === 'en' ? /will apply this exact change/ : /deze exacte wijziging/);
       assert.equal(calls.some(call => /\/(?:decision|dispatch)$/.test(call.url)), false);
       widget.stop();

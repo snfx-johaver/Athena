@@ -526,6 +526,17 @@ export function createCalendarWidget(options = {}) {
         };
         start.type = end.type = allDay.checked ? 'date' : 'datetime-local';
         start.value = dateValue(existing?.start); end.value = dateValue(existing?.end);
+        if (allDay.checked && !existing) {
+          if (!start.value) {
+            const today = new Date();
+            start.value = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+          }
+          if (!end.value || end.value <= start.value) {
+            const next = new Date(`${start.value}T12:00:00Z`);
+            next.setUTCDate(next.getUTCDate() + 1);
+            end.value = next.toISOString().slice(0, 10);
+          }
+        }
       }
       populateDates(); allDay.addEventListener('change', populateDates);
       const location = field(copy.location, node('input'), form); location.maxLength = 2000; location.value = existing?.location || '';
@@ -538,6 +549,7 @@ export function createCalendarWidget(options = {}) {
       form.append(message);
       const reviewArea = node('section', 'frost-calendar-review');
       const reviewButton = node('button', '', copy.inspect); reviewButton.type = 'button';
+      let nativeApprove = null;
       if (options.surface !== 'page' && action !== 'delete') form.append(reviewButton, reviewArea);
       form.append(submit); panel.append(dialog);
       eventDialogs.add(dialog);
@@ -547,6 +559,15 @@ export function createCalendarWidget(options = {}) {
         const destination = calendars.find(entry => entry.entityId === choice.value);
         if (!destination?.accountId) throw new Error('Calendar selection unavailable');
         const instant = value => allDay.checked ? { date: value } : { dateTime: new Date(value).toISOString() };
+        if (action !== 'delete') {
+          if (!start.value || !end.value) throw new Error(copy.reviewFailed);
+          const startValue = start.value, endValue = end.value;
+          if (allDay.checked
+              ? Date.parse(`${endValue}T00:00:00Z`) <= Date.parse(`${startValue}T00:00:00Z`)
+              : new Date(endValue).getTime() <= new Date(startValue).getTime()) {
+            throw new Error(copy.reviewFailed);
+          }
+        }
         return { operation: action === 'edit' ? 'update' : action,
           accountId: destination.accountId, calendarId: destination.id,
           ...(existing ? { eventId: existing.id, revision: existing.revision } : {}),
@@ -558,6 +579,7 @@ export function createCalendarWidget(options = {}) {
         const invalidate = () => {
           if (dispatchAttempted) return;
           revision++; reviewArea.replaceChildren(); message.textContent = copy.held;
+          nativeApprove = null; submit.disabled = true; submit.textContent = action === 'delete' ? copy.delete : copy.save;
         };
         form.addEventListener('input', invalidate);
         form.addEventListener('change', invalidate);
@@ -628,6 +650,9 @@ export function createCalendarWidget(options = {}) {
             if (update) reviewArea.append(node('p', '', copy.updateEffects));
             if (!executable) return;
             const approve = node('button', '', copy.apply); approve.type = 'button';
+            nativeApprove = approve;
+            submit.disabled = false;
+            submit.textContent = copy.save;
             reviewArea.append(approve);
             approve.addEventListener('click', async () => {
               if (!current() || !dialog.open || pending || revision !== revisionAtStart) return;
@@ -671,7 +696,10 @@ export function createCalendarWidget(options = {}) {
       }
       form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (options.surface !== 'page') return;
+        if (options.surface !== 'page') {
+          if (nativeApprove && dialog.open) nativeApprove.click();
+          return;
+        }
         submit.disabled = true;
         try {
           const result = await request({ ...actionInput(), confirmed: true, actionId });
