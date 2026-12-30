@@ -463,7 +463,6 @@ async function checkWidgetCalendarHttpReceipt() {
     next();
   });
   app.use('/approval', requireAuth, csrf, createFrostWidgetCalendarApprovalRouter({ service, receipts, enabled: () => true, dispatchEnabled: () => dispatchEnabled,
-    ownerTestTarget: () => ({ accountId: 'account-one', calendarId: 'calendar-one', name: 'Haverkort - Family Calendar' }),
     onError: ({ reason }) => reasons.push(reason),
     readConversation: async (owner, id, options) => {
       assert.ok(['owner', 'second', 'microsoft@example.test'].includes(owner)); assert.deepEqual(options, { offset: 0 });
@@ -496,8 +495,9 @@ async function checkWidgetCalendarHttpReceipt() {
     assert.deepEqual(await (await post('/context', { conversationId })).json(),
       { conversationId, language: 'en', turnRef: argsHash({ id: ownerTurnId, content: ownerTurn }) });
     ownerTurnId = null;
-    assert.equal((await (await post('/context', { conversationId })).json()).turnRef, null);
-    assert.equal((await post('/review', input)).status, 409);
+    assert.equal((await (await post('/context', { conversationId })).json()).turnRef,
+      argsHash({ widget: 'calendar', conversationId }));
+    assert.equal((await post('/review', input)).status, 200);
     ownerTurnId = 'turn-one:user';
     const withoutConversation = { ...input };
     delete withoutConversation.conversationId;
@@ -536,14 +536,14 @@ async function checkWidgetCalendarHttpReceipt() {
     assert.equal((await post('/decision', { reviewId: unsupportedExecution.reviewId })).status, 409);
     reviewProvider = 'microsoft'; ownerTurn = '123'; previousTurn = null;
     const unknownExecution = await (await post('/review', input)).json();
-    assert.equal(unknownExecution.receiptExecutionAvailable, false, 'an unknown turn language is review-only');
+    assert.equal(unknownExecution.receiptExecutionAvailable, true, 'unknown turn language uses the browser language');
     reviewProvider = 'google'; dispatchEnabled = false;
     ownerTurn = '123'; previousTurn = 'Is het licht aan in mijn kantoor?';
     const fallback = await (await post('/review', input)).json();
     assert.equal(fallback.language, 'nl');
     previousTurn = null;
     const unknown = await (await post('/review', input)).json();
-    assert.equal(unknown.language, null);
+    assert.equal(unknown.language, 'en');
     ownerTurn = 'Are the lights on in my office?';
     for (const candidate of [
       { conversationId, operation: 'create', accountId: input.accountId, calendarId: input.calendarId, event },
@@ -747,8 +747,7 @@ async function checkWidgetCalendarDispatch() {
     return { id, messages: [{ role: 'user', id: 'fixture-turn:user', content: ownerTurn }] };
   };
   app.use('/approval', requireAuth, csrf, createFrostWidgetCalendarApprovalRouter({ service, receipts, enabled: () => enabled,
-    dispatchEnabled: () => dispatchEnabled, readConversation,
-    ownerTestTarget: () => ({ accountId: 'personal', calendarId: 'calendar-one', name: 'Haverkort - Family Calendar' }) }));
+    dispatchEnabled: () => dispatchEnabled, readConversation }));
   app.use('/held', requireAuth, csrf, createFrostWidgetCalendarApprovalRouter({
     service, receipts, enabled: () => enabled, readConversation,
   }));
@@ -891,15 +890,16 @@ async function checkCalendarWidgetReview() {
   const principal = 'admin:00000000-0000-4000-8000-000000000101';
   const session = { authenticated: true, userId: principal, username: 'owner', credentialVersion: 3,
     createdAt: Date.now(), csrfToken: 'fixture-csrf' };
-  let ownerTurn = 'Please create an event', ownerTurnId = 'turn-one', conversationGeneration = 1;
+  let ownerTurn = null, ownerTurnId = null, conversationGeneration = 1;
   await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", ['widget-session', session]);
+  await db.query("INSERT INTO user_sessions VALUES ($1,$2,clock_timestamp() + interval '1 hour')", ['other-widget-session', session]);
   const query = (...args) => db.query(...args);
   const pool = { query, connect: async () => ({ query, release() {} }) };
   const conversation = '00000000-0000-4000-8000-000000000102';
   const entity = calendarEntityId('calendar-one', 'microsoft', 'personal');
   const accounts = { list: async () => [{ id: 'personal', provider: 'microsoft', capabilities: ['calendar'] }],
     withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'microsoft', accessToken: 'fixture' }) };
-  let writes = 0, savedEvent = null;
+  let writes = 0, savedEvent = null, crossSessionStatus = null;
   const approvalResponses = [];
   const service = createCommunicationCalendarService({ accounts,
     effects: createFrostEffectsStore(() => pool),
@@ -922,14 +922,14 @@ async function checkCalendarWidgetReview() {
     },
   });
   const app = express(); app.use(express.json());
-  app.use((req, _res, next) => { req.sessionID = 'widget-session'; req.session = session; next(); });
+  app.use((req, _res, next) => { req.sessionID = req.get('x-session') || 'widget-session'; req.session = session; next(); });
   app.use('/approval', requireAuth, csrf, createAdministratorGuard({
     getPool: () => pool,
   }), createFrostWidgetCalendarApprovalRouter({
     service, receipts: createFrostWidgetReceipts({ getPool: () => pool }),
     enabled: () => true, dispatchEnabled: () => true,
-    ownerTestTarget: () => ({ accountId: 'personal', calendarId: 'calendar-one', name: 'Haverkort - Family Calendar' }),
-    readConversation: async (owner, id) => ({ id, messages: [{ role: 'user', id: ownerTurnId, content: ownerTurn }] }),
+    readConversation: async (owner, id) => ({ id, messages: ownerTurn === null
+      ? [] : [{ role: 'user', id: ownerTurnId, content: ownerTurn }] }),
   }));
   const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
   try {
@@ -959,10 +959,17 @@ async function checkCalendarWidgetReview() {
         return { ok: true, json: async () => service.execute(JSON.parse(init.body)) };
       }
       assert.ok(url.startsWith('/api/frost/calendar/approval/'));
+      if (url.endsWith('/dispatch') && crossSessionStatus === null) {
+        const other = await fetch(`http://127.0.0.1:${server.address().port}/approval/dispatch`,
+          { ...init, headers: { ...init.headers, 'x-csrf-token': 'fixture-csrf', 'x-session': 'other-widget-session' } });
+        crossSessionStatus = other.status;
+        assert.equal(writes, 0, 'another session must not consume the receipt or invoke the provider');
+      }
       const response = await fetch(`http://127.0.0.1:${server.address().port}/approval/` + url.split('/').at(-1),
         { ...init, headers: { ...init.headers, 'x-csrf-token': 'fixture-csrf' } });
       if (url.endsWith('/decision') || url.endsWith('/dispatch')) {
-        approvalResponses.push({ route: url.split('/').at(-1), status: response.status, body: await response.clone().json() });
+        approvalResponses.push({ route: url.split('/').at(-1), status: response.status, body: await response.clone().json(),
+          request: JSON.parse(init.body) });
       }
       return response;
     };
@@ -987,13 +994,33 @@ async function checkCalendarWidgetReview() {
       await waitFor(() => Boolean(find(dialog, approveLabel)));
       return dialog;
     }
-    const dialog = await openAndReview('FROST TEST - delete me',
+    const dialog = await openAndReview('Ordinary appointment',
       'Review Microsoft change', 'Confirm and apply change');
-    find(dialog, 'Confirm and apply change').fire('click');
+    const form = dialog.querySelector('form'), save = find(dialog, 'Save event');
+    assert.equal(save.disabled, false);
+    dialog.querySelectorAll('input')[0].value = 'Edited appointment';
+    form.fire('input');
+    assert.equal(save.disabled, true);
+    form.fire('submit');
+    await settle();
+    assert.equal(approvalResponses.length, 0, 'a changed review cannot issue a receipt');
+    find(dialog, 'Review Microsoft change').fire('click');
+    await waitFor(() => !save.disabled);
+    form.fire('submit');
     await waitFor(() => dialog.textContent.includes('The calendar change was confirmed.'));
+    assert.equal(crossSessionStatus, 409);
+    assert.deepEqual(approvalResponses.map(row => [row.route, row.status]), [['decision', 200], ['dispatch', 200]]);
+    const dispatch = approvalResponses.find(row => row.route === 'dispatch').request;
+    const replay = headers => fetch(`http://127.0.0.1:${server.address().port}/approval/dispatch`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': 'fixture-csrf', ...headers },
+      body: JSON.stringify(dispatch),
+    });
+    assert.notEqual((await replay({ 'x-session': 'other-widget-session' })).status, 200);
+    assert.notEqual((await replay({})).status, 200);
+    assert.equal(writes, 1, 'a receipt cannot be replayed or used by another session');
     dialog.close();
     ownerTurn = 'Maak een afspraak aan'; ownerTurnId = 'turn-two'; conversationGeneration++;
-    const dutchDialog = await openAndReview('FROST TEST - delete me',
+    const dutchDialog = await openAndReview('Gewone afspraak',
       'Microsoft-wijziging bekijken', 'Wijziging bevestigen en uitvoeren');
     find(dutchDialog, 'Wijziging bevestigen en uitvoeren').fire('click');
     await waitFor(() => dutchDialog.textContent.includes('De agendawijziging is bevestigd.'));

@@ -139,11 +139,13 @@ The Calendar review and decision endpoint requires the authenticated owner,
 administrator and CSRF controls. It reads the selected account and writable
 calendar, rechecks the exact event and provider revision where applicable, and
 reads the authenticated owner's selected native conversation history. The
-receipt binds that conversation ID, the server-resolved turn language
-(`en`, `nl` or `null`), and a hash of the latest owner turn's server-provided
-ID and text, plus a hash of the calendar and event review source. A missing turn
-ID, unavailable history, changed conversation, turn, language or review source
-fails closed when the review is rechecked at decision. That check does not
+receipt binds that conversation ID, the server-resolved language, and a hash
+of the latest owner turn's server-provided ID and text, or a calendar-specific
+conversation hash when no usable turn ID exists, plus a hash of the calendar
+and event review source. No chat message is required. When no turn language is
+known, the browser's preferred English or Dutch language is used. Unavailable
+history, changed conversation, turn, language or review source fails closed
+when the review is rechecked at decision. That check does not
 atomically prevent a new turn after the check.
 Ownership of a client-selected conversation does not independently prove it is
 the active browser conversation. The Frost editor compares the local browser
@@ -151,20 +153,13 @@ conversation generation when opening and closes on conversation changes;
 this is not server-attested active context and does not detect every new turn.
 
 The Frost Calendar editor localizes its owner-review flow from authenticated
-owner history and requires a known turn language and stable turn ID. Ordinary
-save and delete submissions remain disabled. An executable review requires the
-privately configured account and calendar IDs, the exact calendar name
-`Haverkort - Family Calendar`, the test event title `FROST TEST - delete me`,
-and Microsoft create or a nonrecurring single-instance update with no
-attendees. Create payloads cannot contain attendee or recurrence fields;
+owner history or browser language. An executable review supports Microsoft
+create or a nonrecurring single-instance update with no attendees in any
+writable connected calendar. Create payloads cannot contain attendee or recurrence fields;
 updates require a complete provider review with an empty attendee list and no
 recurrence. The exact Graph write plan must also omit those fields. Ineligible
 reviews offer no approval control and the decision endpoint refuses to issue a
-receipt. The private target IDs are supplied by
-`FROST_OWNER_TEST_CALENDAR_ACCOUNT_ID` and `FROST_OWNER_TEST_CALENDAR_ID`; no
-instance values belong in source or logs. Production dispatch is enabled only
-for this exact target and event subset, and fails closed if the target IDs are
-missing or do not resolve to the required calendar. An owner tap issues a
+receipt. Save becomes available only after an executable review, and an owner tap issues a
 one-use receipt for the exact action and conversation; uncertain outcomes are
 not retried automatically.
 The ordinary event projection can omit attendees beyond its limit or without an
@@ -175,7 +170,7 @@ attendees, incomplete recurrence data and series-wide changes are rejected.
 Microsoft create and update reviews include the exact planned Graph method,
 path and body. Existing-event review requires a single-instance event with a
 verified organizer, no attachments and no online meeting; the executable test
-subset additionally requires an explicitly empty attendee list and no
+flow additionally requires an explicitly empty attendee list and no
 recurrence. Microsoft delete and Apple event changes remain blocked. Graph
 update replaces the body and locations. See
 [Microsoft's update contract](https://learn.microsoft.com/en-us/graph/api/event-update?view=graph-rest-1.0).
