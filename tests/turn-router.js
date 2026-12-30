@@ -157,7 +157,10 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
       assert.equal(init.method, 'GET');
       assert.equal(init.redirect, 'error');
       let payload;
-      if (url.pathname === '/api/states/light.office') payload = { entity_id: 'light.office', state: 'on', attributes: {} };
+      if (url.pathname === '/api/states') payload = [
+        { entity_id: 'light.office', state: 'on', attributes: { friendly_name: 'Office' } },
+      ];
+      else if (url.pathname === '/api/states/light.office') payload = { entity_id: 'light.office', state: 'on', attributes: {} };
       else if (url.pathname.endsWith('/mailFolders/inbox/messages')) payload = { value: [{ id: '1' }] };
       else if (url.pathname.endsWith('/calendars')) payload = { value: [{ id: 'calendar1' }, { id: 'calendar2' }] };
       else if (url.pathname.endsWith('/calendars/calendar1/calendarView')
@@ -328,6 +331,10 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     fetchImpl: async (target, init) => {
       const url = new URL(target);
       lightReads.push({ path: url.pathname, method: init.method });
+      if (url.pathname === '/api/states') return new Response(JSON.stringify([
+        { entity_id: 'light.office_desk', attributes: { friendly_name: 'Desk lamp' } },
+        { entity_id: 'light.office_ceiling', attributes: { friendly_name: 'Ceiling lamp' } },
+      ]), { status: 200 });
       const entity = url.pathname.endsWith('light.office_desk') ? 'light.office_desk' : 'light.office_ceiling';
       return new Response(JSON.stringify({ entity_id: entity, state: entity === 'light.office_desk' ? 'on' : 'off',
         attributes: {} }), { status: 200 });
@@ -337,6 +344,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     'Zijn de lampen aan in mijn kantoor?', { language: 'nl' });
   assert.equal(multipleLights.text, 'Lampen in kantoor: Desk lamp staat aan; Ceiling lamp staat uit.');
   assert.deepEqual(lightReads, [
+    { path: '/api/states', method: 'GET' },
     { path: '/api/states/light.office_desk', method: 'GET' },
     { path: '/api/states/light.office_ceiling', method: 'GET' },
   ]);
@@ -352,7 +360,11 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
       } }),
     phrase: async value => value,
     fetchImpl: async (target, init) => {
-      const entity = new URL(target).pathname.slice('/api/states/'.length);
+      const path = new URL(target).pathname;
+      if (path === '/api/states') return new Response(JSON.stringify(officeLightIds.map(entity => ({
+        entity_id: entity, attributes: { friendly_name: entity.replace(/[_.]/g, ' ') },
+      }))), { status: 200 });
+      const entity = path.slice('/api/states/'.length);
       countReads.push({ entity, method: init.method });
       return new Response(JSON.stringify({ entity_id: entity, state: officeLightStates.get(entity), attributes: {} }), { status: 200 });
     },
@@ -398,7 +410,11 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
       } }),
     phrase: async value => value,
     fetchImpl: async (target, init) => {
-      const entity = new URL(target).pathname.slice('/api/states/'.length);
+      const path = new URL(target).pathname;
+      if (path === '/api/states') return new Response(JSON.stringify(aggregateLightIds.map(entity => ({
+        entity_id: entity, attributes: { friendly_name: entity.replace(/[_.]/g, ' ') },
+      }))), { status: 200 });
+      const entity = path.slice('/api/states/'.length);
       aggregateReads.push({ entity, method: init.method });
       return new Response(JSON.stringify({
         entity_id: entity,
@@ -490,8 +506,9 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     logger: { warn(category, message, metadata) {
       inferenceFailureLogs.push({ category, message, metadata });
     } },
-    fetchImpl: async () => new Response(JSON.stringify({ entity_id: 'light.office',
-      state: 'on', attributes: {} }), { status: 200 }),
+    fetchImpl: async target => new Response(JSON.stringify(new URL(target).pathname === '/api/states'
+      ? [{ entity_id: 'light.office', attributes: { friendly_name: 'Office' } }]
+      : { entity_id: 'light.office', state: 'on', attributes: {} }), { status: 200 }),
   });
   assert.equal((await failedInferenceRead(classifyTurn('Are the lights on in my office?'),
     'Are the lights on in my office?', { language: 'en' })).text, 'Office is on.');
