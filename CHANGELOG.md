@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.1](https://github.com/snfx-johaver/Athena/compare/v5.149.0...v5.149.1) (2026-12-30)
+
+
+### Fixed
+
+* **calendar:** enable reviewed ordinary events without chat ([#1024](https://github.com/snfx-johaver/Athena/issues/1024)) ([655095f](https://github.com/snfx-johaver/Athena/commit/655095fcc24b0957fd6875ff458824e226a4ab57))
+
 ## [5.149.0](https://github.com/snfx-johaver/Athena/compare/v5.148.9...v5.149.0) (2026-12-29)
 
 
