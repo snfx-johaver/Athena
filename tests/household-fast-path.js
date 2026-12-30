@@ -150,6 +150,9 @@ function fake(entities, states = {}) {
       logger: { warn() {} },
       fetchImpl: async (url, options) => {
         requests.push({ url: String(url), method: options.method });
+        if (/\/api\/states$/.test(String(url))) return new Response(JSON.stringify([
+          { entity_id: 'light.office', state: 'on', attributes: { friendly_name: 'Office Light' } },
+        ]), { status: 200 });
         return new Response(JSON.stringify({ entity_id: 'light.office', state: 'on' }), { status: 200 });
       },
     });
@@ -161,8 +164,9 @@ function fake(entities, states = {}) {
     assert.equal(hit.text, 'Office Light is on.');
     assert.equal(hit.answerSource, 'household-fast-path');
     assert.equal(hit.nativeSubmission.state, 'not_submitted');
-    assert.deepEqual(requests.map(request => request.method), ['GET']);
-    assert.match(requests[0].url, /\/api\/states\/light\.office$/);
+    assert.deepEqual(requests.map(request => request.method), ['GET', 'GET']);
+    assert.match(requests[0].url, /\/api\/states$/);
+    assert.match(requests[1].url, /\/api\/states\/light\.office$/);
     assert.equal(modelCalls, 0);
 
     const livingRoomRequests = [];
@@ -195,6 +199,60 @@ function fake(entities, states = {}) {
     assert.equal(livingHit.answerSource, 'household-fast-path');
     assert.match(livingRoomRequests[0].url, /\/api\/states$/);
     assert.match(livingRoomRequests[1].url, /\/api\/states\/light\.living_room_main$/);
+    assert.equal(modelCalls, 0);
+
+    const partialMappingRequests = [];
+    const partialMappingStates = [
+      { entity_id: 'light.living_room_main', state: 'on', attributes: { friendly_name: 'Living Room Main' } },
+      { entity_id: 'light.living_room_reading', state: 'off', attributes: { friendly_name: 'Reading Lamp', area_id: 'living_room' } },
+      { entity_id: 'light.office', state: 'off', attributes: { friendly_name: 'Office Light' } },
+    ];
+    const partialMapping = createFrostReadOnly({
+      homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+        mapping: { badges: [{ entity: 'light.living_room_main', name: 'Main Light' }] } }),
+      phrase: async value => value,
+      logger: { warn() {} },
+      fetchImpl: async (url, options) => {
+        partialMappingRequests.push({ url: String(url), method: options.method });
+        if (/\/api\/states$/.test(String(url))) return new Response(JSON.stringify(partialMappingStates), { status: 200 });
+        const entityId = decodeURIComponent(new URL(url).pathname.slice('/api/states/'.length));
+        const state = partialMappingStates.find(item => item.entity_id === entityId);
+        return new Response(JSON.stringify(state), { status: 200 });
+      },
+    });
+    const partialHit = await createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: partialMapping,
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
+    }).startNativeTurn({ ...task, objective: 'Are the living room lights on?' });
+    assert.match(partialHit.text, /Main Light is on/);
+    assert.match(partialHit.text, /Reading Lamp is off/);
+    assert.equal(partialMappingRequests.filter(request => /\/api\/states$/.test(request.url)).length, 1);
+    assert.equal(partialMappingRequests.filter(request => /\/api\/states\/light\./.test(request.url)).length, 2);
+    assert.equal(modelCalls, 0);
+
+    const overflowRequests = [];
+    const overflow = createFrostReadOnly({
+      homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+        mapping: { badges: [{ entity: 'light.living_room_0', name: 'Living Room 0' }] } }),
+      phrase: async value => value,
+      logger: { warn() {} },
+      fetchImpl: async (url, options) => {
+        overflowRequests.push({ url: String(url), method: options.method });
+        return new Response(JSON.stringify(Array.from({ length: 101 }, (_, index) => ({
+          entity_id: `light.living_room_${index}`,
+          state: 'on',
+          attributes: { friendly_name: `Living Room ${index}` },
+        }))), { status: 200 });
+      },
+    });
+    const overflowHit = await createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      readOnlyFastPath: overflow,
+      runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
+    }).startNativeTurn({ ...task, objective: 'Are the living room lights on?' });
+    assert.match(overflowHit.text, /read stage is unavailable/);
+    assert.deepEqual(overflowRequests.map(request => request.url), ['https://home.example.test/api/states']);
     assert.equal(modelCalls, 0);
 
     const missing = await createOpenClawRuntimeAdapter({
