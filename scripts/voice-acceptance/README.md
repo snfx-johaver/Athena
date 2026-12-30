@@ -74,8 +74,10 @@ empty text; `observedNonemptyTranscriptCount` counts only nonblank transcripts.
 `transcriptEvidenceStatus` is `missing`, `unique`, or `ambiguous` according to
 the nonempty count; `incomplete` marks interrupted or recorded failed evidence
 collection, and typed turns use `not_applicable`. These are observations, not
-proof that all completions were captured or that a unique transcript matches a
-task. Source or frame parsing can prevent observation without a recorded
+proof that all completions were captured. Voice attribution also requires the
+unique nonempty batch transcription request's turn ID to match the task's turn
+ID; a realtime completion without that binding remains uncorrelated. Source or
+frame parsing can prevent observation without a recorded
 failure, and no status identifies why voice input was missed.
 Attribution is checked again after browser-context cleanup; an ambiguous or
 changed transcript or task leaves route, terminal, answer text and correlated
@@ -109,3 +111,9 @@ fallback are not verified. The runner
 always exits nonzero, even after producing a report. A timeout or missing
 telemetry is not a pass. Capturing the full requested measurements requires
 additional reliable runtime evidence and real end-to-end validation.
+
+On Windows, `node tests/voice-acceptance-browser.cjs --windows-offline-stt`
+also synthesizes speech locally and transcribes the browser-recorded WAV with
+Windows dictation. The fixture blocks non-local browser traffic and uses
+synthetic task and transcription endpoints. It does not exercise Athena's
+server transcription route, its configured speech provider, or deployment.
