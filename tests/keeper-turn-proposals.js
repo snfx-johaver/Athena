@@ -158,7 +158,9 @@ async function main() {
     };
     const username = 'owner-fixture';
     const actor = await reviewer(user, username, 'owner-session');
-    const second = await reviewer(randomUUID(), 'second-fixture', 'second-session');
+    const secondId = randomUUID();
+    const second = await reviewer(secondId, 'second-fixture', 'second-session');
+    await db.query("UPDATE admin_users SET role='user' WHERE id=$1", [secondId]);
     const proposals = createKeeperTurnProposals({ pool });
     const identity = { agentId: 'frost', sessionKey: 'agent:frost:fixture', runId: randomUUID() };
     const payload = { claim: 'The fixture project prefers blue.', confidence: 0.8 };
@@ -205,10 +207,12 @@ async function main() {
     await assert.rejects(proposals.listPending('private', actor), { status: 403 });
     await db.query('UPDATE admin_users SET credential_version=1 WHERE id=$1', [user]);
     assert.equal((await proposals.listPending('private', actor)).length, 1);
-    const approval = await proposals.review('private', actor, receipt.id, 'approved', 'The fixture project prefers green.');
+    const approval = await proposals.review('private', second, receipt.id, 'approved', 'The fixture project prefers green.');
     assert.equal(approval.observation_id, receipt.id);
     assert.deepEqual(await proposals.review('private', actor, receipt.id, 'approved', 'The fixture project prefers green.'), approval);
     await assert.rejects(proposals.review('private', actor, receipt.id, 'rejected'), { status: 409 });
+    assert.equal((await db.query('SELECT reviewed_by FROM keeper.turn_proposals WHERE id=$1', [receipt.id])).rows[0].reviewed_by,
+      second.userId);
     const fact = (await db.query('SELECT * FROM keeper.revisions WHERE observation_id=$1', [receipt.id])).rows[0];
     assert.equal(fact.value, 'The fixture project prefers green.');
     assert.equal(fact.source_system, 'owner-approved');
