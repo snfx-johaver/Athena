@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { PGlite } = require('@electric-sql/pglite');
-const { ownerTestCalendarEligible } = require('../lib/frostWidgetCalendarApproval');
+const { calendarEligible } = require('../lib/frostWidgetCalendarApproval');
 const { createFrostWidgetReceipts } = require('../lib/frostWidgetReceipts');
 const { createFrostEffectsStore } = require('../lib/frostEffects');
 
@@ -13,7 +13,7 @@ async function main() {
   const target = { accountId: 'account', calendarId: 'calendar', name: 'Haverkort - Family Calendar' };
   const calendar = { id: target.calendarId, name: target.name };
   const input = { accountId: target.accountId, calendarId: target.calendarId, operation: 'create',
-    event: { summary: 'FROST TEST - delete me' } };
+    event: { summary: 'Ordinary event' } };
   const writePlan = (operation, action) => ({ origin: 'https://graph.microsoft.com',
     method: operation === 'create' ? 'POST' : 'PATCH',
     path: `/v1.0/me/calendars/${encodeURIComponent(action.calendarId)}/events`
@@ -21,22 +21,16 @@ async function main() {
     headers: operation === 'update' ? { 'If-Match': action.revision } : {},
     body: { subject: action.event.summary, body: {}, location: {}, isAllDay: false, start: {}, end: {} } });
   const create = { format: 'microsoft-create-v1', mutationScope: 'event', write: writePlan('create', input) };
-  assert.equal(ownerTestCalendarEligible(input, 'microsoft', calendar, create, target), true);
-  for (const [candidate, provider, displayed, source, configured] of [
-    [input, 'microsoft', calendar, create, null],
+  assert.equal(calendarEligible(input, 'microsoft', calendar, create), true);
+  for (const [candidate, provider, displayed, source] of [
     [input, 'google', calendar, create, target],
-    [{ ...input, accountId: 'other' }, 'microsoft', calendar, create, target],
     [{ ...input, calendarId: 'other' }, 'microsoft', calendar, create, target],
-    [input, 'microsoft', { ...calendar, name: 'Other' }, create, target],
-    [input, 'microsoft', calendar, create, { ...target, name: 'Other' }],
     [{ ...input, operation: 'delete' }, 'microsoft', calendar, create, target],
     [{ ...input, event: { summary: 'Other' } }, 'microsoft', calendar, create, target],
     [input, 'microsoft', calendar, { format: 'other' }, target],
-    [{ ...input, event: { ...input.event, attendees: [] } }, 'microsoft', calendar, create, target],
-    [{ ...input, event: { ...input.event, recurrence: null } }, 'microsoft', calendar, create, target],
     [input, 'microsoft', calendar, { ...create, write: { ...create.write,
       body: { ...create.write.body, recurrence: null } } }, target],
-  ]) assert.equal(ownerTestCalendarEligible(candidate, provider, displayed, source, configured), false);
+  ]) assert.equal(calendarEligible(candidate, provider, displayed, source), false);
   const update = { ...input, operation: 'update', eventId: 'event', revision: '"one"' };
   const raw = { id: 'event', subject: input.event.summary, type: 'singleInstance', recurrence: null,
     etag: '"one"', seriesMasterId: null, isOrganizer: true, hideAttendees: false,
@@ -44,15 +38,15 @@ async function main() {
     organizer: { emailAddress: { address: 'owner@example.invalid' } }, attendees: [] };
   const source = { format: 'microsoft-event-v1', mutationScope: 'event', event: raw,
     write: writePlan('update', update) };
-  assert.equal(ownerTestCalendarEligible(update, 'microsoft', calendar, source, target), true);
+  assert.equal(calendarEligible(update, 'microsoft', calendar, source), true);
   for (const changed of [
-    { id: 'other' }, { subject: 'Other' }, { etag: '"other"' }, { type: 'occurrence' }, { recurrence: {} },
+    { id: 'other' }, { etag: '"other"' }, { type: 'occurrence' }, { recurrence: {} },
     { recurrence: undefined }, { seriesMasterId: 'series' }, { hideAttendees: true },
     { isOrganizer: false }, { isOnlineMeeting: true }, { hasAttachments: true }, { locations: null },
     { organizer: null }, { attendees: [{}] }, { attendees: undefined },
   ]) {
-    assert.equal(ownerTestCalendarEligible(update, 'microsoft', calendar,
-      { ...source, event: { ...raw, ...changed } }, target), false);
+    assert.equal(calendarEligible(update, 'microsoft', calendar,
+      { ...source, event: { ...raw, ...changed } }), false);
   }
 
   const db = new PGlite();

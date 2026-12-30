@@ -10,9 +10,9 @@ const editorCopy = {
     unavailable: 'The selected event could not be loaded. Refresh before editing.',
     readonly: 'This event is read-only. Its provider does not allow a verified change.',
     failed: 'The calendar editor could not be loaded.',
-    conversationMissing: 'Open a Frost conversation and send a message before adding an event.',
-    turnMissing: 'Send a message in this Frost conversation before adding an event.',
-    languageMissing: 'Send a clear message in English or Dutch in this Frost conversation, then try again.',
+    conversationMissing: 'The Frost conversation could not be opened. Refresh and try again.',
+    turnMissing: 'Calendar approval context is unavailable. Refresh and try again.',
+    languageMissing: 'Calendar approval language is unavailable. Refresh and try again.',
     contextDenied: 'Calendar approval is not available for this session. Refresh, check owner access, and try again.',
     contextUnavailable: 'Calendar approval context is unavailable. Refresh and try again; if it persists, check calendar approval settings.',
     contextInvalid: 'Calendar approval context could not be verified. Refresh and try again.',
@@ -21,7 +21,7 @@ const editorCopy = {
     close: 'Close event editor', calendar: 'Calendar', title: 'Title', allDay: 'All day',
     start: 'Start', end: 'End (exclusive for all-day events)', location: 'Location', notes: 'Notes',
     review: 'Review the account, calendar and exact event details before applying this change.',
-    held: 'Calendar changes require review and are limited to the configured owner test.',
+    held: 'Calendar changes require review before they can be applied.',
     delete: 'Confirm deletion', save: 'Save event',
     inspect: 'Review Microsoft change', inspectTitle: 'Review this exact change',
     unsupported: 'Only Microsoft event creation and eligible single-event updates can be reviewed here.',
@@ -47,9 +47,9 @@ const editorCopy = {
     unavailable: 'De geselecteerde afspraak kon niet worden geladen. Vernieuw voordat je deze bewerkt.',
     readonly: 'Deze afspraak is alleen-lezen. De aanbieder staat geen gecontroleerde wijziging toe.',
     failed: 'De agenda-editor kon niet worden geladen.',
-    conversationMissing: 'Open een Frost-gesprek en stuur een bericht voordat je een afspraak toevoegt.',
-    turnMissing: 'Stuur een bericht in dit Frost-gesprek voordat je een afspraak toevoegt.',
-    languageMissing: 'Stuur een duidelijk bericht in het Nederlands of Engels in dit Frost-gesprek en probeer opnieuw.',
+    conversationMissing: 'Het Frost-gesprek kon niet worden geopend. Vernieuw en probeer opnieuw.',
+    turnMissing: 'De context voor agendagoedkeuring is niet beschikbaar. Vernieuw en probeer opnieuw.',
+    languageMissing: 'De taal voor agendagoedkeuring is niet beschikbaar. Vernieuw en probeer opnieuw.',
     contextDenied: 'Agendagoedkeuring is niet beschikbaar voor deze sessie. Vernieuw, controleer de eigenaarstoegang en probeer opnieuw.',
     contextUnavailable: 'De context voor agendagoedkeuring is niet beschikbaar. Vernieuw en probeer opnieuw; controleer anders de instellingen voor agendagoedkeuring.',
     contextInvalid: 'De context voor agendagoedkeuring kon niet worden gecontroleerd. Vernieuw en probeer opnieuw.',
@@ -58,7 +58,7 @@ const editorCopy = {
     close: 'Agenda-editor sluiten', calendar: 'Agenda', title: 'Titel', allDay: 'Hele dag',
     start: 'Begin', end: 'Einde (exclusief bij afspraken voor de hele dag)', location: 'Locatie', notes: 'Notities',
     review: 'Controleer het account, de agenda en de volledige afspraak voordat je deze wijzigt.',
-    held: 'Agendawijzigingen vereisen een controle en zijn beperkt tot de ingestelde eigenaarstest.',
+    held: 'Agendawijzigingen moeten worden gecontroleerd voordat ze worden uitgevoerd.',
     delete: 'Verwijdering bevestigen', save: 'Afspraak opslaan',
     inspect: 'Microsoft-wijziging bekijken', inspectTitle: 'Deze exacte wijziging bekijken',
     unsupported: 'Hier kunnen alleen nieuwe Microsoft-afspraken en geschikte losse afspraken worden beoordeeld.',
@@ -455,11 +455,24 @@ export function createCalendarWidget(options = {}) {
   }
   async function editEvent(action) {
     const token = generation;
-    const conversationId = options.conversation?.() || '';
-    const context = options.surface === 'page' ? null : options.conversationContext?.();
+    let conversationId = options.conversation?.() || '';
+    let context = options.surface === 'page' ? null : options.conversationContext?.();
     const locale = (doc.documentElement.lang || win.navigator.language || 'en').toLowerCase();
     let copy = options.surface === 'page' ? editorCopy.en : editorCopy[locale.split('-')[0]] || editorCopy.en;
     let resolvedLanguage = null, turnRef = null;
+    if (options.surface !== 'page' && !conversationId && options.ensureConversation) {
+      const initial = context;
+      try {
+        await options.ensureConversation(() => active && token === generation
+          && options.conversationContext?.()?.generation === initial?.generation);
+      } catch {
+        if (active && token === generation) notice(copy.conversationMissing, true);
+        return;
+      }
+      if (!active || token !== generation || options.conversationContext?.()?.generation !== initial?.generation) return;
+      conversationId = options.conversation?.() || '';
+      context = options.conversationContext?.();
+    }
     if (options.surface !== 'page' && (!conversationId || context?.id !== conversationId
         || !Number.isSafeInteger(context?.generation))) { notice(copy.conversationMissing, true); return; }
     const current = () => {
@@ -526,6 +539,17 @@ export function createCalendarWidget(options = {}) {
         };
         start.type = end.type = allDay.checked ? 'date' : 'datetime-local';
         start.value = dateValue(existing?.start); end.value = dateValue(existing?.end);
+        if (allDay.checked && !existing) {
+          if (!start.value) {
+            const today = new Date();
+            start.value = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+          }
+          if (!end.value || end.value <= start.value) {
+            const next = new Date(`${start.value}T12:00:00Z`);
+            next.setUTCDate(next.getUTCDate() + 1);
+            end.value = next.toISOString().slice(0, 10);
+          }
+        }
       }
       populateDates(); allDay.addEventListener('change', populateDates);
       const location = field(copy.location, node('input'), form); location.maxLength = 2000; location.value = existing?.location || '';
@@ -538,6 +562,7 @@ export function createCalendarWidget(options = {}) {
       form.append(message);
       const reviewArea = node('section', 'frost-calendar-review');
       const reviewButton = node('button', '', copy.inspect); reviewButton.type = 'button';
+      let nativeApprove = null;
       if (options.surface !== 'page' && action !== 'delete') form.append(reviewButton, reviewArea);
       form.append(submit); panel.append(dialog);
       eventDialogs.add(dialog);
@@ -547,6 +572,15 @@ export function createCalendarWidget(options = {}) {
         const destination = calendars.find(entry => entry.entityId === choice.value);
         if (!destination?.accountId) throw new Error('Calendar selection unavailable');
         const instant = value => allDay.checked ? { date: value } : { dateTime: new Date(value).toISOString() };
+        if (action !== 'delete') {
+          if (!start.value || !end.value) throw new Error(copy.reviewFailed);
+          const startValue = start.value, endValue = end.value;
+          if (allDay.checked
+              ? Date.parse(`${endValue}T00:00:00Z`) <= Date.parse(`${startValue}T00:00:00Z`)
+              : new Date(endValue).getTime() <= new Date(startValue).getTime()) {
+            throw new Error(copy.reviewFailed);
+          }
+        }
         return { operation: action === 'edit' ? 'update' : action,
           accountId: destination.accountId, calendarId: destination.id,
           ...(existing ? { eventId: existing.id, revision: existing.revision } : {}),
@@ -558,12 +592,14 @@ export function createCalendarWidget(options = {}) {
         const invalidate = () => {
           if (dispatchAttempted) return;
           revision++; reviewArea.replaceChildren(); message.textContent = copy.held;
+          nativeApprove = null; submit.disabled = true; submit.textContent = action === 'delete' ? copy.delete : copy.save;
         };
         form.addEventListener('input', invalidate);
         form.addEventListener('change', invalidate);
         reviewButton.addEventListener('click', async () => {
           if (!current() || !dialog.open || pending || dispatchAttempted) return;
           reviewArea.replaceChildren();
+          nativeApprove = null; submit.disabled = true;
           const revisionAtStart = revision;
           let input;
           try {
@@ -628,12 +664,15 @@ export function createCalendarWidget(options = {}) {
             if (update) reviewArea.append(node('p', '', copy.updateEffects));
             if (!executable) return;
             const approve = node('button', '', copy.apply); approve.type = 'button';
+            submit.disabled = false;
+            submit.textContent = copy.save;
             reviewArea.append(approve);
-            approve.addEventListener('click', async () => {
+            nativeApprove = async () => {
               if (!current() || !dialog.open || pending || revision !== revisionAtStart) return;
               try { if (JSON.stringify(actionInput()) !== snapshot) { invalidate(); return; } }
               catch { invalidate(); return; }
               pending = true; approve.disabled = true; reviewButton.disabled = true;
+              submit.disabled = true; nativeApprove = null;
               for (const element of [choice, summary, allDay, start, end, location, description]) element.disabled = true;
               message.textContent = copy.applying;
               try {
@@ -660,7 +699,8 @@ export function createCalendarWidget(options = {}) {
                   reviewButton.disabled = false;
                 }
               }
-            });
+            };
+            approve.addEventListener('click', nativeApprove);
           } catch {
             if (current() && dialog.open && revision === revisionAtStart) message.textContent = copy.reviewFailed;
           } finally {
@@ -671,7 +711,10 @@ export function createCalendarWidget(options = {}) {
       }
       form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (options.surface !== 'page') return;
+        if (options.surface !== 'page') {
+          if (!submit.disabled && nativeApprove && dialog.open) void nativeApprove();
+          return;
+        }
         submit.disabled = true;
         try {
           const result = await request({ ...actionInput(), confirmed: true, actionId });
