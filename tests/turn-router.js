@@ -553,6 +553,62 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     },
   });
   const todoQuery = "What's on my To Do list?";
+  let throttledAttempts = 0;
+  let throttleMode = 'recover';
+  const throttleReader = createFrostReadOnly({
+    accounts: { list: async () => [account],
+      withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+    phrase: async value => value,
+    logger: { warn() {} },
+    fetchImpl: async (target, init) => {
+      assert.equal(init.method, 'GET');
+      const url = new URL(target);
+      if (url.pathname.endsWith('/calendars')) return Response.json({ value: [{ id: 'calendar' }] });
+      if (url.pathname.endsWith('/calendarView') || url.pathname.endsWith('/messages')) return Response.json({ value: [] });
+      if (url.pathname.endsWith('/todo/lists')) return Response.json({ value: [{ id: 'tasks' }] });
+      if (url.pathname.endsWith('/tasks')) {
+        throttledAttempts++;
+        if (throttleMode === 'service-error') return new Response('', { status: 503 });
+        if (throttleMode !== 'recover' || throttledAttempts === 1) {
+          return new Response('', { status: 429, headers: { 'Retry-After': throttleMode === 'long' ? '60' : '0' } });
+        }
+        return Response.json({ value: [{ title: 'Fixture task', status: 'notStarted' }] });
+      }
+      throw new Error('unexpected URL');
+    },
+  });
+  for (const [prompt, language] of [[todoQuery, 'en'], ['Wat staat er op mijn takenlijst?', 'nl'],
+    ['Vat mijn dag samen', 'nl']]) {
+    throttledAttempts = 0;
+    const result = await throttleReader(classifyTurn(prompt), prompt, { language });
+    assert.match(result.text, /Fixture task/);
+    assert.equal(throttledAttempts, 2, 'one throttled GET is retried');
+  }
+  for (const [mode, attempts] of [['long', 1], ['service-error', 1], ['exhausted', 3]]) {
+    throttleMode = mode;
+    throttledAttempts = 0;
+    const result = await throttleReader(classifyTurn(todoQuery), todoQuery, { language: 'en' });
+    assert.match(result.text, /read stage is unavailable/i);
+    assert.equal(throttledAttempts, attempts, `${mode} fails closed with bounded GETs`);
+  }
+  const abortController = new AbortController();
+  let abortAttempts = 0;
+  const abortReader = createFrostReadOnly({
+    accounts: { list: async () => [account],
+      withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+    settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+    fetchImpl: async () => {
+      abortAttempts++;
+      setTimeout(() => abortController.abort(), 20);
+      return new Response('', { status: 429, headers: { 'Retry-After': '1' } });
+    },
+    logger: { warn() {} },
+  });
+  const abortedRead = abortReader(classifyTurn(todoQuery), todoQuery,
+    { language: 'en', signal: abortController.signal });
+  await assert.rejects(abortedRead, { name: 'AbortError' });
+  assert.equal(abortAttempts, 1, 'aborting during Retry-After prevents a second request');
   const paged = await pagedReader(classifyTurn(todoQuery), todoQuery, { language: 'en' });
   assert.match(paged.text, /list0-1; list0-2/);
   assert.match(paged.text, /list14-1; list14-2/);

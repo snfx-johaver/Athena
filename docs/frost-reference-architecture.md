@@ -96,7 +96,9 @@ Read turns use allowlisted Home Assistant state GETs, the weather source, or
 Microsoft Graph GETs. The Graph calendar read enumerates the account's
 calendars; partial, paginated, ambiguous-account or unavailable responses fail
 closed. Mail and calendar reads are currently limited to today. Calendar reads
-return fixed source results directly. Day summaries use tool-free local phrasing
+return fixed source results directly. To Do GETs retry Graph throttling at most
+twice, respecting bounded Retry-After delays; exhausted or excessive delays
+fail closed. Day summaries use tool-free local phrasing
 only when it preserves the complete source text; otherwise they return those
 source facts directly. Other reads that use local phrasing send an empty tools
 array and do not dispatch a Frost session; a missing model or unsuccessful
