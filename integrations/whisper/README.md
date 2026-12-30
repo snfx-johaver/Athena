@@ -46,6 +46,9 @@ healthy while the model is idle-unloaded and reports its current residency in
   120 seconds; batch uploads are capped at 100 MB. Invalid requests and
   inference errors return explicit failures without logging audio or transcripts.
 
+Athena's batch route uses the requested model when supplied; otherwise it uses
+the Admin-configured Whisper model, falling back to large-v3 when unset.
+
 ## Build and qualification
 
 From the repository root:

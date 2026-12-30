@@ -70,7 +70,8 @@ async function requestBatch(source, route, language, filtered = false, failure =
     sessionID: options.sessionId || 'test-session',
     headers: { 'x-snfx-stt-request-id': 'INVALID\r\nINJECTED' },
     body: { audio: audio.toString('base64'), language, source: 'frost',
-      ...(Object.hasOwn(options, 'turnId') ? { turnId: options.turnId } : {}) },
+      ...(Object.hasOwn(options, 'turnId') ? { turnId: options.turnId } : {}),
+      ...(Object.hasOwn(options, 'model') ? { model: options.model } : {}) },
   });
   const res = Object.assign(new EventEmitter(), {
     setHeader(name, value) { headers[name] = value; },
@@ -86,7 +87,9 @@ async function requestBatch(source, route, language, filtered = false, failure =
     Date: { now: () => options.startedAt ?? Date.now() },
     elevenlabsSpeech: require('../lib/elevenlabsSpeech'),
     azureSpeech: require('../lib/azureSpeech'),
-    readJSON: () => ({ integrations: { sttAllowedLanguages: allowedLanguages } }),
+    readJSON: () => ({ integrations: {
+      sttAllowedLanguages: allowedLanguages, localaiWhisperModel: options.configuredModel,
+    } }),
     getSttRoute: () => route,
     getSttBase: () => 'http://offline.invalid',
     getLocalAIKey: () => '',
@@ -185,6 +188,14 @@ async function checkBatchVad(source) {
   const cloud = await requestBatch(source, 'openai', 'auto');
   assert.doesNotMatch(cloud.body, /name="vad_filter"/, 'OpenAI must not receive the local-only field');
   assert.equal(cloud.response.text, 'Quiet multilingual speech.');
+  const configured = await requestBatch(source, 'local', 'auto', false, null, 'en', [],
+    { configuredModel: 'configured-model' });
+  assert.ok(configured.body.includes('name="model"\r\n\r\nconfigured-model\r\n'));
+  const explicit = await requestBatch(source, 'local', 'auto', false, null, 'en', [],
+    { configuredModel: 'configured-model', model: 'requested-model' });
+  assert.ok(explicit.body.includes('name="model"\r\n\r\nrequested-model\r\n'));
+  const defaultModel = await requestBatch(source, 'local', 'auto');
+  assert.ok(defaultModel.body.includes('name="model"\r\n\r\nSystran/faster-whisper-large-v3\r\n'));
   const silence = await requestBatch(source, 'local', 'auto', true);
   assert.equal(silence.response.text, '');
   assert.equal(silence.response.filtered, 'empty');
