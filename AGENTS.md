@@ -32,6 +32,8 @@ Short on purpose. Reference material lives in `docs/`.
 11. **Read-only verification:** each session verifies its own read-only paths.
 14. **Outbound owner receipts:** restored for calls and messages.
 18. **Single-tenant:** every authenticated active Athena account is an owner; no single-principal pinning.
+19. **MCP registration:** MCP registration is generated through the installer; `haassist` is the Home Assistant server.
+20. **#976 approval model:** exact-brief confirmation in the authenticated browser, with an account + session + intent-bound one-use two-minute receipt consumed before external I/O, spawned-worker dispatch disabled, and call-report generation rebinding recorded as the owner-accepted single-tenant limitation. This decision record does not establish implementation or deployment.
 
 ## Authorisation
 - **GO (log one line):** code, PRs, merge on green, releases, installs, operator replacement, config/allowlists, Workshop mode, restarts, rollbacks, bookkeeping deletes, read-only calls and self-tests, smoke tests.
