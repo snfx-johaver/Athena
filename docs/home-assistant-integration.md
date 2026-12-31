@@ -167,13 +167,15 @@ lowercase `sensor.<id>` or `climate.<id>`, with letters, digits or underscores
 in the ID, and at most 255 characters. Invalid maps return HTTP 400 without
 saving any settings.
 
-Frost's read-only chat path uses a direct HA state GET and requires a private
-`HOME_ASSISTANT_TOKEN` and an entity included in the widget mapping. A state
-request must match exactly one configured badge; a temperature mapping must
-also be included in that allowlist. Ambiguous, unmapped, or unavailable values
-fail closed rather than searching the MCP catalog. Spoken area aliases are not
-currently applied by this read path. Keep tokens and actual entity IDs in
-private instance configuration, not repository defaults.
+Frost's read-only chat path checks Home Assistant's Assist exposure list before
+making individual state GETs. Only entities explicitly reported as exposed to
+`conversation` are read, including entities in widget mappings and physical
+light groups. The HA exposure-list WebSocket command requires an administrator
+token; denial, unsupported or malformed responses, and unconfirmed default
+exposure fail closed. Ambiguous or unavailable values also fail closed rather
+than searching the MCP catalog. Spoken area aliases are not currently applied
+by this read path. Keep tokens and actual entity IDs in private instance
+configuration, not repository defaults.
 The separate HEARTH exact-read route also requires its private
 `hearthOfficeReadEntityIds` opt-in to include the selected entity.
 

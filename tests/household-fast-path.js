@@ -107,6 +107,128 @@ function fake(entities, states = {}) {
     assert.ok(!f.calls.some(([name]) => name === 'ha_call_service'));
   });
 
+    await check('fixed home reads use only Assist-exposed entities and fail closed on exposure failure', async () => {
+      const { createFrostReadOnly } = require('../lib/frostReadOnly');
+      const { classifyTurn } = require('../lib/turnRouter');
+      const requested = [];
+      let phrased = 0;
+      let exposure = new Set(['light.office_public']);
+      const reader = createFrostReadOnly({
+        homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture', mapping: {
+          badges: [
+            { entity: 'light.office_public', name: 'Public lamp' },
+            { entity: 'light.office_private', name: 'Private lamp' },
+          ],
+          physicalLightGroups: [['light.office_public', 'light.office_private']],
+        } }),
+        readHomeExposure: async () => {
+          if (exposure === null) throw new Error('fixture exposure denied');
+          return exposure;
+        },
+        phrase: async value => { phrased++; return value; },
+        logger: { warn() {} },
+        fetchImpl: async (target, options) => {
+          const path = new URL(target).pathname;
+          requested.push([path, options.method]);
+          assert.equal(path, '/api/states/light.office_public');
+          return new Response(JSON.stringify({ entity_id: 'light.office_public', state: 'on',
+            attributes: { friendly_name: 'Office public' } }));
+        },
+      });
+      const text = 'Are the lights on in my office?';
+      const run = () => reader(classifyTurn(text), text, { language: 'en' });
+      const result = await run();
+      assert.match(result.text, /Public lamp is on/);
+      assert.doesNotMatch(result.text, /Private/);
+      assert.deepEqual(requested, [['/api/states/light.office_public', 'GET']]);
+      requested.length = 0;
+      exposure = new Set();
+      assert.match((await run()).text, /read stage is unavailable/);
+      exposure = null;
+      assert.match((await run()).text, /read stage is unavailable/);
+      assert.deepEqual(requested, []);
+      assert.equal(phrased, 0);
+    });
+
+    await check('Assist exposure protocol accepts only confirmed conversation exposure', async () => {
+      const { EventEmitter } = require('node:events');
+      const { readAssistExposure } = require('../lib/homeAssistantExposure');
+      let response;
+      const sent = [];
+      class Socket extends EventEmitter {
+        constructor(url, options) {
+          super();
+          assert.equal(String(url), 'wss://home.example.test/api/websocket');
+          assert.equal(options.followRedirects, false);
+          queueMicrotask(() => this.emit('message', Buffer.from('{"type":"auth_required"}')));
+        }
+        send(data) {
+          const message = JSON.parse(data);
+          sent.push(message);
+          queueMicrotask(() => this.emit('message', Buffer.from(JSON.stringify(
+            message.type === 'auth' ? { type: 'auth_ok' } : response))));
+        }
+        terminate() {}
+      }
+      const run = () => readAssistExposure(new URL('https://home.example.test'), 'fixture',
+        AbortSignal.timeout(1000), Socket);
+      response = { id: 1, type: 'result', success: true, result: { exposed_entities: {
+        'light.public': { conversation: true }, 'light.private': { conversation: false },
+        'light.alexa': { 'cloud.alexa': true }, 'light.invalid': { conversation: 'true' },
+      } } };
+      assert.deepEqual(await run(), new Set(['light.public']));
+      assert.deepEqual(sent, [{ type: 'auth', access_token: 'fixture' },
+        { id: 1, type: 'homeassistant/expose_entity/list' }]);
+      for (response of [
+        { id: 1, type: 'result', success: false },
+        { id: 1, type: 'result', success: true, result: { exposed_entities: [] } },
+        { id: 1, type: 'result', success: true, result: { exposed_entities: { 'light.x': null } } },
+        { id: 2, type: 'result', success: true, result: { exposed_entities: {} } },
+      ]) await assert.rejects(run, /home-exposure-unavailable/);
+      const controller = new AbortController();
+      controller.abort();
+      await assert.rejects(() => readAssistExposure(new URL('https://home.example.test'), 'fixture',
+        controller.signal, Socket), /home-exposure-unavailable/);
+      let terminated = false;
+      class SilentSocket extends EventEmitter {
+        terminate() { terminated = true; }
+      }
+      const deadline = new AbortController();
+      const pending = readAssistExposure(new URL('https://home.example.test'), 'fixture',
+        deadline.signal, SilentSocket);
+      deadline.abort();
+      await assert.rejects(pending, /home-exposure-unavailable/);
+      assert.equal(terminated, true);
+    });
+
+  await check('Assist exposure lookup uses the stock WebSocket handshake', async () => {
+    const { WebSocketServer } = require('ws');
+    const { once } = require('node:events');
+    const { readAssistExposure } = require('../lib/homeAssistantExposure');
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await once(server, 'listening');
+    const commands = [];
+    server.on('connection', socket => {
+      socket.send(JSON.stringify({ type: 'auth_required' }));
+      socket.on('message', raw => {
+        const command = JSON.parse(raw);
+        commands.push(command);
+        socket.send(JSON.stringify(command.type === 'auth' ? { type: 'auth_ok' } : {
+          id: command.id, type: 'result', success: true,
+          result: { exposed_entities: { 'light.office': { conversation: true } } },
+        }));
+      });
+    });
+    try {
+      const base = new URL(`http://127.0.0.1:${server.address().port}`);
+      assert.deepEqual(await readAssistExposure(base, 'fixture', AbortSignal.timeout(2000)),
+        new Set(['light.office']));
+      assert.deepEqual(commands.map(command => command.type), ['auth', 'homeassistant/expose_entity/list']);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
   await check('native chat fails closed on household read misses without dispatching effects', async () => {
     const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
     const { createFrostReadOnly } = require('../lib/frostReadOnly');
@@ -144,15 +266,13 @@ function fake(entities, states = {}) {
 
     const requests = [];
     const positive = createFrostReadOnly({
+      readHomeExposure: async () => new Set(['light.office']),
       homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
         mapping: { badges: [{ entity: 'light.office', name: 'Office Light' }] } }),
       phrase: async value => value,
       logger: { warn() {} },
       fetchImpl: async (url, options) => {
         requests.push({ url: String(url), method: options.method });
-        if (/\/api\/states$/.test(String(url))) return new Response(JSON.stringify([
-          { entity_id: 'light.office', state: 'on', attributes: { friendly_name: 'Office Light' } },
-        ]), { status: 200 });
         return new Response(JSON.stringify({ entity_id: 'light.office', state: 'on' }), { status: 200 });
       },
     });
@@ -164,25 +284,19 @@ function fake(entities, states = {}) {
     assert.equal(hit.text, 'Office Light is on.');
     assert.equal(hit.answerSource, 'household-fast-path');
     assert.equal(hit.nativeSubmission.state, 'not_submitted');
-    assert.deepEqual(requests.map(request => request.method), ['GET', 'GET']);
-    assert.match(requests[0].url, /\/api\/states$/);
-    assert.match(requests[1].url, /\/api\/states\/light\.office$/);
+    assert.deepEqual(requests.map(request => request.method), ['GET']);
+    assert.match(requests[0].url, /\/api\/states\/light\.office$/);
     assert.equal(modelCalls, 0);
 
     const livingRoomRequests = [];
     const livingRoom = createFrostReadOnly({
+      readHomeExposure: async () => new Set(['light.living_room_main']),
       homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
         mapping: { badges: [] } }),
       phrase: async value => value,
       logger: { warn() {} },
       fetchImpl: async (url, options) => {
         livingRoomRequests.push({ url: String(url), method: options.method });
-        if (/\/api\/states$/.test(String(url))) {
-          return new Response(JSON.stringify([
-            { entity_id: 'light.office', state: 'off', attributes: { friendly_name: 'Office Light' } },
-            { entity_id: 'light.living_room_main', state: 'on', attributes: { friendly_name: 'Living Room Main', area_id: 'living_room' } },
-          ]), { status: 200 });
-        }
         return new Response(JSON.stringify({
           entity_id: 'light.living_room_main',
           state: 'on',
@@ -197,8 +311,8 @@ function fake(entities, states = {}) {
     }).startNativeTurn({ ...task, objective: 'Are the living room lights on?' });
     assert.equal(livingHit.text, 'Living Room Main is on.');
     assert.equal(livingHit.answerSource, 'household-fast-path');
-    assert.match(livingRoomRequests[0].url, /\/api\/states$/);
-    assert.match(livingRoomRequests[1].url, /\/api\/states\/light\.living_room_main$/);
+    assert.match(livingRoomRequests[0].url, /\/api\/states\/light\.living_room_main$/);
+    assert.equal(livingRoomRequests.length, 1);
     assert.equal(modelCalls, 0);
 
     const partialMappingRequests = [];
@@ -208,13 +322,13 @@ function fake(entities, states = {}) {
       { entity_id: 'light.office', state: 'off', attributes: { friendly_name: 'Office Light' } },
     ];
     const partialMapping = createFrostReadOnly({
+      readHomeExposure: async () => new Set(partialMappingStates.map(state => state.entity_id)),
       homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
         mapping: { badges: [{ entity: 'light.living_room_main', name: 'Main Light' }] } }),
       phrase: async value => value,
       logger: { warn() {} },
       fetchImpl: async (url, options) => {
         partialMappingRequests.push({ url: String(url), method: options.method });
-        if (/\/api\/states$/.test(String(url))) return new Response(JSON.stringify(partialMappingStates), { status: 200 });
         const entityId = decodeURIComponent(new URL(url).pathname.slice('/api/states/'.length));
         const state = partialMappingStates.find(item => item.entity_id === entityId);
         return new Response(JSON.stringify(state), { status: 200 });
@@ -227,12 +341,13 @@ function fake(entities, states = {}) {
     }).startNativeTurn({ ...task, objective: 'Are the living room lights on?' });
     assert.match(partialHit.text, /Main Light is on/);
     assert.match(partialHit.text, /Reading Lamp is off/);
-    assert.equal(partialMappingRequests.filter(request => /\/api\/states$/.test(request.url)).length, 1);
-    assert.equal(partialMappingRequests.filter(request => /\/api\/states\/light\./.test(request.url)).length, 2);
+    assert.equal(partialMappingRequests.filter(request => /\/api\/states$/.test(request.url)).length, 0);
+    assert.equal(partialMappingRequests.filter(request => /\/api\/states\/light\./.test(request.url)).length, 3);
     assert.equal(modelCalls, 0);
 
     const overflowRequests = [];
     const overflow = createFrostReadOnly({
+      readHomeExposure: async () => new Set(Array.from({ length: 101 }, (_, index) => `light.living_room_${index}`)),
       homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
         mapping: { badges: [{ entity: 'light.living_room_0', name: 'Living Room 0' }] } }),
       phrase: async value => value,
@@ -252,7 +367,7 @@ function fake(entities, states = {}) {
       runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
     }).startNativeTurn({ ...task, objective: 'Are the living room lights on?' });
     assert.match(overflowHit.text, /read stage is unavailable/);
-    assert.deepEqual(overflowRequests.map(request => request.url), ['https://home.example.test/api/states']);
+    assert.deepEqual(overflowRequests, []);
     assert.equal(modelCalls, 0);
 
     const missing = await createOpenClawRuntimeAdapter({
