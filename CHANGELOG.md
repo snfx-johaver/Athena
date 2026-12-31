@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.150.2](https://github.com/snfx-johaver/Athena/compare/v5.150.1...v5.150.2) (2026-12-31)
+
+
+### Documentation
+
+* clarify approval decision record ([605628e](https://github.com/snfx-johaver/Athena/commit/605628e0aadeefa1df07b35212786e5434edde30))
+* record MCP and approval decisions ([100adb3](https://github.com/snfx-johaver/Athena/commit/100adb3e125dd7c0aed8034f44c848e1b0af39bb))
+
 ## [5.150.1](https://github.com/snfx-johaver/Athena/compare/v5.150.0...v5.150.1) (2026-12-31)
 
 
