@@ -47,6 +47,10 @@ belong in private runtime configuration, never in shared documentation.
 
 ## Target reconciliation
 
+- Decision 21: an owner's calendar event without attendees is created in one
+  local step. Create checks for conflicts automatically and displays a
+  non-blocking inline warning. Staged confirmation is reserved for attendees
+  or other external sends.
 - NEXUS owns messaging and calls as separate tools. Messaging covers WhatsApp
   and Signal; calls cover Twilio.
 - Outbound sends and calls require the authenticated owner's explicit `ask_user`

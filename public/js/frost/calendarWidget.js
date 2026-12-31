@@ -19,7 +19,7 @@ const editorCopy = {
     deleteReview: 'Review event deletion', editor: 'Event editor',
     deleteTitle: 'Delete event', createTitle: 'New event', editTitle: 'Edit event',
     close: 'Close event editor', calendar: 'Calendar', title: 'Title', allDay: 'All day',
-    start: 'Start', end: 'End (exclusive for all-day events)', location: 'Location', notes: 'Notes',
+    start: 'Start', end: 'End (exclusive for all-day events)', location: 'Location (optional)', notes: 'Notes',
     review: 'Review the account, calendar and exact event details before applying this change.',
     held: 'Calendar changes require review before they can be applied.',
     delete: 'Confirm deletion', save: 'Save event',
@@ -32,11 +32,16 @@ const editorCopy = {
     applyReview: 'Confirming will apply this exact change to the calendar.',
     applied: 'The calendar change was confirmed.',
     applyUncertain: 'The calendar change could not be confirmed. Check the calendar before trying again; it was not retried.',
-    updateEffects: 'An update may notify attendees and replaces the event body and locations.',
+    updateEffects: 'An update may notify attendees and replaces the event body and any supplied location.',
     account: 'Account ID', calendarId: 'Calendar ID', eventId: 'Event ID', revision: 'Event revision',
     actionId: 'Widget action ID', operation: 'Action', create: 'Create event', update: 'Update event',
     proposed: 'Requested event', source: 'Provider event data (original, technical)',
     write: 'Exact provider request (technical)', none: 'None', yes: 'Yes', no: 'No',
+    createChecking: 'Checking for conflicts and creating the event…',
+    created: 'Event created.',
+    conflictWarning: 'Warning: another event in this calendar overlaps this time.',
+    conflictUnavailable: 'Warning: conflicts in this calendar could not be checked.',
+    createUncertain: 'The event could not be confirmed. Check the calendar before trying again; it was not retried.',
     window: { move: 'Move window. Use Alt and arrow keys.', moveHint: 'Drag to move. Use Alt and arrow keys.',
       minimize: 'Minimize window', restore: 'Restore window', resize: 'Resize window. Use arrow keys.',
       resizeHint: 'Drag or use arrow keys to resize.' },
@@ -56,7 +61,7 @@ const editorCopy = {
     deleteReview: 'Verwijdering van afspraak bekijken', editor: 'Afspraak bewerken',
     deleteTitle: 'Afspraak verwijderen', createTitle: 'Nieuwe afspraak', editTitle: 'Afspraak bewerken',
     close: 'Agenda-editor sluiten', calendar: 'Agenda', title: 'Titel', allDay: 'Hele dag',
-    start: 'Begin', end: 'Einde (exclusief bij afspraken voor de hele dag)', location: 'Locatie', notes: 'Notities',
+    start: 'Begin', end: 'Einde (exclusief bij afspraken voor de hele dag)', location: 'Locatie (optioneel)', notes: 'Notities',
     review: 'Controleer het account, de agenda en de volledige afspraak voordat je deze wijzigt.',
     held: 'Agendawijzigingen moeten worden gecontroleerd voordat ze worden uitgevoerd.',
     delete: 'Verwijdering bevestigen', save: 'Afspraak opslaan',
@@ -69,11 +74,16 @@ const editorCopy = {
     applyReview: 'Na bevestiging wordt deze exacte wijziging in de agenda uitgevoerd.',
     applied: 'De agendawijziging is bevestigd.',
     applyUncertain: 'De agendawijziging kon niet worden bevestigd. Controleer de agenda voordat je het opnieuw probeert; de wijziging is niet opnieuw uitgevoerd.',
-    updateEffects: 'Een wijziging kan deelnemers informeren en vervangt de inhoud en locaties van de afspraak.',
+    updateEffects: 'Een wijziging kan deelnemers informeren en vervangt de inhoud en een opgegeven locatie.',
     account: 'Account-ID', calendarId: 'Agenda-ID', eventId: 'Afspraak-ID', revision: 'Revisie van afspraak',
     actionId: 'Widgetactie-ID', operation: 'Actie', create: 'Afspraak maken', update: 'Afspraak wijzigen',
     proposed: 'Gevraagde afspraak', source: 'Gegevens van aanbieder (origineel, technisch)',
     write: 'Exact verzoek aan aanbieder (technisch)', none: 'Geen', yes: 'Ja', no: 'Nee',
+    createChecking: 'Conflicten controleren en afspraak maken…',
+    created: 'Afspraak gemaakt.',
+    conflictWarning: 'Let op: een andere afspraak in deze agenda overlapt deze tijd.',
+    conflictUnavailable: 'Let op: conflicten in deze agenda konden niet worden gecontroleerd.',
+    createUncertain: 'De afspraak kon niet worden bevestigd. Controleer de agenda voordat je het opnieuw probeert; de afspraak is niet opnieuw aangemaakt.',
     window: { move: 'Venster verplaatsen. Gebruik Alt en de pijltjestoetsen.',
       moveHint: 'Sleep om te verplaatsen. Gebruik Alt en de pijltjestoetsen.',
       minimize: 'Venster minimaliseren', restore: 'Venster herstellen',
@@ -390,11 +400,11 @@ export function createCalendarWidget(options = {}) {
   });
   body.append(toolbar, status, host);
   panel.append(title, body, settingsDialog);
-  async function request(input) {
+  async function request(input, { direct = false } = {}) {
     const token = generation, controller = new AbortController(); controllers.add(controller);
     const timer = setTimeout(() => controller.abort(), 30000);
     try {
-      const endpoint = input.accountId ? options.surface === 'page' ? '/api/communication/calendar' : '/api/frost/communication/calendar'
+      const endpoint = input.accountId ? options.surface === 'page' || direct ? '/api/communication/calendar' : '/api/frost/communication/calendar'
         : options.endpoint || '/api/frost/calendar';
       const response = await fetcher(endpoint, { method: 'POST', cache: 'no-store',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: controller.signal });
@@ -458,7 +468,7 @@ export function createCalendarWidget(options = {}) {
     let conversationId = options.conversation?.() || '';
     let context = options.surface === 'page' ? null : options.conversationContext?.();
     const locale = (doc.documentElement.lang || win.navigator.language || 'en').toLowerCase();
-    let copy = options.surface === 'page' ? editorCopy.en : editorCopy[locale.split('-')[0]] || editorCopy.en;
+    let copy = editorCopy[locale.split('-')[0]] || editorCopy.en;
     let resolvedLanguage = null, turnRef = null;
     if (options.surface !== 'page' && !conversationId && options.ensureConversation) {
       const initial = context;
@@ -558,12 +568,12 @@ export function createCalendarWidget(options = {}) {
       const message = node('p', '', copy.review);
       message.setAttribute('role', 'status');
       const submit = node('button', '', action === 'delete' ? copy.delete : copy.save); submit.type = 'submit';
-      if (options.surface !== 'page') { message.textContent = copy.held; submit.disabled = true; }
+      if (options.surface !== 'page' && action !== 'create') { message.textContent = copy.held; submit.disabled = true; }
       form.append(message);
       const reviewArea = node('section', 'frost-calendar-review');
       const reviewButton = node('button', '', copy.inspect); reviewButton.type = 'button';
       let nativeApprove = null;
-      if (options.surface !== 'page' && action !== 'delete') form.append(reviewButton, reviewArea);
+      if (options.surface !== 'page' && action === 'edit') form.append(reviewButton, reviewArea);
       form.append(submit); panel.append(dialog);
       eventDialogs.add(dialog);
       dialog.addEventListener('close', () => { eventDialogs.delete(dialog); dialog.remove(); });
@@ -584,10 +594,10 @@ export function createCalendarWidget(options = {}) {
         return { operation: action === 'edit' ? 'update' : action,
           accountId: destination.accountId, calendarId: destination.id,
           ...(existing ? { eventId: existing.id, revision: existing.revision } : {}),
-          ...(action === 'delete' ? {} : { event: { summary: summary.value, location: location.value,
+          ...(action === 'delete' ? {} : { event: { summary: summary.value, ...(location.value.trim() ? { location: location.value } : {}),
             description: description.value, start: instant(start.value), end: instant(end.value) } }) };
       }
-      if (options.surface !== 'page' && action !== 'delete') {
+      if (options.surface !== 'page' && action === 'edit') {
         let revision = 0, pending = false, dispatchAttempted = false;
         const invalidate = () => {
           if (dispatchAttempted) return;
@@ -634,7 +644,7 @@ export function createCalendarWidget(options = {}) {
                 || write.method !== (update ? 'PATCH' : 'POST')
                 || JSON.stringify(write.headers) !== JSON.stringify(update ? { 'If-Match': input.revision } : {})
                 || write.effects?.mayNotifyAttendees !== update || write.effects?.replacesBody !== update
-                || write.effects?.replacesLocations !== update || !write.body) throw new Error('Review mismatch');
+                || write.effects?.replacesLocations !== (update && Boolean(input.event.location?.trim())) || !write.body) throw new Error('Review mismatch');
             const technical = JSON.stringify(source.event ?? null, null, 2), planned = JSON.stringify(write, null, 2);
             if (technical.length + planned.length > 1024 * 1024) throw new Error('Review too large');
             const details = node('dl');
@@ -711,6 +721,40 @@ export function createCalendarWidget(options = {}) {
       }
       form.addEventListener('submit', async event => {
         event.preventDefault();
+        if (action === 'create') {
+          if (submit.disabled || !current() || !dialog.open) return;
+          let input;
+          try { input = actionInput(); }
+          catch { message.textContent = copy.reviewFailed; return; }
+          submit.disabled = true;
+          for (const element of [choice, summary, allDay, start, end, location, description]) element.disabled = true;
+          message.textContent = copy.createChecking;
+          let warning = '';
+          try {
+            const from = input.event.start.dateTime || `${input.event.start.date}T00:00:00Z`;
+            const to = input.event.end.dateTime || `${input.event.end.date}T00:00:00Z`;
+            const result = await request({ operation: 'events', accountId: input.accountId,
+              calendarId: input.calendarId, start: from, end: to });
+            if (result.accountId !== input.accountId || !Array.isArray(result.events)
+                || result.events.some(item => item.status !== 'cancelled'
+                  && (!Number.isFinite(Date.parse(item.start?.dateTime || item.start?.date))
+                    || !Number.isFinite(Date.parse(item.end?.dateTime || item.end?.date))))) throw new Error('Invalid calendar events');
+            if (result.events.some(item => item.status !== 'cancelled'
+                && Date.parse(item.start?.dateTime || item.start?.date) < Date.parse(to)
+                && Date.parse(item.end?.dateTime || item.end?.date) > Date.parse(from))) warning = copy.conflictWarning;
+          } catch { warning = copy.conflictUnavailable; }
+          if (!current() || !dialog.open) return;
+          try {
+            const result = await request({ ...input, confirmed: true, actionId }, { direct: true });
+            if (!result.verified) throw new Error('Unconfirmed calendar write');
+            if (!current() || !dialog.open) return;
+            message.textContent = [copy.created, warning].filter(Boolean).join(' ');
+            selected = null; post('refresh');
+          } catch {
+            if (current() && dialog.open) message.textContent = [copy.createUncertain, warning].filter(Boolean).join(' ');
+          }
+          return;
+        }
         if (options.surface !== 'page') {
           if (!submit.disabled && nativeApprove && dialog.open) void nativeApprove();
           return;

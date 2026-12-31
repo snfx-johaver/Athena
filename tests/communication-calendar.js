@@ -200,6 +200,26 @@ async function main() {
       assert.equal(f.requests.at(-1).method, 'GET');
     }
   });
+  await check('Microsoft create and update omit an empty location and verify only supplied fields', async () => {
+    for (const operation of ['create', 'update']) {
+      for (const location of [undefined, '', '  ']) {
+        const event = { ...change, location };
+        const f = fixture('microsoft', () => reply(graphEvent({
+          location: { displayName: operation === 'create' ? '' : 'Existing location' },
+        })));
+        const input = { operation, confirmed: true, event,
+          ...(operation === 'update' ? { eventId: 'event-1', revision: 'W/"revision-1"' } : {}) };
+        const plan = f.microsoftWritePlan(input);
+        assert.equal(Object.hasOwn(plan.body, 'location'), false);
+        assert.equal(plan.effects.replacesLocations, false);
+        const result = await f.execute(input);
+        assert.equal(result.verified, true);
+        assert.equal(Object.hasOwn(JSON.parse(f.requests.find(request => request.method !== 'GET').body), 'location'), false);
+      }
+    }
+    const f = fixture('microsoft', () => { throw new Error('unexpected provider call'); });
+    for (const location of [false, 0, {}]) assert.throws(() => f.microsoftWritePlan({ operation: 'create', event: { ...change, location } }));
+  });
   await check('description mismatch and uncertain provider acceptance never claim a confirmed change or retry it', async () => {
     const mismatch = fixture('google', (_url, _init, number) => reply(googleEvent(number > 1 ? { description: 'Different notes' } : {})));
     await assert.rejects(mismatch.execute({ operation: 'create', confirmed: true, event: change }), /readback/);
