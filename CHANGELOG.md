@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.150.1](https://github.com/snfx-johaver/Athena/compare/v5.150.0...v5.150.1) (2026-12-31)
+
+
+### Documentation
+
+* **keeper:** define read-only role policy ([#1037](https://github.com/snfx-johaver/Athena/issues/1037)) ([ff068ea](https://github.com/snfx-johaver/Athena/commit/ff068ea6b33f4a936c77fb640b7cff2f770c4aa1))
+
 ## [5.150.0](https://github.com/snfx-johaver/Athena/compare/v5.149.11...v5.150.0) (2026-12-31)
 
 
