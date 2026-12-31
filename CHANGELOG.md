@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.4](https://github.com/snfx-johaver/Athena/compare/v5.149.3...v5.149.4) (2026-12-31)
+
+
+### Fixed
+
+* **agent:** report stock gateway discovery as unsupported ([cdffe40](https://github.com/snfx-johaver/Athena/commit/cdffe404f6597123baad32a9ac7b0168137ac1be))
+* **openclaw:** report offline-only MCP probe instead of a failed server ([f28afba](https://github.com/snfx-johaver/Athena/commit/f28afba91449adb376512aee887855263850198c))
+
 ## [5.149.3](https://github.com/snfx-johaver/Athena/compare/v5.149.2...v5.149.3) (2026-12-31)
 
 
