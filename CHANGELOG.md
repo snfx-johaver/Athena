@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.5](https://github.com/snfx-johaver/Athena/compare/v5.149.4...v5.149.5) (2026-12-31)
+
+
+### Fixed
+
+* respect Graph throttling on To Do reads ([#1030](https://github.com/snfx-johaver/Athena/issues/1030)) ([aee57b8](https://github.com/snfx-johaver/Athena/commit/aee57b8f340fba41aff3ea7d29723811213f803f))
+
 ## [5.149.4](https://github.com/snfx-johaver/Athena/compare/v5.149.3...v5.149.4) (2026-12-31)
 
 
