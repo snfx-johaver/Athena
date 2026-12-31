@@ -447,6 +447,30 @@ test('collector failures never reproduce captured output or diagnostics', () => 
   });
 });
 
+test('an offline-only probe refusal is not reported as a connectivity failure', () => {
+  const result = collectCatalogue({
+    run: (_command, args) => args[1] === 'status'
+      ? { status: 0, stdout: JSON.stringify({ servers: [statusEntry('homeassistant')] }), stderr: '' }
+      : {
+        status: 1,
+        stdout: JSON.stringify({ ok: false, error: {
+          type: 'cli_error',
+          message: `Cannot admit mcp.probe in state root /tmp/${SECRET}. This command is offline-only. To run offline, stop the Gateway.`,
+        } }),
+        stderr: '',
+      },
+    policy,
+    now: 0,
+  });
+  assert.strictEqual(result.servers[0].healthCode, 'probe_unavailable');
+  assert.strictEqual(result.servers[0].reachable, false);
+  assert.deepStrictEqual(result.errors[0], {
+    serverId: result.servers[0].id,
+    code: 'probe_offline_only',
+  });
+  assert.ok(!JSON.stringify(result).includes(SECRET));
+});
+
 test('every repository-owned deployment/config consumer calls the safe boundary', () => {
   for (const relative of [
     path.join('scripts', 'configure-openclaw-searxng.js'),
