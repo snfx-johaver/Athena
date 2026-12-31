@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.9](https://github.com/snfx-johaver/Athena/compare/v5.149.8...v5.149.9) (2026-12-31)
+
+
+### Fixed
+
+* bind Talk evidence and honor configured STT model ([#1027](https://github.com/snfx-johaver/Athena/issues/1027)) ([dd37dc2](https://github.com/snfx-johaver/Athena/commit/dd37dc221d99f015d627b2d13c8e03a724968dcf))
+
 ## [5.149.8](https://github.com/snfx-johaver/Athena/compare/v5.149.7...v5.149.8) (2026-12-31)
 
 ## [5.149.7](https://github.com/snfx-johaver/Athena/compare/v5.149.6...v5.149.7) (2026-12-31)
