@@ -232,11 +232,17 @@ outside the source checkout:
 
 ```sh
 sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
-  --local /srv/athena 9900 --start --with-frost
+  --local /srv/athena 9900 --start --with-frost \
+  --haassist-settings-file /etc/athena/haassist-settings.json
 ```
 
 Replace `provider/model` with an explicit model supported by your native
 installation. Missing/invalid `FROST_MODEL` fails before creating state.
+The private HA Assist settings file is required with `--with-frost`; its
+`url`, `bearerToken` and `weatherEntity` values configure the generated
+`haassist` source and read-only weather fast path. Store it outside the source
+checkout with owner-only permissions. The bearer is written only to the
+private generated native configuration, never the plugin bundle or Compose.
 The retired `llama-voice` provider and `qwen3-4b-instruct-2507` model ID are
 rejected before any install state is created.
 `--start` builds the app, pulls the stock Gateway, checks

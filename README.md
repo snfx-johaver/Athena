@@ -48,12 +48,16 @@ and updates; no public release feed is required for a local build.
 
 ```sh
 sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
-  --local /srv/athena 9900 --start --with-frost
+  --local /srv/athena 9900 --start --with-frost \
+  --haassist-settings-file /etc/athena/haassist-settings.json
 ```
 
+Prepare the settings file outside the checkout with the private HA Assist URL,
+bearer token and weather entity; see the
+[full-stack setup guide](docs/full-stack-setup.md#private-native-ha-assist-settings).
 Replace `provider/model` before running. This pulls the **unchanged official,
 digest-pinned OpenClaw Browser image** (no core patches or custom runtime build), adding
-persistent native state, eight generic guidance files, native UI mode and the
+persistent native state, six generic guidance files, native UI mode and the
 private board-publisher/Browser binding. Repository plugins are separate
 read-only mounts with a file-hash manifest. Provider login,
 device pairing, sandbox readiness and optional account/source plugins still require the

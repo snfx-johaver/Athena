@@ -228,8 +228,28 @@ you intend to authorize:
 
 ```sh
 sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
-  --local /srv/athena 9900 --start --with-frost
+  --local /srv/athena 9900 --start --with-frost \
+  --haassist-settings-file /etc/athena/haassist-settings.json
 ```
+
+### Private native HA Assist settings
+
+When `--with-frost` is selected, provide a private JSON file outside both the
+source checkout and installation root:
+
+```json
+{
+  "url": "http://home-assistant.local:8123/api/mcp/assist",
+  "bearerToken": "REPLACE_WITH_PRIVATE_TOKEN",
+  "weatherEntity": "weather.home"
+}
+```
+
+The URL must select `/api/mcp/assist`; the entity must be a current
+`weather.*` entity. Keep the file owner-readable only. The installer writes
+the bearer only into private `native/state/openclaw.json`, registers the exact
+nine-operation HA Assist filter and enables the HEARTH wrapper plus read-only
+weather fast path. It does not grant direct HA MCP tools to any agent.
 
 The installer generates distinct private database/session/admin credentials,
 prepares persistent storage ownership, builds the app image, pulls the stock native image when selected, applies the app schema

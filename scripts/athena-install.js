@@ -12,7 +12,7 @@ const { selection, projectName, generateModuleCompose, labels, containerArgs, ic
   browserRecipe, immutableImage, privatePath } = require('./athena-compose.cjs');
 
 function generateInstall({ root, trust, release, port = 9900, source = false,
-  initialAdminPassword = process.env.INITIAL_ADMIN_PASSWORD, withFrost = false,
+  initialAdminPassword = process.env.INITIAL_ADMIN_PASSWORD, withFrost = false, haassistSettings,
   frostModel = process.env.FROST_MODEL, modules, deployment = {}, instance,
   iconPath = path.join(root, 'branding', 'athena-fox.png') }) {
   if (initialAdminPassword !== undefined && (typeof initialAdminPassword !== 'string'
@@ -35,7 +35,10 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
     if (!source) throw new Error('Frost packaging requires --local source installation; signed releases manage only the app');
     const frostInstaller = require('./frost-install.cjs');
     frostInstaller.validateFrostModel(frostModel);
+    frostInstaller.validateHaassistSettings(haassistSettings);
     frostInstaller.runtimeSources();
+  } else if (haassistSettings !== undefined) {
+    throw new Error('HA Assist settings require --with-frost');
   }
   const selected = selection(modules);
   const project = projectName(instance || crypto.createHash('sha256').update(path.resolve(root)).digest('hex').slice(0, 12));
@@ -116,7 +119,9 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
   if (withFrost) {
     fs.writeFileSync(path.join(root, 'state', 'secrets', 'native.env'),
       `SNFX_FROST_INGEST_TOKEN=${presentationToken}\n`, { flag: 'wx', mode: 0o600 });
-    compose.services.gateway = require('./frost-install.cjs').prepareFrost(root, { model: frostModel, password: frostPassword });
+    compose.services.gateway = require('./frost-install.cjs').prepareFrost(root, {
+      model: frostModel, password: frostPassword, haassistSettings,
+    });
     compose.services.gateway.container_name = `${project}-openclaw-1`;
     compose.services.app.depends_on.gateway = { condition: 'service_healthy' };
   }
@@ -169,7 +174,8 @@ async function main() {
   const args = process.argv.slice(2);
   const options = {};
   for (let i = 0; i < args.length;) {
-    if (['--with-frost', '--modules-file', '--deployment-file', '--instance', '--icon-path'].includes(args[i])) {
+    if (['--with-frost', '--modules-file', '--deployment-file', '--haassist-settings-file',
+      '--instance', '--icon-path'].includes(args[i])) {
       const flag = args.splice(i, 1)[0];
       if (Object.hasOwn(options, flag)) throw new Error(`Duplicate installer option ${flag}`);
       options[flag] = flag === '--with-frost' ? true : args.splice(i, 1)[0];
@@ -182,7 +188,7 @@ async function main() {
   const [root, url, repository, keyFile, portArg, mode] = source
     ? [args[1], null, null, null, args[2], args[3]] : args;
   if (!root || (!source && (!url || !repository || !keyFile)) || !['--generate-only', '--start'].includes(mode)) {
-    throw new Error('Usage: athena-install.js --local ABSOLUTE_EMPTY_ROOT PORT --generate-only|--start [--with-frost] [--instance NAME] [--modules-file PRIVATE_JSON] [--deployment-file PRIVATE_JSON] [--icon-path ABSOLUTE_PNG]; or ABSOLUTE_EMPTY_ROOT HTTPS_MANIFEST_URL IMAGE_REPOSITORY PUBLIC_KEY_FILE PORT --generate-only|--start');
+    throw new Error('Usage: athena-install.js --local ABSOLUTE_EMPTY_ROOT PORT --generate-only|--start [--with-frost --haassist-settings-file PRIVATE_JSON] [--instance NAME] [--modules-file PRIVATE_JSON] [--deployment-file PRIVATE_JSON] [--icon-path ABSOLUTE_PNG]; or ABSOLUTE_EMPTY_ROOT HTTPS_MANIFEST_URL IMAGE_REPOSITORY PUBLIC_KEY_FILE PORT --generate-only|--start');
   }
   if (mode === '--start' && process.platform !== 'linux') throw new Error('Starting installations requires Linux Docker Compose');
   const trust = source ? undefined : trustFromEnv({ ATHENA_RELEASE_URL: url, ATHENA_RELEASE_REPOSITORY: repository,
@@ -191,6 +197,7 @@ async function main() {
   const readOption = flag => options[flag] ? JSON.parse(fs.readFileSync(options[flag], 'utf8')) : undefined;
   generateInstall({ root, trust, release, source, port: Number(portArg), withFrost,
     modules: readOption('--modules-file'), deployment: readOption('--deployment-file'),
+    haassistSettings: readOption('--haassist-settings-file'),
     instance: options['--instance'], ...(options['--icon-path'] ? { iconPath: options['--icon-path'] } : {}) });
   if (mode === '--generate-only') {
     console.log('Installation artifacts generated; nothing started. Secrets are in state/secrets (not printed).');
