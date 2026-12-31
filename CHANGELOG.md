@@ -3,6 +3,15 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.2](https://github.com/snfx-johaver/Athena/compare/v5.149.1...v5.149.2) (2026-12-31)
+
+
+### Fixed
+
+* include all room entities in home reads ([518da72](https://github.com/snfx-johaver/Athena/commit/518da727c0daa978be1259492605700fcaa62675))
+* support general Home Assistant state reads ([367ca89](https://github.com/snfx-johaver/Athena/commit/367ca89b17865f14835cdeaa19fde0770901f79e))
+* update ws to patched release ([d182989](https://github.com/snfx-johaver/Athena/commit/d1829892a6c657cc93052b36dd9c0cca52caacbe))
+
 ## [5.149.1](https://github.com/snfx-johaver/Athena/compare/v5.149.0...v5.149.1) (2026-12-30)
 
 
