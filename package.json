@@ -198,7 +198,7 @@
     "sanitize-html": "2.18.1",
     "undici": "^7.30.5",
     "uuid": "^14.0.3",
-    "ws": "^8.23.0",
+    "ws": "^8.23.2",
     "yaml": "^2.9.1",
     "yauzl": "^3.4.0"
   },
@@ -208,7 +208,7 @@
       "domutils": "4.1.2"
     },
     "@openclaw/gateway-client": {
-      "ws": "^8.23.0"
+      "ws": "^8.23.2"
     }
   },
   "devDependencies": {
