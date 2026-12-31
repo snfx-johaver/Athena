@@ -339,12 +339,32 @@ a different file, the current workspace (or repository guidance) wins and the
 previous canonical file is saved under `--backup`. Canonical-only files stay in
 place and are listed as `targetOnly`; review them in the dry run, because Frost
 will see them after the switch (for example `MEMORY.md`, `BOOTSTRAP.md` or
-skills). Links, special files, file/directory clashes and a second run are refused.
+skills). Links, special files and file/directory clashes are refused. A completed
+rerun checks the receipt and all six guidance hashes, then does nothing; it
+never copies the old workspace again. Changed guidance or a mismatched receipt
+stops for operator review rather than overwriting newer files.
 
-Put the script and a `guidance/` directory with the six files from
-`integrations/openclaw/native-guidance/` in a private host directory writable by
-the container's `node` user. `gateway` is the generated Compose service name.
-Set `OLD` to the current Frost workspace shown by `agents list`.
+In Wave 3, stage the script and the six files `AGENTS.md`, `SOUL.md`,
+`IDENTITY.md`, `USER.md`, `frost-writing.md` and `frost-calls.md` from the
+reviewed repository revision in a private host directory writable by the
+container's `node` user. Verify the staged bytes against that revision before
+running; for example, from the repository root:
+
+```sh
+S=/absolute/private/reconcile
+for f in AGENTS.md SOUL.md IDENTITY.md USER.md frost-writing.md frost-calls.md; do
+  cmp "integrations/openclaw/native-guidance/$f" "$S/guidance/$f" || exit 1
+  sha256sum "integrations/openclaw/native-guidance/$f" "$S/guidance/$f"
+done
+cmp scripts/frost-workspace-reconcile.cjs "$S/frost-workspace-reconcile.cjs" || exit 1
+```
+
+`gateway` is the generated Compose service name; confirm it for the installation.
+Set `OLD` to the current Frost workspace shown by `agents list` (the reported
+legacy path is `/home/node/.openclaw/frost-native-5122rc/workspaces/frost-mind`;
+verify rather than assuming it).
+For a completed rerun, retain the original legacy `OLD` from the receipt, not
+the now-current canonical workspace.
 
 ```sh
 S=/absolute/private/reconcile
@@ -360,6 +380,9 @@ oc node /reconcile/frost-workspace-reconcile.cjs --from "$OLD" --to "$N/workspac
 # Review the dry run, then:
 oc node /reconcile/frost-workspace-reconcile.cjs --from "$OLD" --to "$N/workspace" \
   --guidance /reconcile/guidance --apply --backup "$N/migration-backups/canonical-workspace"
+# Verify the receipt and the six target hashes against the staged guidance:
+oc node /reconcile/frost-workspace-reconcile.cjs --from "$OLD" --to "$N/workspace" \
+  --guidance /reconcile/guidance
 oc node /app/openclaw.mjs config set agents.defaults.workspace "$N/workspace"
 oc node /app/openclaw.mjs config set agents.entries.frost.workspace "$N/workspace"
 oc node /app/openclaw.mjs config validate
@@ -374,7 +397,10 @@ only Frost's workspace may differ from the first; an agent without its own
 checkpoint: the application's pre-install checkpoint excludes native state. It
 contains credentials, so keep it private. Rollback restores both configuration
 values to their previous settings; files Frost wrote after the switch remain in
-the canonical workspace.
+the canonical workspace. If an apply fails before the receipt is written, do
+not treat a rerun as completed: stop and restore from the checkpoint before
+retrying with a new backup path. A completed rerun reports
+`alreadyReconciled: true` and does not change workspace or backup files.
 
 ## Release trust, not an invented release feed
 
