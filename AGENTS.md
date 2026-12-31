@@ -19,7 +19,7 @@ Short on purpose. Reference material lives in `docs/`.
 9. **Stop rule:** before ending for any reason, post the reason and exact next step on the tracking PR.
 10. **Lean mode:**
     - "Stock only" means no Gateway/OpenClaw core patches. Athena app code may add wrappers, routes and state as needed.
-    - Effects that cannot be proven exactly-once ship as: owner tap → one-use receipt → attempt once → result or `unknown` (never retried, owner notified). No cross-process atomicity proof required. This applies to calls, messages, board posts and calendar writes.
+    - Effects that cannot be proven exactly-once ship as: owner tap → one-use receipt → attempt once → result or `unknown` (never retried, owner notified). No cross-process atomicity proof required. This applies to calls, messages, board posts and calendar writes; own-calendar events without attendees use the one-step confirmation exception in decision 21.
     - Owner button: owner tap, receipt bound to action + target, single use. No turn-race or language-race proofs.
     - Reports: pass / fail / not run, one-line reason. No caveat paragraphs.
 
@@ -35,6 +35,9 @@ Short on purpose. Reference material lives in `docs/`.
 19. **MCP registration:** MCP registration is generated through the installer; `haassist` is the Home Assistant server.
 20. **#976 approval model:** exact-brief confirmation in the authenticated browser, with an account + session + intent-bound one-use two-minute receipt consumed before external I/O, spawned-worker dispatch disabled, and call-report generation rebinding recorded as the owner-accepted single-tenant limitation. This decision record does not establish implementation or deployment.
 
+## Owner decisions 31-12-2026 (binding)
+21. **Confirmation gates:** use confirmation gates for outbound or irreversible actions. Creating, editing or deleting an own-calendar event without attendees is one-step, with an automatic inline conflict check that warns without blocking. Events with attendees and external sends retain staged confirmation. Location is optional in the UI, tool schema, validation and API payload.
+
 ## Authorisation
 - **GO (log one line):** code, PRs, merge on green, releases, installs, operator replacement, config/allowlists, Workshop mode, restarts, rollbacks, bookkeeping deletes, read-only calls and self-tests, smoke tests.
 - **GO WITH CHECKPOINT:** durable-data migrations/restores; the stock pre-install checkpoint counts.
@@ -49,6 +52,9 @@ Short on purpose. Reference material lives in `docs/`.
 - Reply in the language of the current turn (EN or NL); never bilingual.
 - Evidence goes in PR/issue comments; temp files under `.tmp/`, never committed.
 - Never repeat a failed call unchanged.
+
+## Session hygiene
+- Each worker closes its own session and branch when its PR merges or is abandoned; the coordinator sweeps daily.
 
 ## Testing and release
 - PR: `npm run ci:fast` plus exact-head hosted Regression before merge.
