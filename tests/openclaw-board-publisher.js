@@ -604,8 +604,13 @@ async function main() {
   const invocation = { sessionId: 'session', sessionKey: 'agent:frost:session',
     runId: 'run', toolCallId: 'call' };
   assert.equal(frostEffectPolicy(effect, { ...invocation, agentId: 'frost-mind' }).block, true);
+  const atlasSend = frostEffectPolicy(effect, { ...invocation, agentId: 'atlas' });
+  assert.equal(atlasSend.block, true);
+  assert.match(atlasSend.blockReason, /NEXUS.*owner receipt/);
   assert.equal(frostEffectPolicy(effect, { ...invocation, agentId: 'frost' }).requireApproval.pluginId,
     'snfx-board-publisher');
+  assert.equal(frostEffectPolicy(effect, { ...invocation, agentId: 'nexus' }).requireApproval.pluginId,
+    'snfx-board-publisher', 'NEXUS keeps its existing app-owned receipt path');
   for (const toolName of ['outlook_mail_write', 'outlook_calendar_write', 'microsoft_todo_write',
     'onedrive_upload', 'onedrive_update', 'onedrive_metadata_update', 'onedrive_create_folder']) {
     const graphEffect = { toolName, params: { action: 'fixture' } };

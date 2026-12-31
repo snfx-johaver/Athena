@@ -37,7 +37,7 @@ const DOMAIN_SOURCE_GUIDANCE = Object.freeze({
   hearth: [LEGACY_DOMAIN_SOURCE_GUIDANCE.aureus, LEGACY_DOMAIN_SOURCE_GUIDANCE.pulse,
     'HEARTH alone owns Home Assistant, Home, Media Ops, finance and wellbeing. For wellbeing-trends invoke pulse_boards_refresh once; source facts and the retained pulse board slug remain authoritative. Do not publish model-authored wellbeing facts.'].join('\n'),
   atlas: [LEGACY_DOMAIN_SOURCE_GUIDANCE.atlas, LEGACY_DOMAIN_SOURCE_GUIDANCE.envoy,
-    'ATLAS also owns Communication and Social; preserve existing private accounts and approval boundaries.'].join('\n'),
+    'ATLAS owns public-safe research and social drafts only; messaging and calls belong to NEXUS. Drafts are not publication.'].join('\n'),
   nexus: NEXUS_SOURCE_GUIDANCE,
   forge: LEGACY_DOMAIN_SOURCE_GUIDANCE.forge,
   keeper: LEGACY_DOMAIN_SOURCE_GUIDANCE.keeper,

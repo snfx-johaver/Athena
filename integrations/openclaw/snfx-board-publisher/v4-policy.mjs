@@ -90,6 +90,9 @@ export function createFrostSpawnGuard(openStore, logger) {
 }
 
 export function frostEffectPolicy(event, context) {
+  if (event.toolName === "messaging_send" && context?.agentId === "atlas") {
+    return { block: true, blockReason: "Outbound messaging belongs to NEXUS and requires its owner receipt." };
+  }
   const effect = effects.has(event.toolName)
     || event.toolName === "presentation_publish_board" && event.params?.validate_only !== true
     || event.toolName === "hearth_assist" && !assistReads.has(event.params?.operation);
