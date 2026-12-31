@@ -1474,6 +1474,14 @@ async function httpTurnFixture(options = {}) {
       assert.doesNotMatch(JSON.stringify(result), /private upstream error/);
       assert.strictEqual(scenario.clients[0].calls.some(call => call.method === 'agent'), false);
     }
+    const stock = { effectiveTools: pending };
+    const stockPackages = fakePackages(stock);
+    stock.initializeError = new stockPackages.GatewayClientRequestError(
+      'unknown method: tools.initialize', { code: 'INVALID_REQUEST' });
+    assert.strictEqual((await runOpenclawAgentTurn(optionsFor(stock, {
+      clientPackages: stockPackages, preflightTools: true, requiredToolPrefixes: ['network_read__'],
+    }))).code, 'capability_discovery_unsupported');
+    assert.strictEqual(stock.clients[0].calls.some(call => call.method === 'agent'), false);
     const conflict = { effectiveTools: discovered };
     const packages = fakePackages(conflict);
     conflict.patchError = new packages.GatewayClientRequestError('session changed', {
