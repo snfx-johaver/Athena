@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.151.1](https://github.com/snfx-johaver/Athena/compare/v5.151.0...v5.151.1) (2026-12-31)
+
+
+### Documentation
+
+* record decision 22 change windows ([#1043](https://github.com/snfx-johaver/Athena/issues/1043)) ([c90c0b0](https://github.com/snfx-johaver/Athena/commit/c90c0b049d1de8e108edfe388901e6a93f2d9fd4))
+
 ## [5.151.0](https://github.com/snfx-johaver/Athena/compare/v5.150.2...v5.151.0) (2026-12-31)
 
 
