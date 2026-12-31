@@ -385,8 +385,9 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       create: context => ({
         name, description, catalogMode: "direct-only",
         parameters: { ...objectSchema({ widgetId: text(128) }), required: ["widgetId"] },
-        async execute(_id, params) {
+        async execute(_id, params, signal) {
           const assertCurrent = () => {
+            signal?.throwIfAborted();
             if (typeof context?.agentId !== "string" || !context.agentId.trim()
                 || typeof context.sessionKey !== "string" || !context.sessionKey.trim()
                 || typeof context.assertInvocationCurrent !== "function") {
@@ -396,7 +397,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
           };
           assertCurrent();
           exactObject(params, ["widgetId"]);
-          const data = await catalog();
+          const data = await catalog(signal, assertCurrent);
           assertCurrent();
           const enabled = new Set(data.catalog.filter(widget => widget.enabled).map(widget => widget.id));
           if (type === UPDATE_TYPE && (data.widgetPresentation.update?.mode !== "source-refresh"

@@ -20,12 +20,13 @@ async function main() {
       if (!active) throw new Error('Invocation retired');
     },
   };
+  const tools = {};
   function tool(context) {
-    let present;
     registerPresentationTools({ registerTool(registration) {
       if (registration.create) {
         const candidate = registration.create(context);
-        if (candidate.name === 'presentation_present_widget') present = candidate;
+        if (['presentation_present_widget', 'presentation_update_widget',
+          'presentation_clear_widget'].includes(candidate.name)) tools[candidate.name] = candidate;
       }
     } }, {
       endpoint: 'https://fixture.invalid/api/frost/boards',
@@ -38,10 +39,11 @@ async function main() {
         return Response.json(catalog);
       },
     });
-    return present;
+    return tools;
   }
   const request = widgetId => ({ widgetId, behavior: ['open'] });
-  const present = tool(actor);
+  const { presentation_present_widget: present, presentation_update_widget: update,
+    presentation_clear_widget: clear } = tool(actor);
   for (const widget of catalog.catalog) {
     const output = await present.execute('fixture-call', request(widget.id));
     assert.equal(output.details.status, 'requested');
@@ -51,7 +53,8 @@ async function main() {
 
   const before = fetches;
   await assert.rejects(tool({ ...actor, assertInvocationCurrent: undefined })
-    .execute('fixture-call', request('navigator')), /current native session invocation/);
+    .presentation_present_widget.execute('fixture-call', request('navigator')),
+  /current native session invocation/);
   active = false;
   await assert.rejects(present.execute('fixture-call', request('navigator')), /Invocation retired/);
   assert.equal(fetches, before, 'Missing or retired authority must not read the catalog');
@@ -61,11 +64,24 @@ async function main() {
   await assert.rejects(present.execute('fixture-call', request('navigator')), /Invocation retired/);
   onFetch = () => {};
   active = true;
-  const abort = new AbortController();
-  abort.abort();
-  await assert.rejects(present.execute('fixture-call', request('navigator'), abort.signal),
-    { name: 'AbortError' });
-  console.log('Widget presentation binding: catalog-wide requests and retired invocations pass');
+  for (const [candidate, params] of [
+    [present, request('navigator')],
+    [update, { widgetId: 'clock' }],
+    [clear, { widgetId: 'clock' }],
+  ]) {
+    const abort = new AbortController();
+    abort.abort();
+    await assert.rejects(candidate.execute('fixture-call', params, abort.signal), { name: 'AbortError' });
+  }
+  for (const [candidate, params] of [
+    [update, { widgetId: 'clock' }],
+    [clear, { widgetId: 'clock' }],
+  ]) {
+    const abort = new AbortController();
+    onFetch = () => abort.abort();
+    await assert.rejects(candidate.execute('fixture-call', params, abort.signal), { name: 'AbortError' });
+  }
+  console.log('Widget presentation binding: catalog-wide requests, cancellation and retirement pass');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

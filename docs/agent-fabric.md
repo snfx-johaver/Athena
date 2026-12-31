@@ -77,8 +77,9 @@ first. Other widgets explicitly report refresh unavailable.
 close control and layout preference, preserving positions, source data, boards
 and task/audit history. Present, update and clear require current native agent/session identity
 and the V2 `assertInvocationCurrent` capability, which owns invocation/run
-currency. The native plugin factory does not expose a `runId` field; it must
-not be invented or required from model arguments. Update and clear
+currency. Stock 2026.12.5 may also pass runtime `runId` through its factory
+context, but the integration does not use it as currentness authority and never
+accepts it from model arguments. Update and clear
 accept only `widgetId`, and return **requested**, never refreshed or cleared.
 Their direct/deferred tool results require exact tool/type/run/session binding;
 SNFX supplies task/run/request IDs and the browser's current owned conversation
@@ -95,6 +96,9 @@ this is not a universal domain-action API. Present rechecks the invocation
 before and after its catalogue read. The separate authenticated conversation
 widget-session resolver is currently consumed only by Navigator. It must not be
 added mechanically to source-scoped plugins or used as permission to act.
+Present, update and dismiss propagate native cancellation through the catalogue
+read and reject an aborted or retired invocation before returning a request.
+These remain UI requests, not confirmation of browser application.
 
 | Widget/domain | Current contract | Gap and next step |
 | --- | --- | --- |

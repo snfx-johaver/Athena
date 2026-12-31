@@ -64,13 +64,13 @@ try {
       let activeSession = session;
       let current = true;
       const { context } = resolveOpenClawPluginToolInputs({
-        options: { config, runId: "native-run-not-a-plugin-context-field",
+        options: { config, runId: "native-run-fixture",
           agentSessionKey: session, sessionId: "physical-session-fixture" },
         resolvedConfig: config, runtimeConfig: config, getRuntimeConfig: () => config,
       });
       assert.equal(context.agentId, "main");
       assert.equal(context.sessionKey, session);
-      assert.equal(Object.hasOwn(context, "runId"), false);
+      assert.equal(context.runId, "native-run-fixture");
       const record = { id: "snfx-board-publisher", enabled: true, status: "loaded" };
       const registry = { plugins: [record], memoryCapabilities: [] };
       const entry = { pluginId: record.id, contextVersion: 2, source: presentation };
@@ -81,6 +81,7 @@ try {
           if (activeSession !== session) throw new Error("Fixture session changed");
         } } : {}),
       });
+      assert.equal(factoryContext.runId, "native-run-fixture");
       const tool = bindPluginToolCallbacks(entry, registry, registration.create(factoryContext),
         factoryContext.assertInvocationCurrent);
       return { tool, retire() { current = false; },
