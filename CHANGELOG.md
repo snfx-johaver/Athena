@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.10](https://github.com/snfx-johaver/Athena/compare/v5.149.9...v5.149.10) (2026-12-31)
+
+
+### Fixed
+
+* **atlas:** deny outbound messaging authority ([#1035](https://github.com/snfx-johaver/Athena/issues/1035)) ([25bb660](https://github.com/snfx-johaver/Athena/commit/25bb66001f9fa891acde3d9c1f38bb51ffaf5d97))
+
 ## [5.149.9](https://github.com/snfx-johaver/Athena/compare/v5.149.8...v5.149.9) (2026-12-31)
 
 
