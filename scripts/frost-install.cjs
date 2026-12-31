@@ -14,6 +14,17 @@ const ROOT = path.resolve(__dirname, '..');
 const NATIVE_IMAGE = 'ghcr.io/openclaw/openclaw:2026.12.5-browser@sha256:5cdcda49254f75780549e2f5e93323a926190ec44e3a181e55c278bad7fc58c0';
 const AGENT_IDS = ['frost', 'grid', 'hearth', 'atlas', 'nexus', 'forge', 'keeper'];
 const PERSONA_IDS = AGENT_IDS.filter(id => id !== 'frost');
+const HAASSIST_TOOLS = [
+  'homeassistant__GetLiveContext',
+  'intent__HassTurnOn',
+  'intent__HassTurnOff',
+  'intent__HassSetPosition',
+  'intent__HassStopMoving',
+  'light__HassLightSet',
+  'climate__HassClimateSetTemperature',
+  'fan__HassFanSetSpeed',
+  'llm__GetDateTime',
+];
 const FORGE_MODEL = 'github-copilot/gpt-6.2-sol';
 const GUIDANCE = ['AGENTS.md', 'SOUL.md', 'IDENTITY.md', 'USER.md',
   'frost-writing.md', 'frost-calls.md'];
@@ -38,6 +49,32 @@ function sourceBytes(root, relative) {
     throw new Error(`Expected regular repository source: ${relative}`);
   }
   return fs.readFileSync(file);
+}
+
+function validateHaassistSettings(settings) {
+  const keys = ['bearerToken', 'url', 'weatherEntity'];
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)
+      || Object.keys(settings).sort().join(',') !== keys.join(',')) {
+    throw new Error('Private HA Assist settings require exactly url, bearerToken and weatherEntity');
+  }
+  const { url: value, bearerToken, weatherEntity } = settings;
+  if (typeof value !== 'string' || !value || value !== value.trim()) {
+    throw new Error('Private HA Assist URL must be explicit');
+  }
+  let url;
+  try { url = new URL(value); }
+  catch { throw new Error('Private HA Assist URL is invalid'); }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
+      || url.pathname !== '/api/mcp/assist' || url.search || url.hash) {
+    throw new Error('Private HA Assist URL must select /api/mcp/assist without credentials, query or fragment');
+  }
+  if (typeof bearerToken !== 'string' || !/^[A-Za-z0-9._~+/-]+={0,}$/.test(bearerToken)) {
+    throw new Error('Private HA Assist bearer token is invalid');
+  }
+  if (typeof weatherEntity !== 'string' || !/^weather\.[a-z0-9_]+$/.test(weatherEntity)) {
+    throw new Error('Private HA Assist weather entity is invalid');
+  }
+  return { url: url.href, bearerToken, weatherEntity };
 }
 
 function runtimeSources(root = ROOT) {
@@ -99,8 +136,9 @@ function validateFrostModel(model) {
   return model;
 }
 
-function prepareFrost(root, { model, password }) {
+function prepareFrost(root, { model, password, haassistSettings }) {
   validateFrostModel(model);
+  const haassist = validateHaassistSettings(haassistSettings);
   const files = runtimeSources();
   fs.mkdirSync(path.join(root, 'native'), { mode: 0o700 });
   const bundleRoot = path.join(root, 'native', 'bundle');
@@ -138,6 +176,18 @@ function prepareFrost(root, { model, password }) {
       },
       entries: nativeAgentEntries(model),
     },
+    mcp: {
+      servers: {
+        haassist: {
+          enabled: true,
+          url: haassist.url,
+          transport: 'streamable-http',
+          sslVerify: true,
+          headers: { Authorization: `Bearer ${haassist.bearerToken}` },
+          toolFilter: { include: [...HAASSIST_TOOLS] },
+        },
+      },
+    },
     tools: {},
     plugins: {
       allow: ['browser', 'snfx-board-publisher', 'skill-workshop'],
@@ -155,7 +205,14 @@ function prepareFrost(root, { model, password }) {
         },
         'snfx-board-publisher': {
           enabled: true,
-          config: { nativePrimary: true, endpoint: 'http://app:3000/api/frost/boards' },
+          hooks: { allowConversationAccess: true },
+          config: {
+            nativePrimary: true,
+            endpoint: 'http://app:3000/api/frost/boards',
+            hearthAssist: true,
+            ingressReplies: true,
+            weatherEntity: haassist.weatherEntity,
+          },
         },
       },
     },
@@ -195,4 +252,7 @@ function prepareFrost(root, { model, password }) {
   };
 }
 
-module.exports = { prepareFrost, runtimeSources, nativeAgentEntries, validateFrostModel, NATIVE_IMAGE, GUIDANCE, PLUGINS };
+module.exports = {
+  prepareFrost, runtimeSources, nativeAgentEntries, validateFrostModel, validateHaassistSettings,
+  NATIVE_IMAGE, GUIDANCE, PLUGINS,
+};

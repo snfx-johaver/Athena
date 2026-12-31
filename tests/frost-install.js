@@ -15,13 +15,20 @@ const { configureFrostExperiences } = require('../integrations/openclaw/configur
 
 const repository = path.resolve(__dirname, '..');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-frost-install-'));
+const haassistSettings = {
+  url: 'http://ha.example.test/api/mcp/assist',
+  bearerToken: 'SYNTHETIC_HAASSIST_TOKEN',
+  weatherEntity: 'weather.home',
+};
 const previousWorkshopFlag = process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
 delete process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const generateFrostInstall = (options, settings = haassistSettings) =>
+  generateInstall({ ...options, haassistSettings: settings });
 try {
   const root = path.join(temp, 'fresh');
-  generateInstall({ root, source: true, withFrost: true, frostModel: 'fixture/model' });
+  generateFrostInstall({ root, source: true, withFrost: true, frostModel: 'fixture/model' });
   const compose = json(path.join(root, 'compose.yaml'));
   const native = compose.services.gateway;
   assert.equal(native.container_name, `${compose.name}-openclaw-1`, 'Visible native container names identify OpenClaw');
@@ -38,6 +45,7 @@ try {
   assert.deepEqual(native.command, ['node', 'openclaw.mjs', 'gateway', '--port', '18789']);
   assert.deepEqual(native.healthcheck.test, ['CMD', 'node', '/app/openclaw.mjs', 'health', '--json']);
   assert.doesNotMatch(JSON.stringify(compose), /docker\.sock|privileged|noSandbox|cap_add|host\.docker/);
+  assert(!JSON.stringify(compose).includes(haassistSettings.bearerToken), 'HA Assist credentials stay out of Compose');
   const configPath = path.join(root, 'native', 'state', 'openclaw.json');
   const config = json(configPath);
   assert.equal(config.agents.defaults.model.primary, 'fixture/model');
@@ -67,7 +75,7 @@ try {
   }
   assert.deepEqual(config.agents.entries.forge.model, { primary: 'github-copilot/gpt-6.2-sol', fallbacks: [] });
   const localRoot = path.join(temp, 'fresh-local');
-  generateInstall({ root: localRoot, source: true, withFrost: true, frostModel: 'llama/qwen3.8-27b' });
+  generateFrostInstall({ root: localRoot, source: true, withFrost: true, frostModel: 'llama/qwen3.8-27b' });
   const localConfig = json(path.join(localRoot, 'native', 'state', 'openclaw.json'));
   assert.deepEqual(localConfig.agents.entries.frost.model, { primary: 'llama/qwen3.8-27b', fallbacks: [] },
     'Local onboarding keeps the requested model until a real provider catalog is supplied');
@@ -106,7 +114,7 @@ try {
   const optInRoot = path.join(temp, 'fresh-workshop-opt-in');
   process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED = 'true';
   try {
-    generateInstall({ root: optInRoot, source: true, withFrost: true, frostModel: 'fixture/model' });
+    generateFrostInstall({ root: optInRoot, source: true, withFrost: true, frostModel: 'fixture/model' });
   } finally {
     delete process.env.ATHENA_WORKSHOP_EXPERIMENTAL_ENABLED;
   }
@@ -119,8 +127,37 @@ try {
   assert.deepEqual(config.plugins.entries.browser, { enabled: true });
   assert.deepEqual(config.plugins.load.paths, ['/app/athena-plugins/snfx-board-publisher']);
   assert.deepEqual(config.plugins.entries['snfx-board-publisher'], {
-    enabled: true, config: { nativePrimary: true, endpoint: 'http://app:3000/api/frost/boards' },
+    enabled: true,
+    hooks: { allowConversationAccess: true },
+    config: {
+      nativePrimary: true,
+      endpoint: 'http://app:3000/api/frost/boards',
+      hearthAssist: true,
+      ingressReplies: true,
+      weatherEntity: 'weather.home',
+    },
   });
+  assert.deepEqual(config.mcp.servers.haassist, {
+    enabled: true,
+    url: haassistSettings.url,
+    transport: 'streamable-http',
+    sslVerify: true,
+    headers: { Authorization: `Bearer ${haassistSettings.bearerToken}` },
+    toolFilter: { include: [
+      'homeassistant__GetLiveContext',
+      'intent__HassTurnOn',
+      'intent__HassTurnOff',
+      'intent__HassSetPosition',
+      'intent__HassStopMoving',
+      'light__HassLightSet',
+      'climate__HassClimateSetTemperature',
+      'fan__HassFanSetSpeed',
+      'llm__GetDateTime',
+    ] },
+  });
+  for (const [id, agent] of Object.entries(config.agents.entries)) {
+    assert(!agent.tools.allow.some(name => name.startsWith('haassist__')), `${id} gets no direct haassist grant`);
+  }
   assert.equal(config.tools.alsoAllow, undefined, 'Tool grants are scoped to the owning native agent');
   assert.equal(config.plugins.entries['snfx-keeper-native'], undefined, 'optional account/source plugins remain unconfigured');
   assert.equal(config.gateway.auth.mode, 'password');
@@ -248,6 +285,7 @@ End: confirm, say goodbye, report what was agreed & what's open.
     assert.equal(entry.sha256, sha256(bytes));
     assert(!bytes.includes(Buffer.from(config.gateway.auth.password)), 'generated credentials never enter the build');
     assert(!bytes.includes(Buffer.from(presentationToken)), 'publisher credentials never enter the build');
+    assert(!bytes.includes(Buffer.from(haassistSettings.bearerToken)), 'HA Assist credentials never enter the build');
     assert(!bytes.includes(Buffer.from(config.agents.defaults.model.primary)), 'private model selection never enters the build');
   }
   if (process.platform !== 'win32') {
@@ -259,7 +297,7 @@ End: confirm, say goodbye, report what was agreed & what's open.
 
   fs.writeFileSync(path.join(workspace, 'USER.md'), 'private local preference');
   fs.writeFileSync(configPath, 'private existing configuration');
-  assert.throws(() => generateInstall({ root, source: true, withFrost: true, frostModel: 'fixture/other' }), /must be empty/);
+  assert.throws(() => generateFrostInstall({ root, source: true, withFrost: true, frostModel: 'fixture/other' }), /must be empty/);
   assert.equal(fs.readFileSync(path.join(workspace, 'USER.md'), 'utf8'), 'private local preference');
   assert.equal(fs.readFileSync(configPath, 'utf8'), 'private existing configuration');
   const lifecycleCalls = [];
@@ -277,27 +315,48 @@ End: confirm, say goodbye, report what was agreed & what's open.
   assert(lifecycleCalls.some(call => call.program === 'tar' && call.args.at(-1) === 'state'));
   assert(lifecycleCalls.every(call => !call.args.some(arg => String(arg).includes('native'))));
   const missingModel = path.join(temp, 'missing-model');
-  assert.throws(() => generateInstall({ root: missingModel, source: true, withFrost: true, frostModel: '' }), /FROST_MODEL/);
+  assert.throws(() => generateFrostInstall({ root: missingModel, source: true, withFrost: true, frostModel: '' }), /FROST_MODEL/);
   assert(!fs.existsSync(missingModel), 'invalid prerequisites fail before creating deployment state');
   for (const [name, frostModel] of [
     ['retired-voice-provider', 'llama-voice/qwen3.8-27b'],
   ]) {
     const rejectedRoot = path.join(temp, name);
-    assert.throws(() => generateInstall({
+    assert.throws(() => generateFrostInstall({
       root: rejectedRoot, source: true, withFrost: true, frostModel,
     }), /retired voice provider/);
     assert(!fs.existsSync(rejectedRoot), `${frostModel} is rejected before install state is created`);
   }
-  assert.throws(() => generateInstall({ root: path.join(repository, 'private-install-control'), source: true,
+  assert.throws(() => generateFrostInstall({ root: path.join(repository, 'private-install-control'), source: true,
     withFrost: true, frostModel: 'fixture/model' }), /outside the source checkout/);
   assert(!fs.existsSync(path.join(repository, 'private-install-control')));
   const link = path.join(temp, 'source-link');
   fs.symlinkSync(repository, link, process.platform === 'win32' ? 'junction' : 'dir');
-  assert.throws(() => generateInstall({ root: path.join(link, 'private-install-control'), source: true,
+  assert.throws(() => generateFrostInstall({ root: path.join(link, 'private-install-control'), source: true,
     withFrost: true, frostModel: 'fixture/model' }), /outside the source checkout/);
   fs.unlinkSync(link);
   assert.throws(() => generateInstall({ root: path.join(temp, 'release'), trust: {}, release: {},
     withFrost: true, frostModel: 'fixture/model' }), /source installation/);
+
+  const missingHaassist = path.join(temp, 'missing-haassist');
+  assert.throws(() => generateInstall({
+    root: missingHaassist, source: true, withFrost: true, frostModel: 'fixture/model',
+  }), /Private HA Assist settings/);
+  assert(!fs.existsSync(missingHaassist), 'Frost cannot be generated without its private HA Assist source');
+  const credentialUrl = new URL(haassistSettings.url);
+  credentialUrl.username = 'fixture';
+  credentialUrl.password = 'fixture';
+  for (const settings of [
+    { ...haassistSettings, url: credentialUrl.href },
+    { ...haassistSettings, url: 'http://ha.example.test/api/mcp/other' },
+    { ...haassistSettings, bearerToken: 'invalid token' },
+    { ...haassistSettings, weatherEntity: 'light.living_room' },
+  ]) {
+    const invalidRoot = path.join(temp, `invalid-haassist-${crypto.randomUUID()}`);
+    assert.throws(() => generateFrostInstall({
+      root: invalidRoot, source: true, withFrost: true, frostModel: 'fixture/model',
+    }, settings), /Private HA Assist/);
+    assert(!fs.existsSync(invalidRoot), 'Invalid HA Assist settings fail before creating install state');
+  }
 
   const defaultRoot = path.join(temp, 'default');
   generateInstall({ root: defaultRoot, source: true });
@@ -307,15 +366,21 @@ End: confirm, say goodbye, report what was agreed & what's open.
   assert(!fs.readFileSync(path.join(defaultRoot, 'state', 'secrets', 'runtime.env'), 'utf8').includes('OPENCLAW'));
 
   const cliRoot = path.join(temp, 'cli');
+  const haassistSettingsFile = path.join(temp, 'haassist-settings.json');
+  fs.writeFileSync(haassistSettingsFile, JSON.stringify(haassistSettings), { mode: 0o600 });
   const cli = spawnSync(process.execPath, [path.join(repository, 'scripts', 'athena-install.js'),
-    '--local', cliRoot, '19998', '--generate-only', '--with-frost'],
+    '--local', cliRoot, '19998', '--generate-only', '--with-frost',
+    '--haassist-settings-file', haassistSettingsFile],
   { encoding: 'utf8', env: { ...process.env, FROST_MODEL: 'fixture/model' } });
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /nothing started/);
   const cliConfig = json(path.join(cliRoot, 'native', 'state', 'openclaw.json'));
   assert.notEqual(cliConfig.gateway.auth.password, config.gateway.auth.password);
+  assert.deepEqual(cliConfig.mcp.servers.haassist, config.mcp.servers.haassist);
   assert(!cli.stdout.includes(cliConfig.gateway.auth.password));
   assert(!cli.stderr.includes(cliConfig.gateway.auth.password));
+  assert(!cli.stdout.includes(haassistSettings.bearerToken));
+  assert(!cli.stderr.includes(haassistSettings.bearerToken));
   const unsupported = spawnSync(process.execPath, [path.join(repository, 'scripts', 'athena-install.js'),
     path.join(temp, 'unsupported-release'), 'https://release.invalid/manifest', 'registry.invalid/app',
     path.join(temp, 'nonexistent-key'), '19997', '--generate-only', '--with-frost'], { encoding: 'utf8' });

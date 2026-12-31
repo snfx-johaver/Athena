@@ -10,6 +10,11 @@ const { prepareBoards, applyBoards, checkBrowser } = require('../scripts/frost-o
 
 async function main() {
   const options = { personas: 'grid,hearth', cron: '0 8 * * *', timeZone: 'UTC' };
+  const haassistSettings = {
+    url: 'http://ha.example.test/api/mcp/assist',
+    bearerToken: 'SYNTHETIC_HAASSIST_TOKEN',
+    weatherEntity: 'weather.home',
+  };
   const jobs = prepareBoards(options);
   assert.deepEqual(jobs.map(job => job.persona), ['grid', 'hearth']);
   assert(jobs.every(job => !job.enabled && job.nativeArguments.includes('--disabled') && job.nativeArguments.includes('--no-deliver')));
@@ -40,7 +45,9 @@ async function main() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-frost-onboarding-'));
   try {
     const root = path.join(temp, 'fresh');
-    generateInstall({ root, source: true, withFrost: true, frostModel: 'fixture/model' });
+    generateInstall({
+      root, source: true, withFrost: true, frostModel: 'fixture/model', haassistSettings,
+    });
     const lock = path.join(root, 'recovery', 'host.lock');
     const calls = [];
     const run = (program, args) => {

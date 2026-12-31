@@ -25,7 +25,9 @@ Scout/work publication is retired; retained records are not private source input
 
 For a fresh portable native installation, the existing ATHENA source installer
 can explicitly include the pinned Gateway recipe, safe plugin packages and
-generic guidance with `--with-frost`. See
+generic guidance with `--with-frost`. The option requires a private
+`--haassist-settings-file` so the generated config retains the HA Assist server,
+HEARTH wrapper and read-only weather source. See
 [`docs/athena-lifecycle.md`](../../docs/athena-lifecycle.md#optional-native-frost-source-installation).
 Default app-only and existing native installations are unchanged; this is not
 an automatic migration or authorization to replace private configuration.
@@ -71,7 +73,9 @@ The publisher can register exactly one optional `hearth_assist` tool with
 `plugins.entries["snfx-board-publisher"].config.hearthAssist: true`.
 It uses stock context-version-2 preparation/finalization, current HEARTH session
 authority and a one-use tool-call binding. Other agents, stale invocations,
-parameter changes and replays fail before dispatch. The default remains off.
+parameter changes and replays fail before dispatch. Fresh source installs enable
+it only with their private HA Assist settings; unrelated and existing configs
+remain unchanged.
 The standalone publisher package includes `hearth-assist.mjs`, `package.json`
 and `package-lock.json`, locking official MCP SDK `1.32.2` and its dependency
 closure with integrity hashes. Registry URLs are intentionally omitted using
@@ -79,8 +83,9 @@ npm's `--omit-lockfile-registry-resolved=true`: no private registry infrastructu
 is published, and `npm ci` uses the operator's approved registry without changing
 locked versions/integrities. The runtime must resolve this dependency through
 supported plugin installation, not core/dist imports.
-The existing source installer already uses this packager; no installer migration
-or new service is needed.
+The source installer packages this plugin and wires it to the required private
+HA Assist settings; no additional service or stock-runtime modification is
+needed.
 
 For a versioned state-directory plugin outside `/app`, prepare a **new isolated
 directory** with `node integrations/openclaw/package-board-publisher.js <stage>`,
