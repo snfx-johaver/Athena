@@ -24,6 +24,7 @@ const suites = [
   'frost-native-entry.js',
   'chat-history-intent.js',
   'agent-fabric-wiring.js',
+  'frost-browser-turn-bindings.js',
   'media-model-policy.js',
   'media-capture.js',
   'openclaw-conversation.js',

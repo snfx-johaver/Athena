@@ -357,6 +357,24 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.deepEqual(absent, []);
   });
 
+  await check('native session confirmation uses the prepared generation before submission', async () => {
+    const key = sessionKeyFor('official-fixture', 'frost');
+    const f = fixture({ preference: { ok: true, key, entry: {
+      sessionId: 'physical-session', lifecycleRevision: 'prepared-generation',
+    } } });
+    const confirmed = [];
+    const ended = [];
+    f.options.onNativeSessionBound = value => {
+      assert.equal(f.calls.some(call => call.method === 'chat.send'), false);
+      confirmed.push(value);
+    };
+    f.options.onNativeSessionEnded = value => ended.push(value);
+    assert.equal((await f.adapter.startNativeTurn(f.task)).ok, true);
+    assert.deepEqual(confirmed, [{ runId: 'reserved-run', agentId: 'frost', sessionKey: key,
+      sessionId: 'physical-session', lifecycleRevision: 'prepared-generation' }]);
+    assert.deepEqual(ended, [{ runId: 'reserved-run', agentId: 'frost', sessionKey: key }]);
+  });
+
   await check('Frost voice turns carry only six plain dialogue messages into the shared Chat agent', async () => {
     const f = fixture({ agentId: 'frost', describe: { session: null } });
     const dialogue = Array.from({ length: 10 }, (_, index) =>

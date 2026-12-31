@@ -66,6 +66,8 @@ function chatHandler(run, id) {
     startStreamingAiResponse() {},
     mcpContentChunk: text => `data: ${JSON.stringify({ text })}\n\n`,
     runOpenclawConversation: run,
+    sessionKeyFor: require('../lib/openclawAgent').sessionKeyFor,
+    captureBrowserTurn: () => () => {},
     greetingTemplate: require('../lib/frostGreetingTemplate').greetingTemplate,
     resolveResponseLanguage: require('../lib/responseLanguage').resolveResponseLanguage,
     handoverHoldingAnswer: require('../lib/responseLanguage').handoverHoldingAnswer,

@@ -1778,6 +1778,7 @@ snfx-online/
     frostActionStore.js       Durable queue, lease and outcome storage for board actions
     frostApprovalReceipts.js  Owner-reviewed staged intent and single-use ledger receipt foundation
     frostApprovalOrigin.js    Resolves native approval origins against the current session graph
+    frostBrowserTurnBindings.js  Private browser-session associations for native turns
     frostEffects.js           Effects ledger idempotency, crash recovery and no-blind-retry controls
     frostEffectsAdmin.js      Owner-only audited manual review of locked effects
     frostEffectsHttp.js       Authenticated HTTP boundary for native plugin writes into PostgreSQL effects ledger
@@ -2177,6 +2178,7 @@ snfx-online/
     frost-onboarding.js      Selected-job receipts, no-replay, shared locks and browser rejecting controls
     frost-hologram.js        Shared hologram rendering
     frost-effects.js         Effects ledger crash recovery, reconciliation and no-blind-retry controls
+    frost-browser-turn-bindings.js  Browser-session association, revocation and ambiguity checks
     frost-widget-calendar-policy.js Owner test Calendar policy and transactional lock controls
     frost-native-entry.js   Native chat and voice admission
     frost-calendar.js       Calendar reads, settings, native commands and selection lifecycle

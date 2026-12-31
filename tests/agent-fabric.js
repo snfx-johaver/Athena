@@ -610,7 +610,9 @@ function memoryRepository() {
     await service.executeTask(historic.id);
     assert.equal(summaries.length, 0);
     const background = await service.createTask({ ...input('background'), mode: 'native-task',
-      experience: 'agent' }, 'alice');
+      experience: 'agent' }, 'alice', {
+      onNativeTaskAdmitted() { throw new Error('background tasks must not inherit browser approval authority'); },
+    });
     assert.equal(background.ok, true);
     assert.equal(summaries.length, 0);
     delivered.length = 0;
@@ -892,12 +894,58 @@ function memoryRepository() {
     } finally { await db.close(); }
   });
 
+  await check('task ingress captures the server session before native enqueue without returning it', async () => {
+    const crypto = require('node:crypto');
+    const { createAgentRouter } = require('../lib/agentRouter');
+    const { createFrostBrowserTurnBindings } = require('../lib/frostBrowserTurnBindings');
+    const bindings = createFrostBrowserTurnBindings();
+    const repository = memoryRepository();
+    const conversationId = crypto.randomUUID();
+    const fakeRunId = crypto.randomUUID();
+    let taskBinding;
+    let browserSession;
+    const service = createAgentFabric({ repository, env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' },
+      readConversation: async () => ({ mode: 'agent' }),
+      adapters: new Map([['openclaw', { capabilities: { supportsApprovals: true },
+        admitNativeTurn: async () => ({ ok: true }) }]]) });
+    service.setDispatcher({ enqueue: async () => {
+      assert.ok(taskBinding, 'association is captured before enqueue');
+      assert.notEqual(taskBinding.runId, fakeRunId);
+      assert.equal(bindings.confirm({ ...taskBinding, sessionId: 'native-session',
+        lifecycleRevision: 'native-generation' }), true);
+    } });
+    const router = createAgentRouter({ service, repository, audit() {},
+      captureNativeTurn: req => native => {
+        browserSession = structuredClone(req.session);
+        taskBinding = { runId: native.runId, agentId: native.agentId || 'frost', sessionKey: native.sessionKey };
+        assert.equal(bindings.bind({ request: req, ...taskBinding }).ok, true);
+      } });
+    const result = await new Promise((resolve, reject) => {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+        json(payload) { resolve({ status: this.statusCode, payload }); } };
+      router.handle({ method: 'POST', url: '/tasks', sessionID: 'private-browser-id',
+        session: { authenticated: true, username: 'alice', userId: 'admin:alice', createdAt: Date.now() },
+        body: { mode: 'native-agent', runtimeId: 'openclaw', experience: 'chat', objective: 'Discuss the fixture',
+          conversationId, turnId: crypto.randomUUID(), nativeIds: { runId: fakeRunId },
+          sessionID: 'spoofed-browser-id' } }, res, error => reject(error || new Error('Task route did not respond')));
+    });
+    assert.equal(result.status, 202);
+    assert.equal(JSON.stringify(result.payload).includes('private-browser-id'), false);
+    const association = await bindings.resolve({ origin: { root: { ...taskBinding,
+      sessionId: 'native-session', lifecycleRevision: 'native-generation' }, toolCallId: 'fixture-call' },
+    client: { query: async () => ({ rows: [{ sess: browserSession }] }) },
+    verifyOwnerAccount: async (_client, value) => ({ id: value.session.userId,
+      username: value.session.username, credentialVersion: 1 }) });
+    assert.equal(association.sessionId, 'private-browser-id');
+  });
+
   await check('native Agent task follows its owned lens binding and preserves owner/session/model/idempotency', async () => {
     const crypto = require('crypto');
     const repository = memoryRepository();
     let queued = 0;
     let legacyCalls = 0;
     let admissions = 0;
+    let captured;
     const observed = [];
     const conversationId = crypto.randomUUID();
     const input = { mode: 'native-agent', experience: 'agent', runtimeId: 'openclaw', conversationId,
@@ -937,8 +985,13 @@ function memoryRepository() {
         },
       }]]),
     });
-    service.setDispatcher({ enqueue: async () => { queued++; }, cancel: async () => false });
-    const created = await service.createTask(input, 'alice');
+    service.setDispatcher({ enqueue: async () => {
+      assert.ok(captured, 'the trusted browser association is captured before enqueue');
+      queued++;
+    }, cancel: async () => false });
+    const created = await service.createTask(input, 'alice', {
+      onNativeTaskAdmitted: native => { captured = { runId: native.runId, sessionKey: native.sessionKey }; },
+    });
     assert.equal(created.ok, true);
     assert.equal(created.task.agent_id, 'atlas', 'the owned conversation lens wins over the client agentId');
     assert.equal(created.task.repository_context.chatModel, input.model);
@@ -946,6 +999,7 @@ function memoryRepository() {
     assert.equal(binding.origin, 'openclaw-native-v1');
     assert.equal(binding.agentId, 'atlas');
     assert.equal(binding.sessionKey, 'agent:atlas:selected-session');
+    assert.deepEqual(captured, { runId: binding.runId, sessionKey: binding.sessionKey });
     assert.notEqual(binding.runId, input.nativeIds.runId);
     assert.notEqual(binding.runId, input.repository_context.nativeAgent.runId);
     assert.deepEqual(created.task.capability_profiles, ['conversation-basic']);

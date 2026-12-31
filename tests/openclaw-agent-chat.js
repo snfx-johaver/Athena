@@ -394,6 +394,9 @@ async function httpTurnFixture(options = {}) {
   const modelMessages = options.messages || [{ role: 'user', content: options.prompt || 'what ios the time' }];
   const timers = new Set();
   const calls = [];
+  const turnBindings = require('../lib/frostBrowserTurnBindings').createFrostBrowserTurnBindings();
+  const { sessionKeyFor } = require('../lib/openclawAgent');
+  let browserSession;
   let cancelled = false;
   let unbound = false;
   let settled;
@@ -447,6 +450,13 @@ async function httpTurnFixture(options = {}) {
       return () => { unbound = true; unbind(); };
     },
     getGatewayEnv: () => ({}),
+    sessionKeyFor,
+    captureBrowserTurn: (request, native) => {
+      browserSession = structuredClone(request.session);
+      const binding = turnBindings.bind({ request, ...native });
+      assert.equal(binding.ok, true);
+      return binding.release;
+    },
     pkg: { version: 'fixture' },
     setInterval(fn, ms) {
       assert.strictEqual(ms, 4000);
@@ -463,7 +473,20 @@ async function httpTurnFixture(options = {}) {
         if (label === '[Frost] server chat timing instrumentation failure') timingLogs.push(JSON.parse(value));
       },
     },
-    runOpenclawConversation(turn) {
+    async runOpenclawConversation(turn) {
+      assert.equal(turnBindings.confirm({ runId: turn.reservedRunId, agentId: turn.agentId,
+        sessionKey: sessionKeyFor(turn.sessionId, turn.agentId), sessionId: 'native-session',
+        lifecycleRevision: 'native-generation' }), true);
+      const association = await turnBindings.resolve({
+        origin: { root: { runId: turn.reservedRunId, agentId: turn.agentId,
+          sessionKey: sessionKeyFor(turn.sessionId, turn.agentId), sessionId: 'native-session',
+          lifecycleRevision: 'native-generation' },
+        toolCallId: 'fixture-call' },
+        client: { query: async () => ({ rows: [{ sess: browserSession }] }) },
+        verifyOwnerAccount: async (_client, value) => ({ id: value.session.userId,
+          username: value.session.username, credentialVersion: 1 }),
+      });
+      assert.equal(association.sessionId, options.sessionId || 'new-conversation-cookie');
       calls.push(turn);
       return new Promise((resolve, reject) => {
         const complete = () => {
@@ -492,6 +515,7 @@ async function httpTurnFixture(options = {}) {
   app.use(express.json());
   app.post('/', (req, res) => {
     req.sessionID = options.sessionId || 'new-conversation-cookie';
+    req.session = { authenticated: true, createdAt: Date.now(), userId: 'admin:fixture', username: 'owner' };
     handler(req, res).then(settled, settled);
   });
   const server = http.createServer(app);

@@ -177,7 +177,7 @@ const { buildClockContext, currentTimeAnswer, createClockFastPath } = require('.
 const siteTime = require('./public/utils/siteTime');
 const { configure: configureFrostPersona, simpleCommandKind, simpleReply, displayText: assistantDisplayText } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
-const { runOpenclawConversation: runNativeConversation } = require('./lib/openclawAgent');
+const { runOpenclawConversation: runNativeConversation, sessionKeyFor } = require('./lib/openclawAgent');
 const { nativeContentDiscoveryMessage } = require('./integrations/openclaw/frost-core/automations.cjs');
 const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
@@ -537,7 +537,19 @@ const synthesizeToolResults = require('./lib/frostTurnRecovery').createTurnSynth
     normalizeSettingsStore(readJSON('settings.json')).settings.integrations || {}),
   verifyModel: verifyRecoveryModel,
 });
-const runOpenclawConversation = options => runNativeConversation({ ...options, synthesizeToolResults });
+const browserTurnBindings = require('./lib/frostBrowserTurnBindings').createFrostBrowserTurnBindings();
+const runOpenclawConversation = options => runNativeConversation({
+  ...options, synthesizeToolResults, onNativeSessionBound: browserTurnBindings.confirm,
+  onNativeSessionEnded: browserTurnBindings.end,
+});
+function captureBrowserTurn(request, native) {
+  const result = browserTurnBindings.bind({
+    request, runId: native.runId, agentId: native.agentId || 'frost', sessionKey: native.sessionKey,
+    ...(native.sessionId ? { nativeSessionId: native.sessionId } : {}),
+  });
+  if (!result.ok) logger.warn('app', 'Browser turn association unavailable', { code: result.code });
+  return result.ok ? result.release : () => {};
+}
 const clockFastPath = createClockFastPath({ settings: () => readJSON('settings.json') });
 const handleFastPath = createFastPathHandler({ clockFastPath, readOnlyFastPath });
 const agentFabricService = createAgentFabric({
@@ -569,6 +581,8 @@ const agentFabricService = createAgentFabric({
     weatherFastPath,
     readOnlyFastPath,
     synthesizeToolResults,
+    onNativeSessionBound: browserTurnBindings.confirm,
+    onNativeSessionEnded: browserTurnBindings.end,
     clockFastPath,
     keeperChatContext: query => keeperChatContext
       ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
@@ -2054,6 +2068,7 @@ app.use('/api/frost/grid/findings', requireAuth, verifyCsrfUnsafe,
 }));
 app.use('/api/frost', frostInteractiveAuth, createAgentRouter({
   service: agentFabricService,
+  captureNativeTurn: req => native => captureBrowserTurn(req, native),
   repository: agentFabricRepository,
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
   writeLimiter: agentTaskLimiter,
@@ -4103,10 +4118,7 @@ app.use('/api/communication/native/frost-effects', communicationBridge.authorize
     onError: communicationError,
   }));
 app.use('/api/communication/native/frost-approval-receipts', communicationBridge.authorizeEffects,
-  frostApprovalReceipts.createFrostApprovalEffectsRouter({
-    store: frostApprovalStore, resolveToolOrigin: frostApprovalOrigin.resolveToolOrigin,
-    onError: communicationError,
-  }));
+  frostApprovalReceipts.denyUnboundToolApprovals);
 const communicationCalendarService = require('./lib/communicationCalendar').createCommunicationCalendarService({
   accounts: communicationAccounts,
   apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),
@@ -9214,7 +9226,11 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
       };
       chatHoldingEmittedAtMs = Date.now();
       res.write(mcpContentChunk(handoverHoldingAnswer(responseLanguage)));
-      result = await runOpenclawConversation(modelInput);
+      const releaseBinding = captureBrowserTurn(req, {
+        runId, agentId: routedAgentId, sessionKey: sessionKeyFor(modelInput.sessionId, routedAgentId),
+      });
+      try { result = await runOpenclawConversation(modelInput); }
+      finally { releaseBinding(); }
     }
     const languageValidation = !fastReply?.text && result?.ok === true
       ? (typeof validateResponseLanguage === 'function'
@@ -11092,24 +11108,33 @@ initData().then(async () => {
                 responseLanguage };
             }
           }
-          let result = fastReply?.text ? { ok: true, text: fastReply.text } : await runOpenclawConversation({
-            ...turn,
-            agentId: routedAgentId,
-            env: getGatewayEnv(),
-            reservedRunId: runId,
-            sessionId: `${sessionId}:voice:${runId}`,
-            liveRequestKey: sessionId,
-            messages: [
-              ...((typeof responseLanguageInstruction === 'function'
-                ? [{ role: 'system', content: responseLanguageInstruction(responseLanguage) }]
-                : [])),
-              ...dialogue.slice(-12),
-              ...turn.messages,
-            ],
-            clientVersion: pkg.version,
-            routeCompletedAtMs: Date.now(),
-            signal: turn.signal,
-          });
+          let result = fastReply?.text ? { ok: true, text: fastReply.text } : null;
+          if (!result) {
+            const nativeSessionSeed = `${sessionId}:voice:${runId}`;
+            const releaseBinding = captureBrowserTurn(req, {
+              runId, agentId: routedAgentId, sessionKey: sessionKeyFor(nativeSessionSeed, routedAgentId),
+            });
+            try {
+              result = await runOpenclawConversation({
+                ...turn,
+                agentId: routedAgentId,
+                env: getGatewayEnv(),
+                reservedRunId: runId,
+                sessionId: nativeSessionSeed,
+                liveRequestKey: sessionId,
+                messages: [
+                  ...((typeof responseLanguageInstruction === 'function'
+                    ? [{ role: 'system', content: responseLanguageInstruction(responseLanguage) }]
+                    : [])),
+                  ...dialogue.slice(-12),
+                  ...turn.messages,
+                ],
+                clientVersion: pkg.version,
+                routeCompletedAtMs: Date.now(),
+                signal: turn.signal,
+              });
+            } finally { releaseBinding(); }
+          }
           if (!result?.ok || !result.text) {
             result = { ...result, ok: false, text: responseLanguageUnavailable(responseLanguage), responseLanguage };
           }

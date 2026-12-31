@@ -170,7 +170,7 @@ async function checkOwnerReview() {
 
 async function checkApprovalReceipts() {
   const express = require('express');
-  const { createFrostApprovalReceipts, createFrostApprovalRouter } = require('../lib/frostApprovalReceipts');
+  const { createFrostApprovalReceipts, createFrostApprovalRouter, denyUnboundToolApprovals } = require('../lib/frostApprovalReceipts');
   const db = new PGlite();
   await db.exec(fs.readFileSync(path.join(__dirname, '../migrate/015_frost_effects.sql'), 'utf8'));
   await applyAuditMigration(db);
@@ -208,11 +208,20 @@ async function checkApprovalReceipts() {
   let actor = session;
   const app = express(); app.use(express.json());
   app.use('/approval', (req, _res, next) => { req.session = actor; next(); }, createFrostApprovalRouter({ store }));
+  let blockedOperations = 0;
+  app.use('/unbound-tool', denyUnboundToolApprovals, (_req, res) => { blockedOperations++; res.sendStatus(200); });
   const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
   const url = `http://127.0.0.1:${server.address().port}/approval`;
   const decision = (id, body) => fetch(`${url}/${id}/decision`, { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   try {
+    for (const operation of ['stage', 'status', 'claim']) {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/unbound-tool`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operation }) });
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).code, 'approval-ingress-unverified');
+    }
+    assert.equal(blockedOperations, 0, 'Unbound tool operations cannot reach the receipt store');
     await assert.rejects(disabled.stage({ session, tool: 'messaging.send', action, origin }), { code: 'approval-origin-unverified' });
     await assert.rejects(store.stage({ session, tool: 'messaging.send', action,
       origin: { conversationId: 'conversation', root: origin.root,

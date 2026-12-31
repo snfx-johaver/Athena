@@ -1090,6 +1090,9 @@ async function main() {
     const delivered = [];
     const routeTimings = [];
     const talkTimings = [];
+    const turnBindings = require('../lib/frostBrowserTurnBindings').createFrostBrowserTurnBindings();
+    const { sessionKeyFor } = require('../lib/openclawAgent');
+    let browserSession;
     let resolveSnapshot;
     const snapshotPromise = new Promise(resolve => { resolveSnapshot = resolve; });
     let activeSnapshot = snapshotPromise;
@@ -1107,6 +1110,13 @@ async function main() {
           stop: async () => { stopped++; } };
       },
       getGatewayEnv: () => ({}), DATA_DIR: 'test', pkg: { version: 'test' }, crypto, Buffer,
+      sessionKeyFor,
+      captureBrowserTurn: (request, native) => {
+        browserSession = structuredClone(request.session);
+        const binding = turnBindings.bind({ request, ...native });
+        assert.equal(binding.ok, true);
+        return binding.release;
+      },
       performance,
       console: { log: (prefix, payload) => {
         if (prefix === '[Frost] latency') routeTimings.push(JSON.parse(payload));
@@ -1153,6 +1163,21 @@ async function main() {
         }),
       }),
       runOpenclawConversation: async value => {
+        assert.equal(turnBindings.confirm({ runId: value.reservedRunId, agentId: value.agentId,
+          sessionKey: sessionKeyFor(value.sessionId, value.agentId), sessionId: 'native-session',
+          lifecycleRevision: 'native-generation' }), true);
+        const associated = await turnBindings.resolve({
+          origin: { root: { runId: value.reservedRunId, agentId: value.agentId,
+            sessionKey: sessionKeyFor(value.sessionId, value.agentId), sessionId: 'native-session',
+            lifecycleRevision: 'native-generation' },
+          toolCallId: 'fixture-call' },
+          client: { query: async () => ({ rows: [{ sess: browserSession }] }) },
+          verifyOwnerAccount: async (_client, input) => {
+            assert.equal(input.sessionId, 'persisted-browser-session');
+            return { id: input.session.userId, username: input.session.username, credentialVersion: 1 };
+          },
+        });
+        assert.equal(associated.principal.username, 'fixture-owner');
         submitted = value;
         return { ok: true, text: responseText };
       },
@@ -1227,7 +1252,9 @@ async function main() {
       },
     };
     vm.runInNewContext(realtimeRoute, context);
-    context.openOpenclawRealtime({ session: { username: 'fixture-owner' } }, {}, {},
+    context.openOpenclawRealtime({ sessionID: 'persisted-browser-session', session: {
+      authenticated: true, username: 'fixture-owner', userId: 'admin:fixture', createdAt: Date.now(),
+    } }, {}, {},
       new URL('http://fixture.invalid/?agentId=forge&model=invalid'), 'fixture');
     const message = Buffer.from('{"type":"session.update","session":{"agentId":"forge","model":"invalid"}}');
     clientWs.emit('message', message);
