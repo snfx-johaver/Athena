@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.6](https://github.com/snfx-johaver/Athena/compare/v5.149.5...v5.149.6) (2026-12-31)
+
+
+### Fixed
+
+* **frost:** refresh native browser state after controls ([#1026](https://github.com/snfx-johaver/Athena/issues/1026)) ([deb7a04](https://github.com/snfx-johaver/Athena/commit/deb7a04f9c16cf588fbc8a7b7de0eedb0560d9fa))
+
 ## [5.149.5](https://github.com/snfx-johaver/Athena/compare/v5.149.4...v5.149.5) (2026-12-31)
 
 
