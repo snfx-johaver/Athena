@@ -37,6 +37,7 @@ Short on purpose. Reference material lives in `docs/`.
 
 ## Owner decisions 31-12-2026 (binding)
 21. **Confirmation gates:** use confirmation gates for outbound or irreversible actions. Creating, editing or deleting an own-calendar event without attendees is one-step, with an automatic inline conflict check that warns without blocking. Events with attendees and external sends retain staged confirmation. Location is optional in the UI, tool schema, validation and API payload.
+22. **Config/workspace change windows:** for single-household config or workspace changes that narrow authority or add read-only grants, full ingress quiescence is not required. Take a private checkpoint first, make one change at a time, read it back, and roll back on failure. Inbound messages and scheduled jobs during the short window are accepted risks. Quiescence remains mandatory for widened authority or outbound effects.
 
 ## Authorisation
 - **GO (log one line):** code, PRs, merge on green, releases, installs, operator replacement, config/allowlists, Workshop mode, restarts, rollbacks, bookkeeping deletes, read-only calls and self-tests, smoke tests.

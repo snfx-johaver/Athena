@@ -1,6 +1,6 @@
 # Frost Reference Architecture
 
-Source: the binding Frost Option B architecture and owner decisions 14-18. This
+Source: the binding Frost Option B architecture and owner decisions 14-22. This
 is a target and migration specification, not a claim that every capability is
 deployed. `AGENTS.md` and this document are the precedence sources.
 Hostnames, addresses, accounts, credentials and private infrastructure values
@@ -44,6 +44,12 @@ belong in private runtime configuration, never in shared documentation.
 - Preserve migrations and data. Cleanup must not remove Keeper data, OpenClaw
   session stores, call records, recordings, release rollback data or live
   recovery evidence.
+- Decision 22: for single-household config or workspace changes that narrow
+  authority or add read-only grants, full ingress quiescence is not required.
+  Take a private checkpoint first, make one change at a time, read it back, and
+  roll back on failure. Inbound messages and scheduled jobs during the short
+  window are accepted risks. Quiescence remains mandatory for widened
+  authority or outbound effects.
 
 ## Target reconciliation
 
