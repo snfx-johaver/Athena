@@ -34,7 +34,8 @@ try {
     const from = path.join(base, 'legacy');
     const to = path.join(base, 'canonical');
     const backup = path.join(base, 'reconcile-backup');
-    const guidance = path.join(repository, 'integrations', 'openclaw', 'native-guidance');
+    const repositoryGuidance = path.join(repository, 'integrations', 'openclaw', 'native-guidance');
+    const guidance = path.join(base, 'guidance');
     const write = (directory, name, text) => {
       fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
       fs.writeFileSync(path.join(directory, name), text);
@@ -46,7 +47,9 @@ try {
     write(to, 'MEMORY.md', 'older canonical memory');
     write(to, 'canonical-only.md', 'keep');
     assert.deepEqual(RECONCILE_GUIDANCE, GUIDANCE);
+    for (const name of GUIDANCE) write(guidance, name, read(repositoryGuidance, name));
 
+    assert.throws(() => reconcileWorkspace({ from, to }), /--guidance is required/);
     const plan = reconcileWorkspace({ from, to, guidance });
     assert.equal(plan.applied, false);
     assert.deepEqual(plan.replaced, ['MEMORY.md']);
@@ -61,16 +64,46 @@ try {
     assert(!fs.existsSync(backup));
     fs.unlinkSync(path.join(to, 'memory'));
 
-    assert.equal(reconcileWorkspace({ from, to, guidance, apply: true, backup }).applied, true);
+    const result = reconcileWorkspace({ from, to, guidance, apply: true, backup });
+    assert.equal(result.applied, true);
     assert.equal(read(to, 'MEMORY.md'), 'live memory');
     assert.equal(read(to, 'memory/day.md'), 'live day');
     assert.equal(read(to, 'canonical-only.md'), 'keep');
-    for (const name of GUIDANCE) assert.equal(read(to, name), read(guidance, name));
+    for (const name of GUIDANCE) {
+      assert.equal(sha256(fs.readFileSync(path.join(to, name))), sha256(fs.readFileSync(path.join(repositoryGuidance, name))));
+      assert.equal(result.files[name], sha256(fs.readFileSync(path.join(repositoryGuidance, name))));
+    }
     assert.equal(read(backup, 'replaced/MEMORY.md'), 'older canonical memory');
     assert.equal(read(from, 'AGENTS.md'), 'stale live policy', 'source is never changed');
     assert(fs.existsSync(path.join(to, MARKER)));
-    assert.throws(() => reconcileWorkspace({ from, to, guidance, apply: true, backup: `${backup}-2` }),
-      /already reconciled/);
+    write(from, 'MEMORY.md', 'stale source changed');
+    write(to, 'MEMORY.md', 'new canonical memory');
+    const receipt = read(to, MARKER);
+    const rerun = reconcileWorkspace({ from, to, guidance, apply: true, backup });
+    assert.equal(rerun.alreadyReconciled, true);
+    assert.equal(rerun.applied, false);
+    assert.equal(read(to, 'MEMORY.md'), 'new canonical memory');
+    assert.equal(read(to, MARKER), receipt);
+    assert.equal(read(backup, 'replaced/MEMORY.md'), 'older canonical memory');
+    assert.equal(reconcileWorkspace({ from, to, guidance }).alreadyReconciled, true);
+    const cli = spawnSync(process.execPath, [
+      path.join(repository, 'scripts', 'frost-workspace-reconcile.cjs'),
+      '--from', from, '--to', to, '--guidance', guidance, '--apply', '--backup', backup,
+    ], { encoding: 'utf8' });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.equal(JSON.parse(cli.stdout).alreadyReconciled, true);
+    write(to, 'frost-calls.md', 'drift');
+    assert.throws(() => reconcileWorkspace({ from, to, guidance, apply: true, backup }), /guidance differs.*frost-calls\.md/);
+    write(to, 'frost-calls.md', read(guidance, 'frost-calls.md'));
+    write(guidance, 'frost-writing.md', 'new repository guidance');
+    assert.throws(() => reconcileWorkspace({ from, to, guidance }), /guidance differs.*frost-writing\.md/);
+    write(guidance, 'frost-writing.md', read(repositoryGuidance, 'frost-writing.md'));
+    fs.unlinkSync(path.join(guidance, 'frost-calls.md'));
+    assert.throws(() => reconcileWorkspace({ from, to, guidance }), /Missing guidance file.*frost-calls\.md/);
+    write(guidance, 'frost-calls.md', read(repositoryGuidance, 'frost-calls.md'));
+    const other = path.join(base, 'other');
+    fs.mkdirSync(other);
+    assert.throws(() => reconcileWorkspace({ from: other, to, guidance }), /receipt does not match/);
   }
   const root = path.join(temp, 'fresh');
   generateFrostInstall({ root, source: true, withFrost: true, frostModel: 'fixture/model' });

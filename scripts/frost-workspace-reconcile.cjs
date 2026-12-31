@@ -42,19 +42,40 @@ function reconcileWorkspace({ from, to, guidance, backup, apply = false }) {
     throw new Error(`--to must not be reached through a link: ${target}`);
   }
   if (overlaps(source, target)) throw new Error('--from and --to must be separate directories');
-  if (lstat(path.join(target, MARKER))) {
-    throw new Error('Canonical workspace is already reconciled; rerunning could restore stale files');
+  if (!guidance) throw new Error('--guidance is required');
+  const root = directory(guidance, '--guidance');
+  const guidanceFiles = new Map();
+  for (const name of GUIDANCE) {
+    const file = path.join(root, name);
+    if (!lstat(file)?.isFile()) throw new Error(`Missing guidance file: ${file}`);
+    guidanceFiles.set(name, file);
+  }
+
+  const marker = path.join(target, MARKER);
+  if (lstat(marker)) {
+    if (!lstat(marker).isFile()) throw new Error('Invalid reconciliation receipt');
+    const receipt = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    if (!receipt || receipt.applied !== true || receipt.from !== source || receipt.to !== target ||
+        !receipt.files || typeof receipt.files !== 'object') {
+      throw new Error('Reconciliation receipt does not match these workspaces');
+    }
+    const hashes = {};
+    for (const [name, file] of guidanceFiles) {
+      const current = path.join(target, name);
+      const hash = sha256(file);
+      if (!lstat(current)?.isFile() || sha256(current) !== hash || receipt.files[name] !== hash) {
+        throw new Error(`Reconciled guidance differs from receipt or repository: ${name}`);
+      }
+      hashes[name] = hash;
+    }
+    return { from: source, to: target, applied: false, alreadyReconciled: true, files: hashes };
   }
 
   // Later entries win: the six repository guidance files override the installed copies.
   const inputs = new Map(listFiles(source).map(name => [name, path.join(source, name)]));
-  if (guidance) {
-    const root = directory(guidance, '--guidance');
-    for (const name of GUIDANCE) {
-      const file = path.join(root, name);
-      if (!lstat(file)?.isFile()) throw new Error(`Missing guidance file: ${file}`);
-      inputs.set(name, file);
-    }
+  if (inputs.has(MARKER)) throw new Error(`Source contains reserved receipt: ${MARKER}`);
+  for (const [name, file] of guidanceFiles) {
+    inputs.set(name, file);
   }
 
   const existing = lstat(target) ? listFiles(target) : [];
@@ -95,6 +116,11 @@ function reconcileWorkspace({ from, to, guidance, backup, apply = false }) {
       report.added.includes(name) ? fs.constants.COPYFILE_EXCL : 0);
     if (sha256(output) !== report.files[name]) throw new Error(`Readback mismatch: ${name}`);
   }
+  for (const [name, file] of guidanceFiles) {
+    if (sha256(file) !== report.files[name] || sha256(path.join(target, name)) !== report.files[name]) {
+      throw new Error(`Guidance readback mismatch: ${name}`);
+    }
+  }
   report.applied = true;
   const receipt = `${JSON.stringify(report, null, 2)}\n`;
   fs.writeFileSync(path.join(saved, 'receipt.json'), receipt, { flag: 'wx', mode: 0o600 });
@@ -111,7 +137,7 @@ if (require.main === module) {
       backup: { type: 'string' }, apply: { type: 'boolean' },
     } });
     if (!values.from || !values.to) {
-      throw new Error('Usage: --from <dir> --to <dir> [--guidance <dir>] [--apply --backup <new dir>]');
+      throw new Error('Usage: --from <dir> --to <dir> --guidance <dir> [--apply --backup <new dir>]');
     }
     console.log(JSON.stringify(reconcileWorkspace(values), null, 2));
   } catch (error) {
