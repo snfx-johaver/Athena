@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.150.0](https://github.com/snfx-johaver/Athena/compare/v5.149.11...v5.150.0) (2026-12-31)
+
+
+### Added
+
+* **openclaw:** add copy-only native workspace reconciliation ([#1036](https://github.com/snfx-johaver/Athena/issues/1036)) ([3c3dfbc](https://github.com/snfx-johaver/Athena/commit/3c3dfbc8bc5b365dcbea6c8a9c3407a2604db147))
+
 ## [5.149.11](https://github.com/snfx-johaver/Athena/compare/v5.149.10...v5.149.11) (2026-12-31)
 
 
