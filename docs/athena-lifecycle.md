@@ -374,8 +374,9 @@ other agent's effective workspace and that no other agent uses the canonical
 workspace. Stop if either check fails. Stop the gateway and create the verified
 native checkpoint **before** W2; the application's pre-install checkpoint
 excludes native state. Keep the checkpoint private because it contains
-credentials. The coordinator may then run the single W2 patch through its
-approved route while ingress remains quiesced.
+credentials. Restart the gateway and verify it is ready before the coordinator
+uses the live Gateway route for the single W2 patch; keep ingress and agent
+work quiesced throughout. `config.patch` cannot reach a stopped gateway.
 
 After W2, stop the gateway again and confirm it is stopped before copying.
 Use the recorded pre-W2 Frost path for `OLD`, not the now-current canonical
@@ -393,7 +394,11 @@ oc node /app/openclaw.mjs agents list --json
 docker compose stop gateway
 docker compose ps -a gateway
 oc node /app/openclaw.mjs backup create --verify --output /reconcile
-# Coordinator executes the single W2 config.patch; keep ingress quiesced.
+docker compose up -d gateway
+docker compose ps gateway
+docker compose exec -T gateway node /app/openclaw.mjs gateway call health --json
+# Once ready, coordinator executes the single W2 config.patch through the live
+# Gateway route; keep ingress quiesced. Verify its outcome before proceeding.
 
 # W3, after W2 has completed:
 docker compose stop gateway
