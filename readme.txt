@@ -2078,6 +2078,7 @@ snfx-online/
     athena-existing-driver.js Explicit reviewed external-DB deployment driver; no automatic adoption
     athena-host.js            Host-only named checkpoints, updates and full-state recovery
     athena-install.js         Generic opt-in installation artifacts and verified bootstrap
+    frost-workspace-reconcile.cjs Copy-only, dry-run-first reconciliation of an installed native workspace
     frost-onboarding.cjs      Selected disabled board jobs and sandbox-preserving native browser checks
     audit-exceptions.js       Time-boxed npm audit exceptions for unpublished fixes
     validate-athena-lifecycle.js Explicit disposable Linux Docker lifecycle acceptance
@@ -2166,7 +2167,7 @@ snfx-online/
     frost-background-tasks-flag.js Background task setting defaults and resolution
     frost-background-task-speech.js Idle-aware background task speech delivery
     frost-background-tasks-wiring.js Background task UI and server wiring
-    frost-install.js         Opt-in native installer packaging and private lifecycle isolation
+    frost-install.js         Opt-in native installer packaging, workspace reconciliation and private lifecycle isolation
     frost-onboarding.js      Selected-job receipts, no-replay, shared locks and browser rejecting controls
     frost-hologram.js        Shared hologram rendering
     frost-effects.js         Effects ledger crash recovery, reconciliation and no-blind-retry controls

@@ -270,9 +270,9 @@ executables/connections and account authorization separately; missing binaries
 must remain explicit prerequisites, not trigger a patched image or sandbox
 relaxation. The Browser qualifier fails when its required executable is absent.
 
-Only a fresh `native/state/workspace` receives the eight generic guidance files,
-byte-for-byte. The native bootstrap remains AGENTS/SOUL/IDENTITY/USER; FROST and
-the three method files remain on-demand. There is no additional policy
+Only a fresh `native/state/workspace` receives the six generic guidance files,
+byte-for-byte. The native bootstrap remains AGENTS/SOUL/IDENTITY/USER; the
+writing and calls method files remain on-demand. There is no additional policy
 authority: OpenClaw owns native execution and Athena owns transport/presentation.
 Native configuration uses the candidate helper's full tools profile and
 tools-mode discovery. Workshop is enabled for fresh native installations with automatic learning and
@@ -320,9 +320,61 @@ provider/optional service prerequisites must be resolved at their native owner.
 
 Follow the [full-stack setup guide](full-stack-setup.md#4-critical-openclaw-configuration)
 for provider authentication, exact device pairing, native configuration and the
-case-sensitive eight-file workspace. Keeper, model servers, speech and home
+case-sensitive six-file workspace. Keeper, model servers, speech and home
 integrations are separately selected capabilities. They are not automatically
 provisioned or qualified by a native installation.
+
+## Reconciling an installed native workspace
+
+App updates never change private native configuration or workspaces. An
+installation whose Frost workspace is not `/home/node/.openclaw/workspace` is
+moved by the operator with stock OpenClaw commands and the copy-only
+`scripts/frost-workspace-reconcile.cjs`. Nothing is moved or deleted: the old
+workspace stays as the rollback source. Sessions and transcripts stay in each
+agent's own state directory, which this procedure does not touch.
+
+The script copies every file of the current workspace into the canonical one and
+then writes the six repository guidance files over it. Where both workspaces hold
+a different file, the current workspace (or repository guidance) wins and the
+previous canonical file is saved under `--backup`. Canonical-only files stay in
+place and are listed as `targetOnly`; review them in the dry run, because Frost
+will see them after the switch (for example `MEMORY.md`, `BOOTSTRAP.md` or
+skills). Links, special files, file/directory clashes and a second run are refused.
+
+Put the script and a `guidance/` directory with the six files from
+`integrations/openclaw/native-guidance/` in a private host directory writable by
+the container's `node` user. `gateway` is the generated Compose service name.
+Set `OLD` to the current Frost workspace shown by `agents list`.
+
+```sh
+S=/absolute/private/reconcile
+N=/home/node/.openclaw
+OLD=$N/current/frost/workspace
+oc() { docker compose run --rm --no-deps -v "$S:/reconcile" gateway "$@"; }
+
+docker compose stop gateway
+oc node /app/openclaw.mjs agents list --json
+oc node /app/openclaw.mjs backup create --verify --output /reconcile
+oc node /reconcile/frost-workspace-reconcile.cjs --from "$OLD" --to "$N/workspace" \
+  --guidance /reconcile/guidance
+# Review the dry run, then:
+oc node /reconcile/frost-workspace-reconcile.cjs --from "$OLD" --to "$N/workspace" \
+  --guidance /reconcile/guidance --apply --backup "$N/migration-backups/canonical-workspace"
+oc node /app/openclaw.mjs config set agents.defaults.workspace "$N/workspace"
+oc node /app/openclaw.mjs config set agents.entries.frost.workspace "$N/workspace"
+oc node /app/openclaw.mjs config validate
+oc node /app/openclaw.mjs agents list --json
+docker compose up -d gateway
+```
+
+Run one command at a time and stop on the first failure. Do not apply if another
+agent already resolves to the canonical workspace. In the second `agents list`,
+only Frost's workspace may differ from the first; an agent without its own
+`workspace` follows `agents.defaults.workspace`. The verified backup is the
+checkpoint: the application's pre-install checkpoint excludes native state. It
+contains credentials, so keep it private. Rollback restores both configuration
+values to their previous settings; files Frost wrote after the switch remain in
+the canonical workspace.
 
 ## Release trust, not an invented release feed
 
