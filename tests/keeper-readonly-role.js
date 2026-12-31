@@ -76,6 +76,8 @@ async function main() {
       CREATE SCHEMA keeper_rebuild;
       CREATE TABLE keeper_rebuild.runs (id integer PRIMARY KEY);
       CREATE TABLE public.keeper_reader_probe (id integer PRIMARY KEY);
+      CREATE TABLE public.effect_receipts (id integer PRIMARY KEY);
+      CREATE TABLE public.effect_approvals (id integer PRIMARY KEY);
       GRANT USAGE, CREATE ON SCHEMA keeper TO PUBLIC;
       CREATE ROLE ${quoteIdentifier(reader)}
         NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
@@ -89,6 +91,10 @@ async function main() {
         NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
       GRANT SELECT ON keeper.operations, keeper.memory_review_candidates, keeper.turn_proposals TO PUBLIC;
       GRANT SELECT ON keeper.operations TO ${quoteIdentifier(reader)};
+      GRANT UPDATE (owner) ON keeper.owners TO ${quoteIdentifier(reader)};
+      GRANT SELECT (owner) ON keeper.operations TO PUBLIC;
+      GRANT SELECT ON public.effect_receipts TO ${quoteIdentifier(reader)};
+      GRANT CREATE ON DATABASE postgres TO ${quoteIdentifier(reader)};
       GRANT UPDATE ON keeper.operations TO ${quoteIdentifier(writer)};
       GRANT ${quoteIdentifier(writer)} TO ${quoteIdentifier(unsafeMember)};
       GRANT USAGE, CREATE ON SCHEMA keeper TO ${quoteIdentifier(objectOwner)};
@@ -114,7 +120,62 @@ async function main() {
 
     const policyPath = path.join(__dirname, '..', 'integrations', 'keeper-postgres', 'keeper-readonly-role.sql');
     const policy = fs.readFileSync(policyPath, 'utf8').replaceAll('keeper_readonly', reader);
+    const publicTempBefore = (await db.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_database d, LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
+         WHERE d.datname = current_database() AND a.grantee = 0 AND a.privilege_type = 'TEMPORARY'
+       ) AS allowed`,
+    )).rows[0].allowed;
+    check(publicTempBefore, 'fixture starts with PUBLIC TEMPORARY');
+    await assert.rejects(db.exec(policy), /can read excluded relation public\.effect_receipts/);
+    checks++;
+    await db.exec('ROLLBACK');
+    check((await db.query(
+      'SELECT has_table_privilege($1, $2, $3) AS allowed',
+      [reader, 'keeper.operations', 'SELECT'],
+    )).rows[0].allowed, 'failed verification rolls back Keeper ACL changes');
+    await db.exec(`REVOKE SELECT ON public.effect_receipts FROM ${quoteIdentifier(reader)}`);
+
+    await db.exec(`GRANT MAINTAIN ON public.effect_approvals TO ${quoteIdentifier(reader)}`);
+    await assert.rejects(db.exec(policy), /can write public\.effect_approvals/);
+    checks++;
+    await db.exec(`ROLLBACK; REVOKE MAINTAIN ON public.effect_approvals FROM ${quoteIdentifier(reader)}`);
+
+    await db.exec(`GRANT ${quoteIdentifier(writer)} TO ${quoteIdentifier(reader)}`);
+    await assert.rejects(db.exec(policy), /privileged attributes, membership/);
+    checks++;
+    await db.exec(`ROLLBACK; REVOKE ${quoteIdentifier(writer)} FROM ${quoteIdentifier(reader)}`);
+
+    await db.exec('CREATE FUNCTION public.receipt_probe() RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$');
+    await assert.rejects(db.exec(policy), /owns or can execute routine (?:public\.)?receipt_probe/);
+    checks++;
+    await db.exec('ROLLBACK; REVOKE EXECUTE ON FUNCTION public.receipt_probe() FROM PUBLIC');
     await db.exec(policy);
+
+    check((await db.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_database d, LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a
+         WHERE d.datname = current_database() AND a.grantee = 0 AND a.privilege_type = 'TEMPORARY'
+       ) AS allowed`,
+    )).rows[0].allowed === publicTempBefore, 'PUBLIC TEMPORARY is preserved');
+    const databasePrivileges = (await db.query(
+      `SELECT has_database_privilege($1, current_database(), 'CONNECT') AS connect,
+              has_database_privilege($1, current_database(), 'TEMPORARY') AS temporary,
+              has_database_privilege($1, current_database(), 'CREATE') AS create`,
+      [reader],
+    )).rows[0];
+    check(databasePrivileges.connect && databasePrivileges.temporary && !databasePrivileges.create,
+      'reader has CONNECT and TEMPORARY but not database CREATE');
+    await asRole(reader, () => db.exec('CREATE TEMPORARY TABLE keeper_temp_probe (id integer)'));
+    checks++;
+    check(!(await db.query(
+      `SELECT has_column_privilege($1, 'keeper.owners', 'owner', 'UPDATE') AS allowed`,
+      [reader],
+    )).rows[0].allowed, 'direct column UPDATE is revoked');
+    check(!(await db.query(
+      `SELECT has_column_privilege($1, 'keeper.operations', 'owner', 'SELECT') AS allowed`,
+      [reader],
+    )).rows[0].allowed, 'PUBLIC column SELECT on an excluded table is revoked');
 
     const role = (await db.query(
       `SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolinherit
@@ -144,7 +205,7 @@ async function main() {
       ));
       check(result.rows[0].role === reader, `query runs as ${reader}`);
       check(Number.isInteger(result.rows[0].count), `SELECT allowed on keeper.${table}`);
-      for (const privilege of ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) {
+      for (const privilege of ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN']) {
         const privilegeResult = await db.query(
           'SELECT has_table_privilege($1, $2, $3) AS allowed',
           [reader, `keeper.${table}`, privilege],
@@ -162,7 +223,10 @@ async function main() {
       await denied(reader, `SELECT * FROM keeper.${quoteIdentifier(table)}`);
     }
 
-    for (const relation of ['keeper.owner_probe', 'keeper_rebuild.runs', 'public.keeper_reader_probe']) {
+    for (const relation of [
+      'keeper.owner_probe', 'keeper_rebuild.runs', 'public.keeper_reader_probe',
+      'public.effect_receipts', 'public.effect_approvals',
+    ]) {
       const result = await db.query(
         'SELECT has_table_privilege($1, $2, $3) AS allowed',
         [reader, relation, 'SELECT'],

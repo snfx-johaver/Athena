@@ -16,7 +16,7 @@ This is an explicitly injected database-stage adapter: it does not create an Ope
 
 `npm run test:keeper:composed` drives the shipped Keeper plugin tool factory over verified HTTPS into the actual native router and the existing OpenClaw read-token middleware, resolves a persisted active task/run owner, and exercises AGE and pgvector reads. It requires a `keeper_test_*` disposable database, fixture TLS key/certificate and CA, and a deterministic local embedding fixture. The fixture establishes transport, SQL, graph/vector behavior and owner denial; it does not establish live embedding quality, native SDK registration, or that a real Gateway turn supplied the persisted invocation identity.
 
-## Read-only SQL role (operator review only)
+## Read-only SQL role (Wave 3 preparation)
 
 The canonical relational store is schema `keeper`. Migrations currently define
 these 16 tables: `owners`, `entities`, `identities`, `observations`, `revisions`,
@@ -43,9 +43,12 @@ no effective privileges on them.
 There is no row-level security in this policy; a reader can see every owner's
 rows in the eight allowlisted tables.
 
-The SQL file is a reviewed grant template, **not an installer or deployment
-step**. Do not apply it to a live database as part of qualification. Before an
-operator considers it for a deployment:
+The SQL file is a prepared transaction, **not an installer**. Apply only in
+Wave 3 by the coordinator after the stock pre-install checkpoint and the
+preflight below. Qualification uses disposable fixtures only. The owner
+explicitly accepts the existing database `PUBLIC TEMPORARY` grant: leave it
+unchanged. This role may create temporary objects; SELECT-only describes
+persistent application data, not the entire session.
 
 1. Verify the target is the intended database and inventory current ACLs,
    `PUBLIC` grants, object owners, role memberships, and per-owner default ACLs
@@ -68,11 +71,20 @@ operator considers it for a deployment:
    because memberships can permit `SET ROLE` or other inherited access. Keep
    authentication material in the deployment's private secret mechanism, never
    in SQL, shell history, or this repository.
-3. Review the template's `REVOKE` effects before applying it. Owners retain
-   implicit owner authority after ACL revocation. The template clears current
-   Keeper schema/table/sequence/function grants to `PUBLIC` and the reader,
-   then grants only schema `USAGE` and `SELECT` on the eight named tables.
-   It intentionally does not grant defaults or privileges on future tables.
+3. Review the transaction's `REVOKE` effects and each affected consumer before
+   applying it. Owners retain implicit authority after ACL revocation. It
+   removes database `CREATE` from the reader, grants it `CONNECT` and
+   `TEMPORARY`, clears current Keeper schema/table/column/sequence/function
+   grants to `PUBLIC` and the reader, and grants only schema `USAGE` and
+   `SELECT` on the eight named tables. `PUBLIC TEMPORARY` is not revoked.
+   The transaction aborts if effective application relation, column, sequence,
+   routine or schema CREATE privileges, role attributes, membership or
+   ownership violate its postflight. In particular, it does not silently
+   revoke `PUBLIC` grants outside `keeper`: inspect and explicitly remediate
+   any reported external grant, including receipt or approval access, before
+   rerunning the whole transaction. Confirm the executing operator can revoke
+   every relevant grant; PostgreSQL can warn instead of removing grants.
+   It intentionally grants no future-object defaults.
 4. For every role that creates Keeper objects, inspect `pg_default_acl` for
    global and schema-specific ACLs. Default ACLs belong to their creating
    role; schema-specific `REVOKE` entries do not cancel global default grants.
@@ -87,17 +99,24 @@ operator considers it for a deployment:
    migrations and checks successful allowlisted reads, denied excluded reads
    and writes, PUBLIC cleanup, non-owner and membership checks, and future-object
    default ACL behavior. It does not test production ACL state, AGE graph
-   grants, deployment authentication, or an operator's migration roles.
+   grants, deployment authentication, or an operator's migration roles. Before
+   Wave 3, also inventory ownership of other object types and access to other
+   databases, and resolve any unintended authority. The transaction checks the
+   current database and named catalog object classes, not every PostgreSQL
+   capability or future grant.
 
-The SQL-reader policy limits privileges on persistent Keeper data; it is not a
-claim that the entire PostgreSQL session is incapable of temporary-object
-creation or access to other databases. PostgreSQL database-level `CONNECT` and
-`TEMP` grants are separate and must be reviewed independently if the operational
-requirement is broader than SELECT-only access to the named Keeper tables.
-Likewise, this template does not remove grants in other schemas. Before calling
-the role SELECT-only for the database, verify its effective application-table
+In Wave 3, execute the transaction with `psql -X -v ON_ERROR_STOP=1` against
+the privately verified target, record the exit status, and verify as the actual
+reader login: the eight allowed reads succeed; an INSERT, UPDATE, DELETE and
+access to receipt and approval tables fail; `CONNECT` and `TEMPORARY` work and
+database `CREATE` fails. Use safe read-only privilege checks for write denial
+on live data; do not perform live write probes. Do not cut over the proxy on a
+failed or incomplete check. Record pass/fail/not run without credentials.
+
+The template does not remove grants in other schemas. Verify effective application-table
 privileges (including privileges from `PUBLIC` and memberships) with a read-only
-catalog check like this; it must return no rows:
+catalog check like this; it must return no rows. The transaction additionally
+checks column-level privileges, writes and routine execution:
 
 ```sql
 SELECT n.nspname, c.relname
