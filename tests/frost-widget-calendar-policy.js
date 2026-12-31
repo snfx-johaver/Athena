@@ -19,7 +19,8 @@ async function main() {
     path: `/v1.0/me/calendars/${encodeURIComponent(action.calendarId)}/events`
       + (operation === 'update' ? `/${encodeURIComponent(action.eventId)}` : ''),
     headers: operation === 'update' ? { 'If-Match': action.revision } : {},
-    body: { subject: action.event.summary, body: {}, location: {}, isAllDay: false, start: {}, end: {} } });
+    body: { subject: action.event.summary, body: {},
+      ...(action.event.location?.trim() ? { location: {} } : {}), isAllDay: false, start: {}, end: {} } });
   const create = { format: 'microsoft-create-v1', mutationScope: 'event', write: writePlan('create', input) };
   assert.equal(calendarEligible(input, 'microsoft', calendar, create), true);
   for (const [candidate, provider, displayed, source] of [
@@ -43,7 +44,8 @@ async function main() {
     { id: 'other' }, { etag: '"other"' }, { type: 'occurrence' }, { recurrence: {} },
     { recurrence: undefined }, { seriesMasterId: 'series' }, { hideAttendees: true },
     { isOrganizer: false }, { isOnlineMeeting: true }, { hasAttachments: true }, { locations: null },
-    { organizer: null }, { attendees: [{}] }, { attendees: undefined },
+    { organizer: null }, { attendees: [{}] }, { attendees: [{ emailAddress: { address: 'guest@example.invalid' } }] },
+    { attendees: undefined },
   ]) {
     assert.equal(calendarEligible(update, 'microsoft', calendar,
       { ...source, event: { ...raw, ...changed } }), false);

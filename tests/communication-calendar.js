@@ -13,8 +13,12 @@ let passed = 0;
 const check = async (name, run) => { await run(); console.log('  passed: ' + name); passed++; };
 const change = { summary: 'Personal appointment', description: 'Reviewed notes', location: 'Home',
   start: { dateTime: '2026-07-01T10:00:00Z' }, end: { dateTime: '2026-07-01T11:00:00Z' } };
-const googleEvent = (overrides = {}) => ({ id: 'event-1', status: 'confirmed', etag: '"revision-1"', ...change, ...overrides });
+const googleEvent = (overrides = {}) => ({ id: 'event-1', status: 'confirmed', etag: '"revision-1"',
+  organizer: { email: 'owner@example.invalid', self: true }, attendees: [], ...change, ...overrides });
 const graphEvent = (overrides = {}) => ({ id: 'event-1', '@odata.etag': 'W/"revision-1"',
+  changeKey: 'fixture-change', type: 'singleInstance', recurrence: null, seriesMasterId: null,
+  isOrganizer: true, hideAttendees: false, isOnlineMeeting: false, hasAttachments: false,
+  locations: [], organizer: { emailAddress: { address: 'owner@example.invalid' } }, attendees: [],
   subject: change.summary, body: { contentType: 'text', content: change.description },
   location: { displayName: change.location }, isAllDay: false, isCancelled: false,
   start: { dateTime: '2026-07-01T10:00:00', timeZone: 'UTC' },
@@ -57,7 +61,7 @@ async function main() {
     for (const invalid of [
       googleEvent({ organizer, attendeesOmitted: true }),
       googleEvent({ organizer, attendees: [{ displayName: 'No identity' }] }),
-      googleEvent({ attendees: [] }),
+      googleEvent({ organizer: undefined, attendees: [] }),
       googleEvent({ organizer, recurrence: ['RRULE:FREQ=DAILY'] }),
       googleEvent({ organizer, recurringEventId: 'series-1' }),
       googleEvent({ organizer, recurringEventId: 'series-1', originalStartTime: { date: '2026-02-31' } }),
@@ -199,6 +203,70 @@ async function main() {
       assert.equal(write.headers['If-Match'], operation === 'update' ? '"revision-1"' : undefined);
       assert.equal(f.requests.at(-1).method, 'GET');
     }
+  });
+  await check('Microsoft create and update omit an empty location and verify only supplied fields', async () => {
+    for (const operation of ['create', 'update']) {
+      for (const location of [undefined, '', '  ']) {
+        const event = { ...change, location };
+        const f = fixture('microsoft', () => reply(graphEvent({
+          location: { displayName: operation === 'create' ? '' : 'Existing location' },
+        })));
+        const input = { operation, confirmed: true, event,
+          ...(operation === 'update' ? { eventId: 'event-1', revision: 'W/"revision-1"' } : {}) };
+        const plan = f.microsoftWritePlan(input);
+        assert.equal(Object.hasOwn(plan.body, 'location'), false);
+        assert.equal(plan.effects.replacesLocations, false);
+        const result = await f.execute(input);
+        assert.equal(result.verified, true);
+        assert.equal(Object.hasOwn(JSON.parse(f.requests.find(request => request.method !== 'GET').body), 'location'), false);
+      }
+    }
+    const f = fixture('microsoft', () => { throw new Error('unexpected provider call'); });
+    for (const location of [false, 0, {}]) assert.throws(() => f.microsoftWritePlan({ operation: 'create', event: { ...change, location } }));
+  });
+  await check('direct edits and deletes require complete attendee-free owner evidence', async () => {
+    const cases = [
+      ['microsoft', graphEvent, [
+        { attendees: undefined }, { attendees: [{ emailAddress: { address: 'guest@example.invalid' } }] },
+        { hideAttendees: true }, { isOrganizer: false }, { isOrganizer: undefined },
+        { type: 'occurrence' }, { changeKey: undefined },
+      ], 'W/"revision-1"'],
+      ['google', googleEvent, [
+        { attendees: undefined }, { attendees: [{ email: 'guest@example.invalid' }] },
+        { attendeesOmitted: true }, { organizer: { email: 'owner@example.invalid' } },
+        { recurringEventId: 'series-one' },
+      ], '"revision-1"'],
+    ];
+    for (const [provider, makeEvent, invalids, revision] of cases) {
+      for (const operation of ['update', 'delete']) for (const invalid of invalids) {
+        const f = fixture(provider, () => reply(makeEvent(invalid)));
+        const result = await f.execute({ operation: 'event', eventId: 'event-1' });
+        assert.equal(result.event.oneStepEligible, false);
+        await assert.rejects(f.execute({ operation, eventId: 'event-1', revision, confirmed: true,
+          ...(operation === 'update' ? { event: change } : {}) }), /attendee-free owner event/);
+        assert.ok(f.requests.every(request => request.method === 'GET'));
+      }
+      const f = fixture(provider, () => reply(makeEvent()));
+      assert.equal((await f.execute({ operation: 'event', eventId: 'event-1' })).event.oneStepEligible, true);
+      let raw = makeEvent();
+      const changed = fixture(provider, () => reply(raw));
+      assert.equal((await changed.execute({ operation: 'event', eventId: 'event-1' })).event.oneStepEligible, true);
+      raw = makeEvent({ attendees: provider === 'google' ? [{ email: 'guest@example.invalid' }]
+        : [{ emailAddress: { address: 'guest@example.invalid' } }] });
+      await assert.rejects(changed.execute({ operation: 'update', eventId: 'event-1', revision,
+        confirmed: true, event: change }), /attendee-free owner event/);
+      assert.ok(changed.requests.every(request => request.method === 'GET'));
+    }
+    let appleCalls = 0;
+    const accounts = { list: async () => [{ id: 'personal', provider: 'apple', capabilities: ['calendar'] }],
+      withAccount: async (_id, _capability, callback) => callback({ provider: 'apple' }) };
+    const apple = createCommunicationCalendarService({ accounts, apple: async () => { appleCalls++; } });
+    for (const operation of ['update', 'delete']) {
+      await assert.rejects(apple.execute({ accountId: 'personal', calendarId: 'primary', eventId: 'event-1',
+        revision: '"revision-1"', operation, confirmed: true, ...(operation === 'update' ? { event: change } : {}) }),
+      /attendee-free owner event/);
+    }
+    assert.equal(appleCalls, 0);
   });
   await check('description mismatch and uncertain provider acceptance never claim a confirmed change or retry it', async () => {
     const mismatch = fixture('google', (_url, _init, number) => reply(googleEvent(number > 1 ? { description: 'Different notes' } : {})));
