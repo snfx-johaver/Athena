@@ -9569,7 +9569,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       const STT_BASE = getSttBase();
       if (!STT_BASE) throw Object.assign(new Error('Transcription service is not configured'), { code: 'not_configured', status: 424 });
       targetUrl = STT_BASE + '/v1/audio/transcriptions';
-      modelName = String(model || 'Systran/faster-whisper-large-v3').slice(0, 200);
+      modelName = String(model || integrations.localaiWhisperModel || 'Systran/faster-whisper-large-v3').slice(0, 200);
       authHeaders = {};
     }
 

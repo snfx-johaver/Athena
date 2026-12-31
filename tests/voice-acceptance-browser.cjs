@@ -2,18 +2,31 @@
 
 // Isolated real-browser Talk capture; all APIs are synthetic and local.
 const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
+const { promisify } = require('node:util');
 const { chromium } = require('playwright-core');
 const { serve } = require('./control-widgets-browser.cjs');
 const { observe, browserLaunchOptions } = require('../scripts/voice-acceptance/run.cjs');
+const { adjustWav } = require('../scripts/voice-acceptance/corpus.cjs');
 const { extractPcm16Wav } = require('../lib/openclawRealtime');
 
 const conversationId = '415f3dde-30b2-4e36-bbd6-edc9aec35c94';
 const taskId = '22222222-2222-4222-8222-222222222222';
 const runId = '33333333-3333-4333-8333-333333333333';
-const transcript = 'Hello';
+const offlineStt = process.argv.includes('--windows-offline-stt');
+const expectedTranscript = offlineStt ? 'Hello how are you today' : 'Hello';
+const execFileAsync = promisify(execFile);
+
+async function windowsSpeech(script, file) {
+  const command = Buffer.from(script, 'utf16le').toString('base64');
+  const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', command], {
+    env: { ...process.env, ATHENA_FIXTURE_WAV: file }, timeout: 30000,
+  });
+  return stdout.trim();
+}
 
 function fakeClip() {
   const rate = 16000, samples = rate * 9;
@@ -34,7 +47,22 @@ async function main() {
   await fs.mkdir('.tmp', { recursive: true });
   const dir = await fs.mkdtemp(path.join(await fs.realpath('.tmp'), 'voice-browser-'));
   const clip = path.join(dir, 'capture.wav');
-  await fs.writeFile(clip, fakeClip());
+  try {
+    if (offlineStt) {
+      if (process.platform !== 'win32') throw new Error('Offline speech fixture requires Windows System.Speech');
+      await windowsSpeech(`$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$s = [System.Speech.Synthesis.SpeechSynthesizer]::new()
+try { $s.SetOutputToWaveFile($env:ATHENA_FIXTURE_WAV); $s.Speak('Hello how are you today') } finally { $s.Dispose() }`, clip);
+      await fs.writeFile(clip, adjustWav(await fs.readFile(clip), { silenceMs: 1000, trailingSilenceMs: 6000 }));
+    } else {
+      await fs.writeFile(clip, fakeClip());
+    }
+  } catch (error) {
+    await fs.rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+  let transcript = offlineStt ? null : expectedTranscript;
   let conversation = null, task = null, audioTurnId = null, capturedAudio = false, telemetryFailures = 0;
   const fixtureErrors = [];
   const server = http.createServer(async (req, res) => {
@@ -80,6 +108,21 @@ async function main() {
         capturedAudio = audibleSamples > 1000;
         assert(capturedAudio, 'STT fixture must receive real, non-silent recorded PCM');
         audioTurnId = input.turnId;
+        if (offlineStt) {
+          const recorded = path.join(dir, 'recorded.wav');
+          await fs.writeFile(recorded, Buffer.from(input.audio, 'base64'));
+          transcript = await windowsSpeech(`$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$r = [System.Speech.Recognition.SpeechRecognitionEngine]::new([cultureinfo]'en-US')
+try {
+  $r.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+  $r.SetInputToWaveFile($env:ATHENA_FIXTURE_WAV)
+  $result = $r.Recognize()
+  if ($null -eq $result) { throw 'No speech recognized' }
+  [Console]::Write($result.Text)
+} finally { $r.Dispose() }`, recorded);
+          assert.equal(transcript.toLowerCase(), expectedTranscript.toLowerCase(), 'recorded speech must be recognized');
+        }
         return json({ text: transcript, language: 'en' });
       }
       if (url.pathname === '/api/frost/tasks' && req.method === 'POST') {
@@ -136,7 +179,7 @@ async function main() {
       });
       return context;
     } };
-    const result = await observe(observedBrowser, origin, {}, 'voice', transcript);
+    const result = await observe(observedBrowser, origin, {}, 'voice', expectedTranscript);
     assert.deepEqual(fixtureErrors, []);
     assert(capturedAudio);
     assert(telemetryFailures > 0);
@@ -150,7 +193,7 @@ async function main() {
     assert.deepEqual(result.correlation, { turnId: audioTurnId, nativeRunId: runId, taskId });
     assert.equal(result.terminal, 'completed');
     assert.equal(result.taskResultText, 'Hello back.');
-    console.log(`Fake microphone: "${transcript}" attributed to turn ${audioTurnId}, task ${taskId}, run ${runId}.`);
+    console.log(`${offlineStt ? 'Windows offline recognition' : 'Synthetic transcript'}: "${transcript}" attributed to turn ${audioTurnId}, task ${taskId}, run ${runId}.`);
   } finally {
     if (browser) await browser.close();
     await new Promise(resolve => server.close(resolve));

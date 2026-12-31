@@ -401,7 +401,8 @@ test('final voice attribution includes late transcripts and task responses befor
   const taskId = 'c0b13130-1f91-4b89-a51a-11e23a2abcde';
   const taskBody = { task: { id: taskId, repository_context: { nativeAgent: { runId } } } };
   for (const scenario of ['late-render', 'late-transcript', 'late-empty', 'close-transcript', 'close-snapshot',
-    'late-task', 'late-body-failure', 'late-request', 'failed-request', 'close-failure', 'unique']) {
+    'late-task', 'late-body-failure', 'late-request', 'failed-request', 'close-failure', 'wrong-turn',
+    'missing-turn', 'unique']) {
     const page = new EventEmitter();
     const state = { paths: [{ surface: 'voice', request: 'Hello', route: 'direct-chat', status: 'completed' }],
       timings: [{ turn: turnId, event: 'transcript_ready', elapsedMs: 10 },
@@ -424,7 +425,9 @@ test('final voice attribution includes late transcripts and task responses befor
       getAttribute: async () => 'true',
       allTextContents: async () => ['Unrelated progress'],
       click: async () => {
-        response('/api/ai/transcribe', { source: 'frost' }, Promise.resolve({ text: 'Hello' }));
+        response('/api/ai/transcribe', { source: 'frost',
+          ...(scenario === 'missing-turn' ? {} : { turnId: scenario === 'wrong-turn'
+            ? 'd0b13130-1f91-4b89-a51a-11e23a2abcde' : turnId }) }, Promise.resolve({ text: 'Hello' }));
         response('/api/frost/tasks', { objective: 'Hello', surface: 'voice', turnId }, Promise.resolve(taskBody));
         const read = { method: () => 'GET', url: () => `https://test.invalid/api/frost/tasks/${taskId}?terminal=true` };
         page.emit('request', read);

@@ -289,12 +289,13 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
         return;
       }
       if (mode !== 'voice' || pathname !== '/api/ai/transcribe') return;
-      let source;
-      try { source = response.request().postDataJSON()?.source; } catch { return; }
-      if (source !== 'frost') return;
+      let requestBody;
+      try { requestBody = response.request().postDataJSON(); } catch { return; }
+      if (requestBody?.source !== 'frost') return;
       readBody(response, data => {
         if (typeof data.text === 'string') frames.push({
           type: 'conversation.item.input_audio_transcription.completed', transcript: data.text,
+          turnId: requestBody.turnId,
         });
       });
     });
@@ -427,12 +428,15 @@ async function observe(browser, origin, storageState, mode, phrase, progress = (
   }
   const transcript = summarize({ frames }).transcript;
   const finalReference = matchingTask(taskCandidates, mode, mode === 'voice' ? transcript : phrase);
+  const transcriptFrame = frames.filter(frame => frame.type === 'conversation.item.input_audio_transcription.completed'
+    && typeof frame.transcript === 'string' && frame.transcript.trim());
   const reference = observation.reference;
   const attributed = !contextCloseError && !evidenceIncomplete && bodyReadFailures === 0
     && evidenceRequestFailures === 0 && reference && finalReference
     && reference.taskId === finalReference.taskId && reference.runId === finalReference.runId
     && reference.turnId === finalReference.turnId
-    && (mode !== 'voice' || transcript === observation.transcript);
+    && (mode !== 'voice' || (transcript === observation.transcript && transcriptFrame.length === 1
+      && transcriptFrame[0].turnId === reference.turnId));
   const expected = mode === 'voice' ? transcript : phrase;
   const finalState = attributed ? observation.state : { ...state, timings: [], audio: [] };
   const result = summarize({ ...finalState, paths: attributed ? matchingPaths(state.paths, mode, expected) : [], frames });
