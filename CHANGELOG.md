@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.7](https://github.com/snfx-johaver/Athena/compare/v5.149.6...v5.149.7) (2026-12-31)
+
+
+### Fixed
+
+* **presentation:** honor widget request cancellation ([#1029](https://github.com/snfx-johaver/Athena/issues/1029)) ([4ee85f3](https://github.com/snfx-johaver/Athena/commit/4ee85f36ae9187df27e263156eae869f78a7b5f8))
+
 ## [5.149.6](https://github.com/snfx-johaver/Athena/compare/v5.149.5...v5.149.6) (2026-12-31)
 
 
