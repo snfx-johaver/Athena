@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.11](https://github.com/snfx-johaver/Athena/compare/v5.149.10...v5.149.11) (2026-12-31)
+
+
+### Fixed
+
+* restrict home reads to Assist-exposed entities ([#1034](https://github.com/snfx-johaver/Athena/issues/1034)) ([ea19c6b](https://github.com/snfx-johaver/Athena/commit/ea19c6b8519dd6a528b2666cfeddcabdc618c877))
+
 ## [5.149.10](https://github.com/snfx-johaver/Athena/compare/v5.149.9...v5.149.10) (2026-12-31)
 
 
