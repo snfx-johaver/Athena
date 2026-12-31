@@ -637,8 +637,9 @@ async function main() {
   });
   await check('owner event creation checks conflicts inline without requiring a review', async () => {
     const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
-    for (const language of ['en', 'nl']) for (const mode of ['overlap', 'clear', 'unavailable']) {
+    for (const language of ['en', 'nl']) for (const mode of ['overlap', 'clear', 'unavailable', 'stall-fetch', 'stall-body']) {
       const dom = fixtureDom(), win = dom.globals.window, doc = dom.document, calls = [];
+      let releaseRead, readSignal;
       doc.documentElement = doc.createElement('html'); doc.documentElement.lang = language;
       win.FrostCalendarConfig = require('../public/js/frost/calendarConfig');
       win.location = { origin: 'http://fixture.invalid' }; win.navigator = { language };
@@ -672,9 +673,16 @@ async function main() {
           calendars: [{ id: 'calendar-one', entityId: entity, name: 'Fixture', canEdit: true }] }) };
         if (input.operation === 'events') {
           if (mode === 'unavailable') throw new Error('fixture unavailable');
-          return { ok: true, json: async () => ({ ...base, events: mode === 'clear' ? [] : [{
+          const events = { ...base, events: mode === 'clear' ? [] : [{
             status: 'confirmed', start: { dateTime: input.start }, end: { dateTime: input.end },
-          }] }) };
+          }] };
+          if (mode.startsWith('stall')) {
+            readSignal = init.signal;
+            const pending = new Promise(resolve => { releaseRead = resolve; });
+            if (mode === 'stall-fetch') return pending;
+            return { ok: true, json: () => pending };
+          }
+          return { ok: true, json: async () => events };
         }
         assert.equal(input.operation, 'create');
         assert.equal(url, '/api/communication/calendar');
@@ -693,6 +701,13 @@ async function main() {
       inputs[0].value = 'Fixture'; inputs[2].value = '2027-01-01T10:00'; inputs[3].value = '2027-01-01T11:00';
       assert.equal([...dialog.querySelectorAll('button')].some(button => /Review Microsoft|Microsoft-wijziging bekijken/.test(button.textContent)), false);
       form.fire('submit'); await settle();
+      if (mode.startsWith('stall')) {
+        assert.equal(calls.filter(call => call.input.operation === 'create').length, 0);
+        const deadline = [...dom.timers.values()].find(timer => timer.delay === 2000);
+        assert.ok(deadline, 'the conflict check has a two-second deadline');
+        deadline.callback(); await settle();
+        assert.equal(readSignal.aborted, true);
+      }
       assert.equal(calls.filter(call => call.input.operation === 'create').length, 1);
       assert.ok(calls.findIndex(call => call.input.operation === 'events') < calls.findIndex(call => call.input.operation === 'create'));
       assert.match(dialog.textContent, language === 'en' ? /Event created/ : /Afspraak gemaakt/);
@@ -701,6 +716,14 @@ async function main() {
         : language === 'en' ? /conflicts in this calendar could not be checked/ : /conflicten in deze agenda konden niet worden gecontroleerd/);
       form.fire('submit'); await settle();
       assert.equal(calls.filter(call => call.input.operation === 'create').length, 1);
+      if (mode.startsWith('stall')) {
+        const late = { source: 'athena-communication-calendar', provider: 'microsoft', accountId: 'personal',
+          operation: 'events', complete: true, checkedAt: new Date().toISOString(), events: [] };
+        releaseRead(mode === 'stall-fetch' ? { ok: true, json: async () => late } : late);
+        await settle();
+        assert.equal(calls.filter(call => call.input.operation === 'create').length, 1);
+        assert.match(dialog.textContent, language === 'en' ? /could not be checked/ : /konden niet worden gecontroleerd/);
+      }
       widget.stop();
     }
   });

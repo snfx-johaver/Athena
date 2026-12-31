@@ -400,20 +400,28 @@ export function createCalendarWidget(options = {}) {
   });
   body.append(toolbar, status, host);
   panel.append(title, body, settingsDialog);
-  async function request(input, { direct = false } = {}) {
+  async function request(input, { direct = false, deadlineMs = null } = {}) {
     const token = generation, controller = new AbortController(); controllers.add(controller);
-    const timer = setTimeout(() => controller.abort(), 30000);
+    let rejectDeadline;
+    const deadline = deadlineMs === null ? null : new Promise((_, reject) => { rejectDeadline = reject; });
+    const timer = setTimeout(() => {
+      controller.abort();
+      rejectDeadline?.(new Error('Calendar read timed out.'));
+    }, deadlineMs ?? 30000);
     try {
-      const endpoint = input.accountId ? options.surface === 'page' || direct ? '/api/communication/calendar' : '/api/frost/communication/calendar'
-        : options.endpoint || '/api/frost/calendar';
-      const response = await fetcher(endpoint, { method: 'POST', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: controller.signal });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || result.message || 'Calendar operation failed.');
-      if (!active || token !== generation) throw new Error('Calendar view changed.');
-      if (result.source !== (input.accountId ? 'athena-communication-calendar' : input.provider === 'google' ? 'openclaw-google' : 'openclaw-m365') || result.operation !== input.operation || result.complete !== true
-          || !Number.isFinite(Date.parse(result.checkedAt))) throw new Error('Calendar response was not verified.');
-      return result;
+      const read = async () => {
+        const endpoint = input.accountId ? options.surface === 'page' || direct ? '/api/communication/calendar' : '/api/frost/communication/calendar'
+          : options.endpoint || '/api/frost/calendar';
+        const response = await fetcher(endpoint, { method: 'POST', cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: controller.signal });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || result.message || 'Calendar operation failed.');
+        if (!active || token !== generation) throw new Error('Calendar view changed.');
+        if (result.source !== (input.accountId ? 'athena-communication-calendar' : input.provider === 'google' ? 'openclaw-google' : 'openclaw-m365') || result.operation !== input.operation || result.complete !== true
+            || !Number.isFinite(Date.parse(result.checkedAt))) throw new Error('Calendar response was not verified.');
+        return result;
+      };
+      return await (deadline ? Promise.race([read(), deadline]) : read());
     } finally { clearTimeout(timer); controllers.delete(controller); }
   }
   async function approvalRequest(path, body) {
@@ -734,7 +742,7 @@ export function createCalendarWidget(options = {}) {
             const from = input.event.start.dateTime || `${input.event.start.date}T00:00:00Z`;
             const to = input.event.end.dateTime || `${input.event.end.date}T00:00:00Z`;
             const result = await request({ operation: 'events', accountId: input.accountId,
-              calendarId: input.calendarId, start: from, end: to });
+              calendarId: input.calendarId, start: from, end: to }, { deadlineMs: 2000 });
             if (result.accountId !== input.accountId || !Array.isArray(result.events)
                 || result.events.some(item => item.status !== 'cancelled'
                   && (!Number.isFinite(Date.parse(item.start?.dateTime || item.start?.date))
