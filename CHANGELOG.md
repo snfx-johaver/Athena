@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.149.3](https://github.com/snfx-johaver/Athena/compare/v5.149.2...v5.149.3) (2026-12-31)
+
+
+### Fixed
+
+* **openclaw:** preserve haassist in generated native config ([98d5b8a](https://github.com/snfx-johaver/Athena/commit/98d5b8a44488e000c1977573b5416f1c85b22236))
+
 ## [5.149.2](https://github.com/snfx-johaver/Athena/compare/v5.149.1...v5.149.2) (2026-12-31)
 
 
