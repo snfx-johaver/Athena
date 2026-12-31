@@ -189,9 +189,15 @@ async function checkApprovalReceipts() {
     sessionId: 'frost-widget-session', lifecycleRevision: 'frost-widget-generation' };
   const origin = { kind: 'owner-turn', conversationId: 'conversation',
     root: generation('frost', 'root-run'), toolCallId: 'tool-call' };
-  let validOrigin = true;
+  let validOrigin = true, expireReceiptOnVerify = null;
   const current = structuredClone(origin);
-  const options = { getPool: () => pool, ownerPrincipal: () => session.userId, verifyOrigin: async () => validOrigin,
+  const options = { getPool: () => pool, ownerPrincipal: () => session.userId, verifyOrigin: async () => {
+    if (expireReceiptOnVerify) {
+      await db.query(`UPDATE frost_approval_receipts SET approved_at=clock_timestamp() - interval '121 seconds'
+        WHERE intent_id=$1`, [expireReceiptOnVerify]);
+    }
+    return validOrigin;
+  },
     verifySessionGeneration: async ({ role, generation: candidate, origin: candidateOrigin }) =>
       require('node:util').isDeepStrictEqual(candidate,
         candidateOrigin?.kind === 'calls-widget' ? widgetRoot : current.root) && role === 'root' };
@@ -304,6 +310,29 @@ async function checkApprovalReceipts() {
       [approvedExpired.id])).rows[0].consumed_at, null, 'An expired receipt stays unconsumed');
     assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects WHERE action_id=$1',
       [approvedExpired.id])).rows[0].n, 0, 'An expired receipt cannot create an effect');
+
+    const receiptExpired = await store.stage({ session, tool: 'messaging.send', action, origin });
+    assert.equal((await decision(receiptExpired.id, { briefHash: receiptExpired.brief_hash, decision: 'approve' })).status, 200);
+    await db.query(`UPDATE frost_approval_receipts SET approved_at=clock_timestamp() - interval '121 seconds'
+      WHERE intent_id=$1`, [receiptExpired.id]);
+    await assert.rejects(store.claim({ session, id: receiptExpired.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-receipt-unavailable' });
+    assert.equal((await db.query('SELECT consumed_at FROM frost_approval_receipts WHERE intent_id=$1',
+      [receiptExpired.id])).rows[0].consumed_at, null, 'A stale receipt stays unconsumed');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects WHERE action_id=$1',
+      [receiptExpired.id])).rows[0].n, 0, 'A stale receipt cannot create an effect while its intent is live');
+
+    const expiresDuringVerification = await store.stage({ session, tool: 'messaging.send', action, origin });
+    assert.equal((await decision(expiresDuringVerification.id,
+      { briefHash: expiresDuringVerification.brief_hash, decision: 'approve' })).status, 200);
+    expireReceiptOnVerify = expiresDuringVerification.id;
+    await assert.rejects(store.claim({ session, id: expiresDuringVerification.id, tool: 'messaging.send', action, origin }),
+      { code: 'approval-receipt-unavailable' });
+    expireReceiptOnVerify = null;
+    assert.equal((await db.query('SELECT state FROM frost_approval_intents WHERE id=$1',
+      [expiresDuringVerification.id])).rows[0].state, 'approved');
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_effects WHERE action_id=$1',
+      [expiresDuringVerification.id])).rows[0].n, 0, 'Expiry during verification rolls back the claim');
 
     const callId = '00000000-0000-4000-8000-000000000121';
     const callRevision = 'd'.repeat(64);
