@@ -444,14 +444,7 @@ async function checkWidgetCalendarHttpReceipt() {
           seriesMasterId: null, isOrganizer: true, hideAttendees: false, isOnlineMeeting: false,
           hasAttachments: false, locations: [], organizer: { emailAddress: { address: 'owner@example.invalid' } },
           attendees: [], reviewDetail }, series: null } : null };
-  }, microsoftWritePlan(input) {
-    const update = input.operation === 'update';
-    return { origin: 'https://graph.microsoft.com', method: update ? 'PATCH' : 'POST',
-      path: `/v1.0/me/calendars/${encodeURIComponent(input.calendarId)}/events`
-        + (update ? `/${encodeURIComponent(input.eventId)}` : ''),
-      headers: update ? { 'If-Match': input.revision } : {},
-      body: { subject: input.event.summary, body: {}, location: {}, isAllDay: false, start: {}, end: {} } };
-  } };
+  }, microsoftWritePlan: require('../lib/communicationCalendar').createCommunicationCalendarService({ accounts: {} }).microsoftWritePlan };
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
     req.sessionID = req.get('x-microsoft') ? 'microsoft-session'
@@ -899,7 +892,14 @@ async function checkCalendarWidgetReview() {
   const entity = calendarEntityId('calendar-one', 'microsoft', 'personal');
   const accounts = { list: async () => [{ id: 'personal', provider: 'microsoft', capabilities: ['calendar'] }],
     withAccount: async (_id, _capability, run) => run({ id: 'personal', provider: 'microsoft', accessToken: 'fixture' }) };
-  let writes = 0, savedEvent = null, crossSessionStatus = null;
+  let writes = 0, crossSessionStatus = null;
+  let savedEvent = { id: 'event-one', '@odata.etag': 'W/"revision-one"', changeKey: 'change-one',
+    type: 'singleInstance', isCancelled: false, isAllDay: false, recurrence: null, seriesMasterId: null,
+    isOrganizer: true, hideAttendees: false, isOnlineMeeting: false, hasAttachments: false, locations: [],
+    organizer: { emailAddress: { address: 'owner@example.invalid' } }, attendees: [], subject: 'Initial fixture',
+    body: { contentType: 'text', content: '' }, location: { displayName: '' },
+    start: { dateTime: '2027-01-01T10:00:00', timeZone: 'UTC' },
+    end: { dateTime: '2027-01-01T11:00:00', timeZone: 'UTC' } };
   const approvalResponses = [];
   const service = createCommunicationCalendarService({ accounts,
     effects: createFrostEffectsStore(() => pool),
@@ -908,14 +908,12 @@ async function checkCalendarWidgetReview() {
       if (new URL(url).pathname === '/v1.0/me/calendars') {
         return new Response(JSON.stringify({ value: [{ id: 'calendar-one', name: 'Haverkort - Family Calendar', canEdit: true }] }));
       }
-      if (init.method === 'POST') {
+      if (init.method === 'PATCH') {
         writes++;
-        savedEvent = { id: 'created-event', '@odata.etag': 'W/"created"', type: 'singleInstance',
-          isCancelled: false,
-          recurrence: null, attendees: [], ...JSON.parse(init.body) };
-        return new Response(JSON.stringify(savedEvent), { status: 201 });
+        savedEvent = { ...savedEvent, ...JSON.parse(init.body) };
+        return new Response(JSON.stringify(savedEvent));
       }
-      if (savedEvent && new URL(url).pathname.endsWith('/created-event')) {
+      if (new URL(url).pathname.endsWith('/event-one')) {
         return new Response(JSON.stringify(savedEvent));
       }
       throw new Error('Unexpected provider request in the synthetic Calendar fixture');
@@ -933,7 +931,7 @@ async function checkCalendarWidgetReview() {
   }));
   const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
   try {
-    const dom = fixtureDom(), win = dom.globals.window, doc = dom.document;
+    const dom = fixtureDom(), win = dom.globals.window, doc = dom.document, listeners = {};
     doc.documentElement = doc.createElement('html'); doc.documentElement.lang = 'en';
     win.FrostCalendarConfig = require('../public/js/frost/calendarConfig');
     win.location = { origin: 'http://fixture.invalid' }; win.navigator = { language: 'en' };
@@ -941,7 +939,7 @@ async function checkCalendarWidgetReview() {
     win.getComputedStyle = () => ({ getPropertyValue: () => '' });
     win.matchMedia = () => ({ matches: false });
     win.MutationObserver = class { observe() {} disconnect() {} };
-    win.addEventListener = () => {};
+    win.addEventListener = (name, listener) => { listeners[name] = listener; };
     const create = doc.createElement;
     doc.createElement = tag => {
       const element = create(tag);
@@ -983,9 +981,13 @@ async function checkCalendarWidgetReview() {
       assert.fail(`Widget fixture did not reach expected state: ${widget.element.textContent}; ${JSON.stringify(approvalResponses)}`);
     };
     await waitFor(() => widget.element.textContent.includes('Calendars loaded.'));
+    const frame = widget.element.querySelector('iframe'), port = { postMessage() {}, close() {} };
+    listeners.message({ source: frame.contentWindow, origin: 'null',
+      data: { channel: 'frost-calendar', nonce: frame.src.split('#')[1] }, ports: [port] });
     const find = (root, text) => [...root.querySelectorAll('button')].find(button => button.textContent === text);
     async function openAndReview(summary, reviewLabel, approveLabel) {
-      dom.button(widget.element, 'Add event').fire('click');
+      port.onmessage({ data: { type: 'selected', calendarId: entity, eventId: 'event-one' } });
+      dom.button(widget.element, 'Edit selected event').fire('click');
       await waitFor(() => [...widget.element.querySelectorAll('dialog')].some(item => item.open));
       const dialog = [...widget.element.querySelectorAll('dialog')].find(item => item.open);
       const inputs = dialog.querySelectorAll('input');
@@ -1025,7 +1027,7 @@ async function checkCalendarWidgetReview() {
     find(dutchDialog, 'Wijziging bevestigen en uitvoeren').fire('click');
     await waitFor(() => dutchDialog.textContent.includes('De agendawijziging is bevestigd.'));
     assert.equal(writes, 2);
-    assert.equal((await db.query("SELECT count(*)::int AS n FROM frost_effects WHERE tool='calendar.create' AND state='succeeded'")).rows[0].n, 2);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM frost_effects WHERE tool='calendar.update' AND state='succeeded'")).rows[0].n, 2);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM frost_widget_receipts WHERE consumed_at IS NOT NULL')).rows[0].n, 2);
     widget.stop();
   } finally { await new Promise(resolve => server.close(resolve)); await db.close(); }
