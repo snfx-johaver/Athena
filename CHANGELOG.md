@@ -3,6 +3,32 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.151.0](https://github.com/snfx-johaver/Athena/compare/v5.150.2...v5.151.0) (2026-12-31)
+
+
+### Added
+
+* **calendar:** streamline attendee-free event creation ([ccf59a8](https://github.com/snfx-johaver/Athena/commit/ccf59a86a19868f45815fb29cfb9781270b36d58))
+* **calendar:** streamline attendee-free events ([6ee938a](https://github.com/snfx-johaver/Athena/commit/6ee938aa6ff07c90cc818e60534a35512e0ae62c))
+
+
+### Fixed
+
+* **calendar:** bound conflict check before creation ([ce9e345](https://github.com/snfx-johaver/Athena/commit/ce9e345d5fde4646b53c5af0e281b5dcb55be11c))
+* **calendar:** protect one-step event changes ([a0887cc](https://github.com/snfx-johaver/Athena/commit/a0887cc92db57deaff5b8611bf3fa3b4b9a20ec5))
+* **keeper:** prepare read-only role [skip release] ([c226ed8](https://github.com/snfx-johaver/Athena/commit/c226ed866e7726d73371e05a943acb564d71fe9b))
+* **keeper:** prepare read-only role for wave three ([465a568](https://github.com/snfx-johaver/Athena/commit/465a56894b080dc98e45db4057509079f369c234))
+* **openclaw:** make workspace reconciliation idempotent ([b4fc490](https://github.com/snfx-johaver/Athena/commit/b4fc490a1310989d0e66a6296166d9100437f0a6))
+* **openclaw:** reconcile Frost workspace [skip release] ([adb8fec](https://github.com/snfx-johaver/Athena/commit/adb8fecdffab59b56e6b8bb471ae79a64d441398))
+
+
+### Documentation
+
+* **openclaw:** coordinate workspace migration with W2 patch ([6b15cdd](https://github.com/snfx-johaver/Athena/commit/6b15cdd772b6a79f7192ad488a8b78bbd28d10f0))
+* **openclaw:** restart gateway before workspace patch ([663a192](https://github.com/snfx-johaver/Athena/commit/663a192717d923c7708d453395cf52ff6ba15c9f))
+* record calendar confirmation and session hygiene ([6a86a17](https://github.com/snfx-johaver/Athena/commit/6a86a1732f4bf2168fe407aee934542ed58bc755))
+* record calendar confirmation and session hygiene [skip release] ([6c901ec](https://github.com/snfx-johaver/Athena/commit/6c901ec69c4e29a01ef2abfef8b08b4f0d94597e))
+
 ## [5.150.2](https://github.com/snfx-johaver/Athena/compare/v5.150.1...v5.150.2) (2026-12-31)
 
 
