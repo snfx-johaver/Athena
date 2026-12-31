@@ -793,7 +793,10 @@ initialize unrelated MCP servers. Cancellation during admission ends the
 caller without starting a model or tool.
 
 These paths require a gateway build with the validated discovery-only API and
-monotonic exact-cap schema. An older or unsupported gateway fails closed;
+monotonic exact-cap schema. Stock OpenClaw provides neither, so tool-capped
+operations fail closed there (`capability_policy_unavailable` when the cap is
+rejected, `capability_discovery_unsupported` when `tools.initialize` is
+unknown). An older or unsupported gateway fails closed;
 deploy the caller only together with the verified owning-gateway support.
 Policy admission also retains the gateway's method-scope requirements.
 The original patch owner requires `operator.admin` for tool-overlay changes;

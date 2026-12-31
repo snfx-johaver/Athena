@@ -2539,6 +2539,16 @@ codes. It never emits launch strings, URLs, endpoints, config, headers, auth
 objects, environment values, stdio arguments, working directories, raw
 diagnostics, response bodies, redirects, or unknown properties.
 
+While the Gateway runs, stock `openclaw mcp probe` is offline-only and refuses
+without contacting the server. The collector reports this as
+`probe_unavailable` / `probe_offline_only`, which says nothing about server
+health. Do not stop the Gateway just to probe.
+
+Probe results also do not show agent access. A server can be healthy while
+every agent's `tools.allow`/`tools.deny` excludes its tools, in which case
+Settings > MCP shows "No tools" for that session. It also shows that until a
+run in that session has connected the server.
+
 `config/openclaw-mcp-catalogue.policy.json` is the source-controlled
 classification boundary. The policy accepts `homeassistant__*` only from the
 direct Home Assistant server, and read-only `network__*` / `protect__*` only

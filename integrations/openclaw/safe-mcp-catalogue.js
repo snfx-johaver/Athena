@@ -47,9 +47,11 @@ const ENUMS = {
   authClass: new Set(['none', 'oauth', 'static', 'unknown']),
   routeClass: new Set(['direct', 'proxy', 'unknown']),
   approvalMode: new Set(['auto', 'prompt', 'approve', 'unknown']),
-  healthCode: new Set(['ok', 'disabled', 'invalid', 'unreachable', 'probe_error']),
+  healthCode: new Set([
+    'ok', 'disabled', 'invalid', 'unreachable', 'probe_error', 'probe_unavailable',
+  ]),
   errorCode: new Set([
-    'auth_required', 'invalid_response', 'permission_denied', 'probe_failed',
+    'auth_required', 'invalid_response', 'permission_denied', 'probe_failed', 'probe_offline_only',
     'protocol_error', 'route_class_mismatch', 'route_class_unknown',
     'namespace_owner_overlap',
     'route_not_read_only', 'timeout', 'tls_error', 'unavailable',
@@ -249,9 +251,11 @@ function projectCatalogue({ statusRaw, probes, policy, generatedAt }) {
       : {};
     const probeRaw = isRecord(probe.value) ? probe.value : {};
     const probeServer = normalizeProbeServer(probeRaw, rawName);
-    const probeErrors = enabled
-      ? diagnosticErrors(probeRaw, serverId, probe.ok === false ? 'probe_failed' : undefined)
-      : [];
+    const probeErrors = !enabled
+      ? []
+      : probe.offlineOnly
+        ? [{ serverId, code: 'probe_offline_only' }]
+        : diagnosticErrors(probeRaw, serverId, probe.ok === false ? 'probe_failed' : undefined);
     const reachable = enabled
       && probe.ok !== false
       && Object.keys(probeServer).length > 0
@@ -290,7 +294,9 @@ function projectCatalogue({ statusRaw, probes, policy, generatedAt }) {
           ? 'invalid'
           : reachable
             ? 'ok'
-            : probe.ok === false
+            : probe.offlineOnly
+              ? 'probe_unavailable'
+              : probe.ok === false
               ? 'probe_error'
               : 'unreachable',
     };
@@ -482,9 +488,13 @@ function collectCatalogue({ run = defaultRun, policy, command = 'openclaw', now 
     } catch {
       value = {};
     }
+    const ok = !result.error && result.status === 0;
     probes[name] = {
-      ok: !result.error && result.status === 0,
+      ok,
       value,
+      // A running Gateway owns MCP state, so the CLI refuses without contacting the server.
+      offlineOnly: !ok && value?.error?.type === 'cli_error'
+        && /This command is offline-only\./.test(String(value.error.message)),
     };
   }
   return projectCatalogue({ statusRaw, probes, policy: safePolicy, generatedAt: now });
