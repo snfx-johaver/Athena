@@ -2149,6 +2149,7 @@ snfx-online/
     chat-provider-policy.js  Chat provider policy
     frost-presentation-boards.js Native presentation boards
     keeper-acceptance-safety.js Keeper acceptance safety
+    keeper-readonly-role.js  Keeper SQL-reader ACL denial proof
     login-csrf.js            Login CSRF protection
     model-efficiency.js      Model efficiency controls
     native-continuity-journal.js Native continuity journal

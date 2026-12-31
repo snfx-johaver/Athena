@@ -72,6 +72,9 @@ are included. [Select board automations](docs/full-stack-setup.md#board-automati
 with your own cadence/time zone; preparation creates **disabled** native jobs,
 never copies another instance's schedules or starts a model run.
 
+The disposable proof and reviewed table allowlist for a Keeper SQL reader are
+documented in the [Keeper PostgreSQL guide](integrations/keeper-postgres/README.md#read-only-sql-role-operator-review-only).
+
 After installation:
 
 1. Read the generated admin credentials locally from `state/secrets/runtime.env`.
