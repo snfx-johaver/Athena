@@ -10,6 +10,7 @@ const { generateInstall } = require('../scripts/athena-install');
 const { createDockerDriver } = require('../scripts/athena-host');
 const { runtimeSources, NATIVE_IMAGE, GUIDANCE, PLUGINS } = require('../scripts/frost-install.cjs');
 const { keeperNativeSources } = require('../integrations/openclaw/package-keeper-native');
+const { reconcileWorkspace, GUIDANCE: RECONCILE_GUIDANCE, MARKER } = require('../scripts/frost-workspace-reconcile.cjs');
 const { agents: AGENT_CONTRACTS } = require('../integrations/openclaw/snfx-board-publisher/agent-execution-contracts.json');
 const { configureFrostExperiences } = require('../integrations/openclaw/configure-frost-experiences.cjs');
 
@@ -27,6 +28,50 @@ const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const generateFrostInstall = (options, settings = haassistSettings) =>
   generateInstall({ ...options, haassistSettings: settings });
 try {
+  {
+    // Installed-workspace reconciliation: copy-only, previous canonical bytes preserved, fail closed.
+    const base = fs.realpathSync(temp);
+    const from = path.join(base, 'legacy');
+    const to = path.join(base, 'canonical');
+    const backup = path.join(base, 'reconcile-backup');
+    const guidance = path.join(repository, 'integrations', 'openclaw', 'native-guidance');
+    const write = (directory, name, text) => {
+      fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
+      fs.writeFileSync(path.join(directory, name), text);
+    };
+    const read = (directory, name) => fs.readFileSync(path.join(directory, name), 'utf8');
+    write(from, 'AGENTS.md', 'stale live policy');
+    write(from, 'MEMORY.md', 'live memory');
+    write(from, 'memory/day.md', 'live day');
+    write(to, 'MEMORY.md', 'older canonical memory');
+    write(to, 'canonical-only.md', 'keep');
+    assert.deepEqual(RECONCILE_GUIDANCE, GUIDANCE);
+
+    const plan = reconcileWorkspace({ from, to, guidance });
+    assert.equal(plan.applied, false);
+    assert.deepEqual(plan.replaced, ['MEMORY.md']);
+    assert.deepEqual(plan.targetOnly, ['canonical-only.md']);
+    assert.equal(read(to, 'MEMORY.md'), 'older canonical memory', 'dry run writes nothing');
+    assert(!fs.existsSync(path.join(to, 'AGENTS.md')));
+    assert.throws(() => reconcileWorkspace({ from, to, guidance, apply: true }), /--backup is required/);
+    assert.throws(() => reconcileWorkspace({ from, to, guidance, apply: true, backup: path.join(to, 'b') }),
+      /outside both/);
+    write(to, 'memory', 'a file where a directory is needed');
+    assert.throws(() => reconcileWorkspace({ from, to, guidance, apply: true, backup }), /clash/);
+    assert(!fs.existsSync(backup));
+    fs.unlinkSync(path.join(to, 'memory'));
+
+    assert.equal(reconcileWorkspace({ from, to, guidance, apply: true, backup }).applied, true);
+    assert.equal(read(to, 'MEMORY.md'), 'live memory');
+    assert.equal(read(to, 'memory/day.md'), 'live day');
+    assert.equal(read(to, 'canonical-only.md'), 'keep');
+    for (const name of GUIDANCE) assert.equal(read(to, name), read(guidance, name));
+    assert.equal(read(backup, 'replaced/MEMORY.md'), 'older canonical memory');
+    assert.equal(read(from, 'AGENTS.md'), 'stale live policy', 'source is never changed');
+    assert(fs.existsSync(path.join(to, MARKER)));
+    assert.throws(() => reconcileWorkspace({ from, to, guidance, apply: true, backup: `${backup}-2` }),
+      /already reconciled/);
+  }
   const root = path.join(temp, 'fresh');
   generateFrostInstall({ root, source: true, withFrost: true, frostModel: 'fixture/model' });
   const compose = json(path.join(root, 'compose.yaml'));
