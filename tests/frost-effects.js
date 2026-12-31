@@ -954,7 +954,11 @@ async function checkCalendarWidgetReview() {
     const uiFetch = async (url, init) => {
       if (url === '/api/communication/accounts') return { ok: true, json: async () => ({ accounts: [] }) };
       if (url === '/api/frost/communication/calendar') {
-        return { ok: true, json: async () => service.execute(JSON.parse(init.body)) };
+        return { ok: true, json: async () => {
+          const input = JSON.parse(init.body), result = await service.execute(input);
+          if (input.operation === 'event') result.event.oneStepEligible = false;
+          return result;
+        } };
       }
       assert.ok(url.startsWith('/api/frost/calendar/approval/'));
       if (url.endsWith('/dispatch') && crossSessionStatus === null) {

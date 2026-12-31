@@ -39,9 +39,13 @@ const editorCopy = {
     write: 'Exact provider request (technical)', none: 'None', yes: 'Yes', no: 'No',
     createChecking: 'Checking for conflicts and creating the event…',
     created: 'Event created.',
+    updateChecking: 'Checking for conflicts and updating the event…',
+    deleteApplying: 'Deleting the event…',
+    updated: 'Event updated.', deleted: 'Event deleted.',
     conflictWarning: 'Warning: another event in this calendar overlaps this time.',
     conflictUnavailable: 'Warning: conflicts in this calendar could not be checked.',
     createUncertain: 'The event could not be confirmed. Check the calendar before trying again; it was not retried.',
+    changeUncertain: 'The change could not be confirmed. Check the calendar before trying again; it was not retried.',
     window: { move: 'Move window. Use Alt and arrow keys.', moveHint: 'Drag to move. Use Alt and arrow keys.',
       minimize: 'Minimize window', restore: 'Restore window', resize: 'Resize window. Use arrow keys.',
       resizeHint: 'Drag or use arrow keys to resize.' },
@@ -81,9 +85,13 @@ const editorCopy = {
     write: 'Exact verzoek aan aanbieder (technisch)', none: 'Geen', yes: 'Ja', no: 'Nee',
     createChecking: 'Conflicten controleren en afspraak maken…',
     created: 'Afspraak gemaakt.',
+    updateChecking: 'Conflicten controleren en afspraak wijzigen…',
+    deleteApplying: 'Afspraak verwijderen…',
+    updated: 'Afspraak gewijzigd.', deleted: 'Afspraak verwijderd.',
     conflictWarning: 'Let op: een andere afspraak in deze agenda overlapt deze tijd.',
     conflictUnavailable: 'Let op: conflicten in deze agenda konden niet worden gecontroleerd.',
     createUncertain: 'De afspraak kon niet worden bevestigd. Controleer de agenda voordat je het opnieuw probeert; de afspraak is niet opnieuw aangemaakt.',
+    changeUncertain: 'De wijziging kon niet worden bevestigd. Controleer de agenda voordat je het opnieuw probeert; de wijziging is niet opnieuw uitgevoerd.',
     window: { move: 'Venster verplaatsen. Gebruik Alt en de pijltjestoetsen.',
       moveHint: 'Sleep om te verplaatsen. Gebruik Alt en de pijltjestoetsen.',
       minimize: 'Venster minimaliseren', restore: 'Venster herstellen',
@@ -531,6 +539,7 @@ export function createCalendarWidget(options = {}) {
           notice(copy.readonly, true); return;
         }
       }
+      const oneStep = action === 'create' || existing?.oneStepEligible === true;
       const dialog = node('dialog', 'frost-calendar-settings-dialog');
       dialog.setAttribute('aria-label', action === 'delete' ? copy.deleteReview : copy.editor);
       const form = node('form');
@@ -576,12 +585,12 @@ export function createCalendarWidget(options = {}) {
       const message = node('p', '', copy.review);
       message.setAttribute('role', 'status');
       const submit = node('button', '', action === 'delete' ? copy.delete : copy.save); submit.type = 'submit';
-      if (options.surface !== 'page' && action !== 'create') { message.textContent = copy.held; submit.disabled = true; }
+      if (!oneStep) { message.textContent = copy.held; submit.disabled = true; }
       form.append(message);
       const reviewArea = node('section', 'frost-calendar-review');
       const reviewButton = node('button', '', copy.inspect); reviewButton.type = 'button';
       let nativeApprove = null;
-      if (options.surface !== 'page' && action === 'edit') form.append(reviewButton, reviewArea);
+      if (options.surface !== 'page' && action === 'edit' && !oneStep) form.append(reviewButton, reviewArea);
       form.append(submit); panel.append(dialog);
       eventDialogs.add(dialog);
       dialog.addEventListener('close', () => { eventDialogs.delete(dialog); dialog.remove(); });
@@ -605,7 +614,7 @@ export function createCalendarWidget(options = {}) {
           ...(action === 'delete' ? {} : { event: { summary: summary.value, ...(location.value.trim() ? { location: location.value } : {}),
             description: description.value, start: instant(start.value), end: instant(end.value) } }) };
       }
-      if (options.surface !== 'page' && action === 'edit') {
+      if (options.surface !== 'page' && action === 'edit' && !oneStep) {
         let revision = 0, pending = false, dispatchAttempted = false;
         const invalidate = () => {
           if (dispatchAttempted) return;
@@ -729,37 +738,39 @@ export function createCalendarWidget(options = {}) {
       }
       form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (action === 'create') {
+        if (oneStep) {
           if (submit.disabled || !current() || !dialog.open) return;
           let input;
           try { input = actionInput(); }
           catch { message.textContent = copy.reviewFailed; return; }
           submit.disabled = true;
           for (const element of [choice, summary, allDay, start, end, location, description]) element.disabled = true;
-          message.textContent = copy.createChecking;
+          message.textContent = action === 'create' ? copy.createChecking : action === 'edit' ? copy.updateChecking : copy.deleteApplying;
           let warning = '';
-          try {
-            const from = input.event.start.dateTime || `${input.event.start.date}T00:00:00Z`;
-            const to = input.event.end.dateTime || `${input.event.end.date}T00:00:00Z`;
-            const result = await request({ operation: 'events', accountId: input.accountId,
-              calendarId: input.calendarId, start: from, end: to }, { deadlineMs: 2000 });
-            if (result.accountId !== input.accountId || !Array.isArray(result.events)
-                || result.events.some(item => item.status !== 'cancelled'
-                  && (!Number.isFinite(Date.parse(item.start?.dateTime || item.start?.date))
-                    || !Number.isFinite(Date.parse(item.end?.dateTime || item.end?.date))))) throw new Error('Invalid calendar events');
-            if (result.events.some(item => item.status !== 'cancelled'
-                && Date.parse(item.start?.dateTime || item.start?.date) < Date.parse(to)
-                && Date.parse(item.end?.dateTime || item.end?.date) > Date.parse(from))) warning = copy.conflictWarning;
-          } catch { warning = copy.conflictUnavailable; }
+          if (action !== 'delete') {
+            try {
+              const from = input.event.start.dateTime || `${input.event.start.date}T00:00:00Z`;
+              const to = input.event.end.dateTime || `${input.event.end.date}T00:00:00Z`;
+              const result = await request({ operation: 'events', accountId: input.accountId,
+                calendarId: input.calendarId, start: from, end: to }, { deadlineMs: 2000 });
+              if (result.accountId !== input.accountId || !Array.isArray(result.events)
+                  || result.events.some(item => item.status !== 'cancelled'
+                    && (!Number.isFinite(Date.parse(item.start?.dateTime || item.start?.date))
+                      || !Number.isFinite(Date.parse(item.end?.dateTime || item.end?.date))))) throw new Error('Invalid calendar events');
+              if (result.events.some(item => item.status !== 'cancelled' && (action !== 'edit' || item.id !== input.eventId)
+                  && Date.parse(item.start?.dateTime || item.start?.date) < Date.parse(to)
+                  && Date.parse(item.end?.dateTime || item.end?.date) > Date.parse(from))) warning = copy.conflictWarning;
+            } catch { warning = copy.conflictUnavailable; }
+          }
           if (!current() || !dialog.open) return;
           try {
             const result = await request({ ...input, confirmed: true, actionId }, { direct: true });
             if (!result.verified) throw new Error('Unconfirmed calendar write');
             if (!current() || !dialog.open) return;
-            message.textContent = [copy.created, warning].filter(Boolean).join(' ');
+            message.textContent = [action === 'create' ? copy.created : action === 'edit' ? copy.updated : copy.deleted, warning].filter(Boolean).join(' ');
             selected = null; post('refresh');
           } catch {
-            if (current() && dialog.open) message.textContent = [copy.createUncertain, warning].filter(Boolean).join(' ');
+            if (current() && dialog.open) message.textContent = [action === 'create' ? copy.createUncertain : copy.changeUncertain, warning].filter(Boolean).join(' ');
           }
           return;
         }

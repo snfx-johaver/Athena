@@ -727,6 +727,79 @@ async function main() {
       widget.stop();
     }
   });
+  await check('verified attendee-free edits and deletions use one step', async () => {
+    const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+    for (const language of ['en', 'nl']) for (const operation of ['edit', 'delete']) {
+      const dom = fixtureDom(), win = dom.globals.window, doc = dom.document, listeners = {}, calls = [];
+      doc.documentElement = doc.createElement('html'); doc.documentElement.lang = language;
+      win.FrostCalendarConfig = require('../public/js/frost/calendarConfig');
+      win.location = { origin: 'http://fixture.invalid' }; win.navigator = { language };
+      win.crypto = require('node:crypto').webcrypto;
+      win.getComputedStyle = () => ({ getPropertyValue: () => '' });
+      win.matchMedia = () => ({ matches: false });
+      win.MutationObserver = class { observe() {} disconnect() {} };
+      win.addEventListener = (name, listener) => { listeners[name] = listener; };
+      const create = doc.createElement;
+      doc.createElement = tag => {
+        const element = create(tag);
+        if (tag === 'iframe') element.contentWindow = { postMessage() {} };
+        if (tag === 'dialog') {
+          element.open = false;
+          element.showModal = () => { element.open = true; };
+          element.close = () => { element.open = false; element.fire('close'); };
+        }
+        return element;
+      };
+      const conversation = '00000000-0000-4000-8000-000000000101';
+      const entity = calendarEntityId('calendar-one', 'microsoft', 'personal');
+      const fetch = async (url, init) => {
+        if (url === '/api/communication/accounts') return { ok: true, json: async () => ({ accounts: [] }) };
+        const input = JSON.parse(init.body); calls.push({ url, input });
+        if (url.endsWith('/approval/context')) return { ok: true, json: async () => ({
+          conversationId: conversation, language, turnRef: 'a'.repeat(64),
+        }) };
+        const base = { source: 'athena-communication-calendar', provider: 'microsoft',
+          accountId: 'personal', operation: input.operation, complete: true, checkedAt: new Date().toISOString() };
+        if (input.operation === 'calendars') return { ok: true, json: async () => ({ ...base,
+          calendars: [{ id: 'calendar-one', entityId: entity, name: 'Fixture', canEdit: true }] }) };
+        if (input.operation === 'event') return { ok: true, json: async () => ({ ...base, event: {
+          id: 'event-one', revision: 'W/"revision-one"', canEdit: true, oneStepEligible: true,
+          summary: 'Fixture', start: { dateTime: '2027-01-01T10:00:00Z' }, end: { dateTime: '2027-01-01T11:00:00Z' },
+        } }) };
+        if (input.operation === 'events') return { ok: true, json: async () => ({ ...base, events: [{
+          id: 'event-one', status: 'confirmed', start: { dateTime: input.start }, end: { dateTime: input.end },
+        }] }) };
+        assert.equal(input.operation, operation === 'edit' ? 'update' : 'delete');
+        assert.equal(url, '/api/communication/calendar');
+        return { ok: true, json: async () => ({ ...base, verified: true }) };
+      };
+      const { createCalendarWidget } = dom.load('calendarWidget.js', ['createCalendarWidget']);
+      const widget = createCalendarWidget({ document: doc, window: win, fetch, conversation: () => conversation,
+        conversationContext: () => ({ id: conversation, generation: 1 }), randomUUID: () => conversation });
+      widget.configure({ accountIds: ['personal'], entities: [entity] });
+      doc.body.append(widget.element); widget.start(); await settle();
+      const frame = widget.element.querySelector('iframe'), port = { postMessage() {}, close() {} };
+      listeners.message({ source: frame.contentWindow, origin: 'null',
+        data: { channel: 'frost-calendar', nonce: frame.src.split('#')[1] }, ports: [port] });
+      port.onmessage({ data: { type: 'selected', calendarId: entity, eventId: 'event-one' } });
+      dom.button(widget.element, operation === 'edit' ? 'Edit selected event' : 'Delete selected event').fire('click');
+      await settle();
+      const dialog = [...widget.element.querySelectorAll('dialog')].find(item => item.open);
+      const form = dialog.querySelector('form');
+      assert.equal([...dialog.querySelectorAll('button')].some(button => /Review Microsoft|Microsoft-wijziging bekijken/.test(button.textContent)), false);
+      form.fire('submit'); await settle();
+      const write = operation === 'edit' ? 'update' : 'delete';
+      assert.equal(calls.filter(call => call.input.operation === write).length, 1);
+      assert.equal(calls.filter(call => call.input.operation === 'events').length, operation === 'edit' ? 1 : 0);
+      assert.match(dialog.textContent, operation === 'edit'
+        ? language === 'en' ? /Event updated/ : /Afspraak gewijzigd/
+        : language === 'en' ? /Event deleted/ : /Afspraak verwijderd/);
+      assert.doesNotMatch(dialog.textContent, /overlaps|overlapt/);
+      form.fire('submit'); await settle();
+      assert.equal(calls.filter(call => call.input.operation === write).length, 1);
+      widget.stop();
+    }
+  });
   await check('Microsoft widget reviews exact updates without activating owner confirmation', async () => {
     const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
     const { createCommunicationCalendarService } = require('../lib/communicationCalendar');
