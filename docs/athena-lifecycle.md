@@ -359,48 +359,77 @@ done
 cmp scripts/frost-workspace-reconcile.cjs "$S/frost-workspace-reconcile.cjs" || exit 1
 ```
 
+For this run, the coordinator includes both `agents.defaults.workspace` and
+`agents.entries.frost.workspace` in the **single W2 `config.patch`**, setting
+them to `/home/node/.openclaw/workspace`. Do not issue separate `config set`
+writes in W3. Quiesce ingress and agent work throughout W2 and W3 so Frost
+cannot use the canonical workspace before the copy is verified.
+
+Before W2, record the effective workspaces from `agents list --json`, both
+workspace settings and the Frost legacy path; preserve the output privately.
+The reported legacy path is
+`/home/node/.openclaw/frost-native-5122rc/workspaces/frost-mind`, but verify it
+rather than assuming it. Check that changing the default does not change any
+other agent's effective workspace and that no other agent uses the canonical
+workspace. Stop if either check fails. Stop the gateway and create the verified
+native checkpoint **before** W2; the application's pre-install checkpoint
+excludes native state. Keep the checkpoint private because it contains
+credentials. The coordinator may then run the single W2 patch through its
+approved route while ingress remains quiesced.
+
+After W2, stop the gateway again and confirm it is stopped before copying.
+Use the recorded pre-W2 Frost path for `OLD`, not the now-current canonical
+workspace. For a completed rerun, retain that original path from the receipt.
 `gateway` is the generated Compose service name; confirm it for the installation.
-Set `OLD` to the current Frost workspace shown by `agents list` (the reported
-legacy path is `/home/node/.openclaw/frost-native-5122rc/workspaces/frost-mind`;
-verify rather than assuming it).
-For a completed rerun, retain the original legacy `OLD` from the receipt, not
-the now-current canonical workspace.
 
 ```sh
 S=/absolute/private/reconcile
 N=/home/node/.openclaw
-OLD=$N/current/frost/workspace
 oc() { docker compose run --rm --no-deps -v "$S:/reconcile" gateway "$@"; }
 
-docker compose stop gateway
+# Before W2, record these outputs privately:
+oc node /app/openclaw.mjs config get agents --json
 oc node /app/openclaw.mjs agents list --json
+docker compose stop gateway
+docker compose ps -a gateway
 oc node /app/openclaw.mjs backup create --verify --output /reconcile
+# Coordinator executes the single W2 config.patch; keep ingress quiesced.
+
+# W3, after W2 has completed:
+docker compose stop gateway
+docker compose ps -a gateway
+oc node /app/openclaw.mjs config validate
+oc node /app/openclaw.mjs config get agents.defaults.workspace --json
+oc node /app/openclaw.mjs config get agents.entries.frost.workspace --json
+oc node /app/openclaw.mjs agents list --json
+# Confirm both settings and Frost resolve to "$N/workspace", all other agents
+# retain their recorded workspaces, and the gateway is stopped. Set OLD to the
+# recorded pre-W2 Frost path, then review the dry run before applying.
+: "${OLD:?Set OLD to the recorded pre-W2 Frost workspace}"
 oc node /reconcile/frost-workspace-reconcile.cjs --from "$OLD" --to "$N/workspace" \
   --guidance /reconcile/guidance
-# Review the dry run, then:
 oc node /reconcile/frost-workspace-reconcile.cjs --from "$OLD" --to "$N/workspace" \
   --guidance /reconcile/guidance --apply --backup "$N/migration-backups/canonical-workspace"
 # Verify the receipt and the six target hashes against the staged guidance:
 oc node /reconcile/frost-workspace-reconcile.cjs --from "$OLD" --to "$N/workspace" \
   --guidance /reconcile/guidance
-oc node /app/openclaw.mjs config set agents.defaults.workspace "$N/workspace"
-oc node /app/openclaw.mjs config set agents.entries.frost.workspace "$N/workspace"
 oc node /app/openclaw.mjs config validate
 oc node /app/openclaw.mjs agents list --json
 docker compose up -d gateway
+docker compose ps gateway
 ```
 
-Run one command at a time and stop on the first failure. Do not apply if another
-agent already resolves to the canonical workspace. In the second `agents list`,
-only Frost's workspace may differ from the first; an agent without its own
-`workspace` follows `agents.defaults.workspace`. The verified backup is the
-checkpoint: the application's pre-install checkpoint excludes native state. It
-contains credentials, so keep it private. Rollback restores both configuration
-values to their previous settings; files Frost wrote after the switch remain in
-the canonical workspace. If an apply fails before the receipt is written, do
-not treat a rerun as completed: stop and restore from the checkpoint before
-retrying with a new backup path. A completed rerun reports
-`alreadyReconciled: true` and does not change workspace or backup files.
+Run one command at a time and stop on the first failure or unexpected state.
+Compare the post-W2 and post-copy agent lists with the pre-W2 record; only
+Frost's workspace may differ. An agent without its own `workspace` follows
+`agents.defaults.workspace`. Do not resume ingress until the copied guidance
+and gateway health are verified. If W2, the copy or verification fails, keep
+ingress quiesced and follow the native checkpoint's matching restore procedure
+to recover the pre-W2 configuration and workspace; account for all W2 changes,
+not only the workspace settings. If copying failed before the receipt was
+written, do not treat a rerun as completed: restore before retrying with a new
+backup path. A completed rerun reports `alreadyReconciled: true` and does not
+change workspace or backup files.
 
 ## Release trust, not an invented release feed
 
