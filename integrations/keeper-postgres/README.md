@@ -15,3 +15,157 @@ To qualify the refresh database stage, set `KEEPER_TEST_ALLOW_DISPOSABLE=yes` an
 This is an explicitly injected database-stage adapter: it does not create an OpenClaw SDK identity, authenticate to Gateway, call UniFi, or test a scheduled process. Fixture embeddings qualify pgvector storage/retrieval only, not provider quality. Combine it only with separately collected native auth/source evidence; the combined results still do not qualify process ancestry, unattended scheduling, activation, or production cutover. The database guard never accepts a production database name.
 
 `npm run test:keeper:composed` drives the shipped Keeper plugin tool factory over verified HTTPS into the actual native router and the existing OpenClaw read-token middleware, resolves a persisted active task/run owner, and exercises AGE and pgvector reads. It requires a `keeper_test_*` disposable database, fixture TLS key/certificate and CA, and a deterministic local embedding fixture. The fixture establishes transport, SQL, graph/vector behavior and owner denial; it does not establish live embedding quality, native SDK registration, or that a real Gateway turn supplied the persisted invocation identity.
+
+## Read-only SQL role (operator review only)
+
+The canonical relational store is schema `keeper`. Migrations currently define
+these 16 tables: `owners`, `entities`, `identities`, `observations`, `revisions`,
+`live_state`, `operations`, `schema_version`, `concepts`, `relationship_types`,
+`revision_embeddings` (only after the optional extension migration),
+`graph_sync_state`, `content_work`, `content_candidates`,
+`memory_review_candidates`, and `turn_proposals`. The table-level allowlist in
+[`keeper-readonly-role.sql`](keeper-readonly-role.sql) is deliberately limited
+to canonical records and vocabulary: `owners`, `entities`, `identities`,
+`observations`, `revisions`, `live_state`, `concepts`, and `relationship_types`.
+It does not grant access to operation receipts, review/proposal records,
+embeddings, synchronization metadata, work queues, candidates, or schema
+metadata. It also grants nothing outside `keeper`.
+
+Keeper graph data is separate from those tables. Apache AGE installs in
+`ag_catalog`, stores each graph in an AGE-generated graph schema, and exposes
+queries through `ag_catalog.cypher`; pgvector installs in `public`.
+`keeper_rebuild` is a separate staging ledger for graph rebuilds. Do not grant
+the reader `USAGE`, table privileges, or function execution in those schemas:
+SQL `SELECT` grants do not make AGE's Cypher interface a SELECT-only boundary.
+Frost effect, approval, and other application receipt tables are also outside
+the allowlisted schema; the database-wide preflight must confirm the role has
+no effective privileges on them.
+There is no row-level security in this policy; a reader can see every owner's
+rows in the eight allowlisted tables.
+
+The SQL file is a reviewed grant template, **not an installer or deployment
+step**. Do not apply it to a live database as part of qualification. Before an
+operator considers it for a deployment:
+
+1. Verify the target is the intended database and inventory current ACLs,
+   `PUBLIC` grants, object owners, role memberships, and per-owner default ACLs
+   across the database, including schemas outside `keeper`. `PUBLIC` is
+   effective for every role: a direct `REVOKE` from `keeper_readonly` cannot
+   cancel a grant to `PUBLIC`. The template only resets `keeper`; if the reader
+   has effective access to an application table outside the allowlist, including
+   a receipt or approval table, the policy is not qualified. Removing existing
+   `PUBLIC` rights can affect other consumers, so map and replace any intended
+   access with explicit role grants before proceeding.
+2. Use a dedicated login role:
+
+   ```sql
+   CREATE ROLE keeper_readonly LOGIN
+     NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+   ```
+
+   Do not make it the database, schema, table, sequence, or function owner. It
+   must have no memberships in any role; `NOINHERIT` alone is insufficient
+   because memberships can permit `SET ROLE` or other inherited access. Keep
+   authentication material in the deployment's private secret mechanism, never
+   in SQL, shell history, or this repository.
+3. Review the template's `REVOKE` effects before applying it. Owners retain
+   implicit owner authority after ACL revocation. The template clears current
+   Keeper schema/table/sequence/function grants to `PUBLIC` and the reader,
+   then grants only schema `USAGE` and `SELECT` on the eight named tables.
+   It intentionally does not grant defaults or privileges on future tables.
+4. For every role that creates Keeper objects, inspect `pg_default_acl` for
+   global and schema-specific ACLs. Default ACLs belong to their creating
+   role; schema-specific `REVOKE` entries do not cancel global default grants.
+   Do not add a blanket default `SELECT` grant. Each future Keeper table or
+   function must have unwanted `PUBLIC` and reader privileges revoked in the
+   same migration transaction before commit, then be separately reviewed for
+   inclusion in the allowlist. PostgreSQL's default `EXECUTE` on new functions
+   is also `PUBLIC`, so treat new functions as a privilege review, not as
+   harmless metadata.
+5. Re-run `node tests/keeper-readonly-role.js` against its in-memory disposable
+   PostgreSQL fixture after any Keeper schema change. It applies the real core
+   migrations and checks successful allowlisted reads, denied excluded reads
+   and writes, PUBLIC cleanup, non-owner and membership checks, and future-object
+   default ACL behavior. It does not test production ACL state, AGE graph
+   grants, deployment authentication, or an operator's migration roles.
+
+The SQL-reader policy limits privileges on persistent Keeper data; it is not a
+claim that the entire PostgreSQL session is incapable of temporary-object
+creation or access to other databases. PostgreSQL database-level `CONNECT` and
+`TEMP` grants are separate and must be reviewed independently if the operational
+requirement is broader than SELECT-only access to the named Keeper tables.
+Likewise, this template does not remove grants in other schemas. Before calling
+the role SELECT-only for the database, verify its effective application-table
+privileges (including privileges from `PUBLIC` and memberships) with a read-only
+catalog check like this; it must return no rows:
+
+```sql
+SELECT n.nspname, c.relname
+FROM pg_class AS c
+JOIN pg_namespace AS n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND n.nspname NOT LIKE 'pg_toast%'
+  AND has_table_privilege('keeper_readonly', c.oid, 'SELECT')
+  AND NOT (
+    n.nspname = 'keeper'
+    AND c.relname = ANY (ARRAY[
+      'owners', 'entities', 'identities', 'observations', 'revisions',
+      'live_state', 'concepts', 'relationship_types'
+    ])
+  );
+```
+
+Separately review executable `SECURITY DEFINER` routines in every accessible
+application schema; `PUBLIC EXECUTE` on an unrelated routine is not removed by
+the Keeper table allowlist. For a strict database-wide reader, require no
+effective sequence privileges or `CREATE` privileges on application schemas.
+
+These companion read-only checks must also return no rows:
+
+```sql
+SELECT n.nspname, c.relname
+FROM pg_class AS c
+JOIN pg_namespace AS n ON n.oid = c.relnamespace
+WHERE c.relkind = 'S'
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND (has_sequence_privilege('keeper_readonly', c.oid, 'USAGE')
+    OR has_sequence_privilege('keeper_readonly', c.oid, 'SELECT')
+    OR has_sequence_privilege('keeper_readonly', c.oid, 'UPDATE'));
+
+SELECT n.nspname, p.oid::regprocedure
+FROM pg_proc AS p
+JOIN pg_namespace AS n ON n.oid = p.pronamespace
+WHERE p.prosecdef
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND n.nspname NOT LIKE 'pg_toast%'
+  AND has_function_privilege('keeper_readonly', p.oid, 'EXECUTE');
+
+SELECT n.nspname
+FROM pg_namespace AS n
+WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND n.nspname NOT LIKE 'pg_toast%'
+  AND has_schema_privilege('keeper_readonly', n.oid, 'CREATE');
+```
+
+Use the following read-only catalog query to inspect explicit custom default
+ACLs involving `PUBLIC` or this reader. A global entry has no schema name; the
+query does not show PostgreSQL's built-in default function `EXECUTE` grant:
+
+```sql
+SELECT creator.rolname AS creator,
+       COALESCE(ns.nspname, '<global>') AS schema,
+       d.defaclobjtype AS object_type,
+       CASE acl.grantee
+         WHEN 0 THEN 'PUBLIC'
+         ELSE acl.grantee::regrole::text
+       END AS grantee,
+       acl.privilege_type
+FROM pg_default_acl AS d
+JOIN pg_roles AS creator ON creator.oid = d.defaclrole
+LEFT JOIN pg_namespace AS ns ON ns.oid = d.defaclnamespace
+CROSS JOIN LATERAL aclexplode(d.defaclacl) AS acl
+WHERE (d.defaclnamespace = 0 OR ns.nspname = 'keeper')
+  AND (acl.grantee = 0 OR acl.grantee = 'keeper_readonly'::regrole)
+ORDER BY creator.rolname, schema, object_type, grantee, privilege_type;
+```
