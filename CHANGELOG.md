@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.151.5](https://github.com/snfx-johaver/Athena/compare/v5.151.4...v5.151.5) (2027-01-01)
+
+
+### Fixed
+
+* **frost:** scope area temperature to sensors assigned to the area ([#1053](https://github.com/snfx-johaver/Athena/issues/1053)) ([27d24cd](https://github.com/snfx-johaver/Athena/commit/27d24cd76f6e60c722ccc2f4b41e1cd67cab5e7c))
+
 ## [5.151.4](https://github.com/snfx-johaver/Athena/compare/v5.151.3...v5.151.4) (2027-01-01)
 
 
