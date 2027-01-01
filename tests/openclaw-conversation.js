@@ -338,6 +338,23 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(refused.code, 'native_question_unconfirmed');
     assert.equal(calls, 1);
   });
+  await check('question status distinguishes the verified profile requirement without submitting answers', async () => {
+    for (const [failureError, reason] of [
+      [Object.assign(new Error('Session-scoped access requires a verified user profile.'), { code: 'FORBIDDEN' }),
+        'native_question_profile_required'],
+      [new Error('private upstream detail'), 'native_question_read_failed'],
+    ]) {
+      const f = fixture({ failure: 'question.list', failureError, questionRequest() {
+        throw new Error('No question action should be invoked');
+      }, history: { sessionKey: sessionKeyFor('official-fixture', 'frost'),
+        sessionId: 'physical-session', hasMore: false, totalMessages: 0, messages: [] } });
+      const snapshot = await f.adapter.reconcileNativeTurn(f.task);
+      assert.deepEqual(snapshot.nativeProjection.questions, { status: 'unavailable', reason, items: [] });
+      assert.equal(f.calls.filter(call => call.method === 'question.list').length, 1);
+      assert.equal(f.calls.some(call => call.method === 'question.resolve'), false);
+      assert.doesNotMatch(JSON.stringify(snapshot), /private upstream detail/);
+    }
+  });
   await check('native request observation is bound to the reserved run and precedes chat.send', async () => {
     const f = fixture();
     const requests = [];

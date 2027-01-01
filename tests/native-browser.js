@@ -694,6 +694,28 @@ test('unavailable native API, native errors and cancellation remain explicit wit
   await assert.rejects(emptyFrame.execute('frame', { instanceId: 'browser-instance-1' }), /did not return a native browser frame/);
 });
 
+test('native session policy denial is reported without exposing Gateway details or replaying a navigation', async () => {
+  const f = fixture();
+  const denial = Object.assign(new Error('private Gateway detail'), {
+    code: 'FORBIDDEN', details: { code: 'SESSION_RESOURCE_TOOL_POLICY' },
+  });
+  let navigationApplied = false;
+  f.state.beforeRequest = (method, params) => {
+    if (method === 'browser.dashboard.request' && params.path === '/navigate') navigationApplied = true;
+    else if (method === 'browser.dashboard.request' && params.path === '/dashboard' && navigationApplied) throw denial;
+  };
+  await assert.rejects(f.execute('navigate', { name: 'snfx-browser', instanceId: 'browser-instance-1',
+    url: 'https://fixture.invalid/next' }), error => {
+    assert.equal(error.status, 403);
+    assert.equal(error.code, 'native_browser_session_policy_denied');
+    assert.match(error.message, /earlier action may have applied/);
+    assert.doesNotMatch(error.message, /private Gateway detail/);
+    return true;
+  });
+  assert.equal(f.calls.filter(call => call.params.path === '/navigate').length, 1);
+  assert.equal(f.state.stops, 1);
+});
+
 test('actual HTTP handler uses authenticated owner and rejects forged transport without dispatching native effects', async () => {
   const f = fixture();
   const app = express();
