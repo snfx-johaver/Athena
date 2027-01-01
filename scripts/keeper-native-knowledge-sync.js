@@ -116,9 +116,19 @@ async function captureKnowledgeSnapshot(query, now = Date.now) {
   return payload;
 }
 
-function createKnowledgeInvoker({ agent = 'main', startPid = process.ppid,
+function errorDetail(error) {
+  const text = (typeof error === 'string' ? [error] : [error?.code, error?.message])
+    .filter(value => typeof value === 'string').join(': ').replace(/[^\x20-\x7e]/g, ' ').slice(0, 200);
+  return text ? ` (${text})` : '';
+}
+
+function createKnowledgeInvoker({ agent, sourceAgent = agent, startPid = process.ppid,
   cli = '/app/openclaw.mjs', stateRoot = process.env.OPENCLAW_STATE_DIR || '/home/node/.openclaw' } = {}) {
-  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(agent)) throw new Error('Invalid configured Knowledge agent');
+  for (const id of [agent, sourceAgent]) {
+    if (!id || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) {
+      throw new Error('KEEPER_KNOWLEDGE_AGENT (and optional KEEPER_KNOWLEDGE_SOURCE_AGENT) must name a configured agent');
+    }
+  }
   const config = JSON.parse(fs.readFileSync(process.env.OPENCLAW_CONFIG_PATH || path.join(stateRoot, 'openclaw.json'), 'utf8'));
   if (config.gateway?.mode === 'remote' || config.gateway?.auth?.mode !== 'password') {
     throw new Error('Knowledge sync requires the existing local password-authenticated Gateway');
@@ -138,9 +148,9 @@ function createKnowledgeInvoker({ agent = 'main', startPid = process.ppid,
     query(operation, input) {
       if (!['status', 'ontology', 'records_detail', 'record_detail'].includes(operation)) throw new Error('Knowledge query is not allowlisted');
       const response = call('plugins.sessionAction', {
-        pluginId: 'knowledge', actionId: 'agent_query', payload: { agent, operation, input },
+        pluginId: 'knowledge', actionId: 'agent_query', payload: { agent: sourceAgent, operation, input },
       });
-      if (response.ok !== true) throw new Error(`Stock Knowledge ${operation} did not confirm success`);
+      if (response.ok !== true) throw new Error(`Stock Knowledge ${operation} did not confirm success${errorDetail(response.error)}`);
       if (!response.result || typeof response.result !== 'object' || Array.isArray(response.result)) {
         throw new Error(`Stock Knowledge ${operation} returned an invalid result`);
       }
@@ -150,9 +160,13 @@ function createKnowledgeInvoker({ agent = 'main', startPid = process.ppid,
       if (!['keeper_knowledge_project', 'keeper_graph_traverse', 'keeper_capabilities'].includes(name)) {
         throw new Error('Knowledge sync attempted an unapproved native tool');
       }
-      return unwrapNativeInvokeResponse(name, call('tools.invoke', {
+      const response = call('tools.invoke', {
         name, args, agentId: agent, conversationReadOrigin: 'direct-operator',
-      }));
+      });
+      if (response?.ok === false && response.toolName === name) {
+        throw new Error(`Native ${name} was rejected${errorDetail(response.error)}`);
+      }
+      return unwrapNativeInvokeResponse(name, response);
     },
   };
 }
@@ -260,7 +274,8 @@ if (require.main === module) {
     console.error('Knowledge projection is disabled: explicit private/home metadata publishing opt-in is required');
     process.exitCode = 1;
   } else {
-    Promise.resolve().then(() => createKnowledgeInvoker({ agent: process.env.KEEPER_KNOWLEDGE_AGENT || 'main' }))
+    Promise.resolve().then(() => createKnowledgeInvoker({ agent: process.env.KEEPER_KNOWLEDGE_AGENT,
+      sourceAgent: process.env.KEEPER_KNOWLEDGE_SOURCE_AGENT || undefined }))
       .then(native => runKnowledgeSync({ ...native, stateDirectory: process.env.KEEPER_KNOWLEDGE_STATE_DIRECTORY
         || path.join(process.env.OPENCLAW_STATE_DIR || '/home/node/.openclaw', 'keeper-knowledge', 'state') }))
       .then(result => console.log(JSON.stringify(result)))

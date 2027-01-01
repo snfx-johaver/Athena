@@ -1419,6 +1419,10 @@ readback. Do not discard an expired pending payload to hide an ambiguous write.
 `package-keeper-native-refresh.js` includes the collector and its fixed source
 dependencies, never credentials. `buildKeeperKnowledgeCommandAutomation()`
 prepares a **disabled**, hourly stock command job; creation does not activate it.
+The command requires `KEEPER_KNOWLEDGE_AGENT` (the agent whose tool policy
+allows `keeper_knowledge_project`, normally `keeper`). Set
+`KEEPER_KNOWLEDGE_SOURCE_AGENT` when the Knowledge store to publish belongs to
+another agent; that agent must be configured and already have a ready store.
 Publish the Athena API change through the supported signed release/update path,
 install the corresponding Keeper extension and source package privately, validate
 the real native command, then explicitly enable the job. The command's
