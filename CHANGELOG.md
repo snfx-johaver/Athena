@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.152.0](https://github.com/snfx-johaver/Athena/compare/v5.151.5...v5.152.0) (2027-01-01)
+
+
+### Added
+
+* **frost:** save 'remember' to native memory and recall it before Keeper ([#1052](https://github.com/snfx-johaver/Athena/issues/1052)) ([b664b3a](https://github.com/snfx-johaver/Athena/commit/b664b3adb4e89dcdcf2b82ec24d9458103cc410d))
+
 ## [5.151.5](https://github.com/snfx-johaver/Athena/compare/v5.151.4...v5.151.5) (2027-01-01)
 
 
