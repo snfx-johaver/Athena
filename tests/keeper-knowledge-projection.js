@@ -69,12 +69,13 @@ function invokerControls() {
       return require(name.startsWith('../') ? path.join(__dirname, '..', 'scripts', name) : name);
     },
   });
-  const native = exported.exports.createKnowledgeInvoker();
+  const native = exported.exports.createKnowledgeInvoker({ agent: 'keeper', sourceAgent: 'frost' });
+  assert.throws(() => exported.exports.createKnowledgeInvoker(), /KEEPER_KNOWLEDGE_AGENT/);
   for (const operation of ['status', 'ontology', 'records_detail', 'record_detail']) {
     assert.equal(native.query(operation, {}).marker, 'complete');
     assert.equal(calls.at(-1).actionId, 'agent_query');
     assert.equal(calls.at(-1).payload.operation, operation);
-    assert.equal(calls.at(-1).payload.agent, 'main');
+    assert.equal(calls.at(-1).payload.agent, 'frost');
   }
   const before = calls.length;
   for (const operation of ['records', 'record', 'connections', 'stores_change']) {
@@ -82,9 +83,13 @@ function invokerControls() {
   }
   assert.equal(calls.length, before, 'Agent-only reads and mutations must not reach the operator RPC');
   response = { ok: false, error: 'Unknown query operation' };
-  assert.throws(() => native.query('records_detail', {}), /did not confirm success/);
+  assert.throws(() => native.query('records_detail', {}), /did not confirm success \(Unknown query operation\)/);
   response = { ok: true };
   assert.throws(() => native.query('records_detail', {}), /invalid result/);
+  response = { ok: false, toolName: 'keeper_knowledge_project',
+    error: { code: 'validation_error', message: 'Unknown agent id "keeper"' } };
+  assert.throws(() => native.invoke('keeper_knowledge_project', {}), /validation_error: Unknown agent id "keeper"/);
+  assert.equal(calls.at(-1).agentId, 'keeper');
 }
 
 async function main() {
