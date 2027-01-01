@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.151.3](https://github.com/snfx-johaver/Athena/compare/v5.151.2...v5.151.3) (2027-01-01)
+
+
+### Fixed
+
+* **frost:** answer area temperature from temperature sensors ([#1049](https://github.com/snfx-johaver/Athena/issues/1049)) ([e1c2dac](https://github.com/snfx-johaver/Athena/commit/e1c2dacb79be129dcafccf27a6ed518133982b35))
+* **frost:** name browser session-policy and question-profile errors ([#1048](https://github.com/snfx-johaver/Athena/issues/1048)) [skip release] ([0f9b754](https://github.com/snfx-johaver/Athena/commit/0f9b7540d90fab35477d7d3662c88d6c94e44cad)), closes [#1046](https://github.com/snfx-johaver/Athena/issues/1046)
+
 ## [5.151.2](https://github.com/snfx-johaver/Athena/compare/v5.151.1...v5.151.2) (2027-01-01)
 
 
