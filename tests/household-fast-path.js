@@ -229,6 +229,50 @@ function fake(entities, states = {}) {
     }
   });
 
+  await check('area registry lookup sends only fixed list and get commands and fails closed', async () => {
+    const { WebSocketServer } = require('ws');
+    const { once } = require('node:events');
+    const { readAreaRegistry } = require('../lib/homeAssistantExposure');
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await once(server, 'listening');
+    const results = {
+      'config/area_registry/list': [{ area_id: 'office_fixture', name: 'Office Fixture', aliases: [] }],
+      // Larger than the exposure-list payload limit, like a real device registry.
+      'config/device_registry/list': [{ id: 'device-1', area_id: 'office_fixture', name: 'x'.repeat(700000) }],
+      'config/entity_registry/get_entries': { 'sensor.a': { area_id: null, device_id: 'device-1' }, 'sensor.b': null },
+    };
+    let commands = [];
+    let denied = '';
+    server.on('connection', socket => {
+      socket.send(JSON.stringify({ type: 'auth_required' }));
+      socket.on('message', raw => {
+        const command = JSON.parse(raw);
+        commands.push(command);
+        socket.send(JSON.stringify(command.type === 'auth' ? { type: 'auth_ok' } : {
+          id: command.id, type: 'result', success: command.type !== denied, result: results[command.type],
+        }));
+      });
+    });
+    try {
+      const base = new URL(`http://127.0.0.1:${server.address().port}`);
+      const registry = await readAreaRegistry(base, 'fixture', AbortSignal.timeout(2000), ['sensor.a', 'sensor.b']);
+      assert.deepEqual(registry.areas, results['config/area_registry/list']);
+      assert.deepEqual(registry.entities, results['config/entity_registry/get_entries']);
+      assert.equal(registry.devices[0].area_id, 'office_fixture');
+      assert.deepEqual(commands.slice(1), [
+        { id: 1, type: 'config/area_registry/list' },
+        { id: 2, type: 'config/device_registry/list' },
+        { id: 3, type: 'config/entity_registry/get_entries', entity_ids: ['sensor.a', 'sensor.b'] },
+      ]);
+      for (denied of Object.keys(results)) {
+        await assert.rejects(() => readAreaRegistry(base, 'fixture', AbortSignal.timeout(2000), ['sensor.a']),
+          /home-area-registry-unavailable/);
+      }
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
   await check('native chat fails closed on household read misses without dispatching effects', async () => {
     const { createOpenClawRuntimeAdapter } = require('../lib/agentRuntimeAdapters');
     const { createFrostReadOnly } = require('../lib/frostReadOnly');

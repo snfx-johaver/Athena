@@ -533,8 +533,19 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     }
   }
 
+  // Registry fixtures: `assigned` maps an entity to its device's area, as on a live instance.
+  const areaRegistry = (assigned, own = {}, categories = {}) => async () => ({
+    areas: [{ area_id: 'office_joris', name: 'Office Joris', aliases: [] },
+      { area_id: 'office_yvette', name: 'Office Yvette', aliases: [] },
+      { area_id: 'kitchen', name: 'Kitchen', aliases: [] }],
+    devices: Object.entries(assigned).map(([entity, area_id]) => ({ id: `device-${entity}`, area_id })),
+    entities: Object.fromEntries(Object.keys(assigned).map(entity => [entity, { entity_id: entity,
+      device_id: `device-${entity}`, area_id: own[entity] || null, entity_category: categories[entity] || null }])),
+  });
+
   const temperatureReader = createFrostReadOnly({
     readHomeExposure: async () => new Set(['sensor.office_temperature']),
+    readHomeAreas: areaRegistry({ 'sensor.office_temperature': 'office_joris' }),
     homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture', mapping: { badges: [] } }),
     logger: { warn() {} },
     fetchImpl: async () => new Response(JSON.stringify({ entity_id: 'sensor.office_temperature', state: '21',
@@ -558,6 +569,8 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   ].map(state => [state.entity_id, state]));
   const officeReader = (sensors, status = 404, temperatureEntities = {}) => createFrostReadOnly({
     readHomeExposure: async () => new Set([...sensors.keys(), 'sensor.removed_probe']),
+    readHomeAreas: areaRegistry(Object.fromEntries([...sensors.keys(), 'sensor.removed_probe']
+      .map(entity => [entity, 'office_joris']))),
     homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture', temperatureEntities,
       mapping: { badges: [], temperatureEntity: 'sensor.office_window' } }),
     logger: { warn() {} },
@@ -584,6 +597,81 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal((await officeReader(officeSensors, 404, { office: 'sensor.office_window' })(
     classifyTurn('What is the temperature in my office?'), 'What is the temperature in my office?', { language: 'en' })).text,
   'The temperature at Office window is 19 °C.');
+
+  // Only HA area assignment puts a sensor in an area, and only room readings are reported.
+  const room = (entity_id, friendly_name, state = '20', extra = {}) => [entity_id, { entity_id, state,
+    attributes: { friendly_name, device_class: 'temperature', unit_of_measurement: '°C', ...extra } }];
+  const homeStates = new Map([
+    room('sensor.office_joris_temperature_2', 'Office Joris Temperature', '21.5'),
+    room('sensor.office_yvette_temperature_2', 'Office Yvette Temperature', '19'),
+    room('sensor.office_joris_climatecontrol_room_temperature', 'Office Joris Climatecontrol Room temperature'),
+    room('sensor.office_joris_climatecontrol_outdoor_temperature', 'Office Joris Climatecontrol Outdoor temperature', '4'),
+    room('sensor.weather_probe', 'Buitentemperatuur', '3'),
+    room('sensor.exterior_probe', 'Exterior temperature', '3'),
+    ...['nozzle', 'nozzle_target', 'bed', 'bed_target', 'chamber', 'ams_1'].map(part =>
+      room(`sensor.x1c_fixture_${part}_temperature`, `X1C ${part.replace(/_/g, ' ')} temperature`, '220')),
+    room('sensor.relay_temperature', 'Office relay device temperature', '48'),
+    room('sensor.office_unassigned', 'Office unassigned temperature', '17'),
+    room('sensor.kitchen_office_probe', 'Office probe in kitchen', '16'),
+    ['climate.office_joris_room_temperature', { entity_id: 'climate.office_joris_room_temperature', state: 'heat',
+      attributes: { friendly_name: 'Office Joris thermostat', current_temperature: 22, temperature_unit: '°C' } }],
+  ]);
+  const assigned = Object.fromEntries([...homeStates.keys()].map(entity => [entity,
+    /climatecontrol_room|unassigned|^climate\./.test(entity) ? null
+      : entity === 'sensor.kitchen_office_probe' ? 'kitchen'
+        : /yvette|weather_probe/.test(entity) ? 'office_yvette' : 'office_joris']));
+  const homeReads = [];
+  const scopedReader = (readHomeAreas, states = homeStates) => createFrostReadOnly({
+    readHomeExposure: async () => new Set(states.keys()),
+    readHomeAreas,
+    homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+      mapping: { badges: [{ entity: 'sensor.office_unassigned', name: 'Office badge' }] } }),
+    logger: { warn() {} },
+    fetchImpl: async (url, init) => {
+      assert.equal(init.method, 'GET');
+      const entity = decodeURIComponent(String(url).split('/').at(-1));
+      homeReads.push(entity);
+      return new Response(JSON.stringify(states.get(entity)));
+    },
+  });
+  const temperaturePrompts = [
+    ['What is the temperature in my office?', 'en',
+      'Temperatures in your office: Office Joris Temperature 21.5 °C; Office Yvette Temperature 19 °C.',
+      'The temperature at Office Yvette Temperature is 19 °C.'],
+    ['Wat is de temperatuur in mijn kantoor?', 'nl',
+      'Temperaturen in je kantoor: Office Joris Temperature 21.5 °C; Office Yvette Temperature 19 °C.',
+      'De temperatuur bij Office Yvette Temperature is 19 °C.'],
+  ];
+  for (const [prompt, language, expected, moved] of temperaturePrompts) {
+    const route = classifyTurn(prompt);
+    let registryIds;
+    const registry = areaRegistry(assigned, {}, { 'sensor.relay_temperature': 'diagnostic' });
+    assert.equal((await scopedReader(async (_base, _token, _signal, ids) => {
+      registryIds = ids;
+      return registry();
+    })(route, prompt, { language })).text, expected);
+    assert.deepEqual(registryIds, [...homeStates.keys()]);
+    // An entity's own area wins over its device's area.
+    assert.equal((await scopedReader(areaRegistry(assigned,
+      { 'sensor.office_joris_temperature_2': 'kitchen' }, { 'sensor.relay_temperature': 'diagnostic' }))(
+      route, prompt, { language })).text, moved);
+    // No assigned sensor and an unreadable registry both fail by name, never falling back to name matches.
+    for (const readHomeAreas of [
+      areaRegistry(Object.fromEntries([...homeStates.keys()].map(entity => [entity, null]))),
+      async () => { throw new Error('home-area-registry-unavailable'); },
+    ]) {
+      homeReads.length = 0;
+      assert.equal((await scopedReader(readHomeAreas)(route, prompt, { language })).text,
+        unavailable(route.reason, language));
+      assert.deepEqual(homeReads, []);
+    }
+  }
+  const gardenPrompt = 'What is the temperature in the garden?';
+  const garden = new Map([room('sensor.garden_outdoor_temperature', 'Garden outdoor temperature', '5')]);
+  assert.equal((await scopedReader(async () => ({ areas: [{ area_id: 'garden', name: 'Garden' }], devices: [],
+    entities: { 'sensor.garden_outdoor_temperature': { area_id: 'garden' } } }), garden)(
+    classifyTurn(gardenPrompt), gardenPrompt, { language: 'en' })).text,
+  'The temperature at Garden outdoor temperature is 5 °C.');
 
   const inferenceFailureLogs = [];
   const unavailablePhraser = createReadPhraser({

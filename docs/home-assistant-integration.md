@@ -179,6 +179,17 @@ configuration, not repository defaults.
 The separate HEARTH exact-read route also requires its private
 `hearthOfficeReadEntityIds` opt-in to include the selected entity.
 
+An area temperature question lists only exposed sensors that Home Assistant
+assigns to that area: the entity's area, else its device's area. Names never
+place a sensor in an area. The asked words match area names, IDs or aliases, so
+`office` covers every office area. Diagnostic and configuration entities,
+equipment readings (nozzle, bed, chamber, AMS, hotend, extruder, target,
+setpoint) and, unless an outdoor area is asked for, outdoor/outside/exterior/
+buiten sensors are excluded. The lookup sends only the area-registry and
+device-registry list commands and `config/entity_registry/get_entries`; if it
+fails, the read fails closed. A configured `householdTemperatureEntities`
+sensor remains an explicit assignment and takes precedence.
+
 Companion pairing uses a short-lived single-use code issued through HA's
 administrator UI. Athena exchanges it server-side for a Companion token.
 HA stores a token hash; Athena stores its connection/provider/token encrypted
