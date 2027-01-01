@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.151.4](https://github.com/snfx-johaver/Athena/compare/v5.151.3...v5.151.4) (2027-01-01)
+
+
+### Fixed
+
+* **frost:** only list all-day events that cover today ([#1051](https://github.com/snfx-johaver/Athena/issues/1051)) ([7b1f84c](https://github.com/snfx-johaver/Athena/commit/7b1f84c53da9b11905f7dfdd39e134a0d521b2b5))
+* **keeper:** require an explicit Knowledge sync agent and report real errors [skip release] ([#1050](https://github.com/snfx-johaver/Athena/issues/1050)) ([5a1b0de](https://github.com/snfx-johaver/Athena/commit/5a1b0de6ed71ae45c476e04dbbd0ce265a6df392))
+
 ## [5.151.3](https://github.com/snfx-johaver/Athena/compare/v5.151.2...v5.151.3) (2027-01-01)
 
 
