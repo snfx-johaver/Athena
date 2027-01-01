@@ -1819,7 +1819,7 @@ snfx-online/
     openclawPreflightDiagnostic.js Allowlisted native admission failure diagnostics
     openclawCapabilityScope.js Exact native applied-scope receipt correlation (dormant)
      householdFastPath.js      Foreground household, time and weather template fast path
-    homeAssistantExposure.js  Read-only Assist exposure discovery for fixed home-state reads
+    homeAssistantExposure.js  Read-only Assist exposure and area registry lookups for fixed home-state reads
     homeAssistantOpenclaw.js  Fail-closed HEARTH routing, structured HA receipts and follow-up entity context
     unifiOpenclaw.js          GRID-only direct UniFi routing and audited execution receipts
     unifiCameraWidget.js      Validated native Protect camera widget and snapshot receipts
