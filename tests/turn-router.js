@@ -167,8 +167,13 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
         maxCalendarViews = Math.max(maxCalendarViews, activeCalendarViews);
         await new Promise(resolve => setTimeout(resolve, 2));
         activeCalendarViews--;
-        payload = { value: [{ subject: url.pathname.includes('calendar1') ? 'Fixture' : 'Other',
-          isCancelled: false }] };
+        // calendar1 also returns yesterday's all-day event, which overlaps the local-midnight window.
+        payload = { value: url.pathname.includes('calendar1') ? [
+          { subject: 'Yesterday', isCancelled: false, isAllDay: true,
+            start: { dateTime: '2026-09-29T00:00:00.0000000' }, end: { dateTime: '2026-09-30T00:00:00.0000000' } },
+          { subject: 'Fixture', isCancelled: false, isAllDay: false },
+        ] : [{ subject: 'Other', isCancelled: false, isAllDay: true,
+          start: { dateTime: '2026-09-29T22:00:00.0000000' }, end: { dateTime: '2026-09-30T22:00:00.0000000' } }] };
       }
       else if (url.pathname.endsWith('/todo/lists')) payload = { value: [{ id: todoListId }] };
       else if (url.pathname.endsWith(`/todo/lists/${encodeURIComponent(todoListId)}/tasks`)) {
@@ -797,7 +802,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
         const url = new URL(target);
         if (url.pathname.endsWith('/calendars')) return new Response(JSON.stringify({ value: [{ id: 'calendar' }] }));
         if (url.pathname.endsWith('/calendarView')) {
-          return new Response(JSON.stringify({ value: [{ subject, isCancelled: false }] }));
+          return new Response(JSON.stringify({ value: [{ subject, isCancelled: false, isAllDay: false }] }));
         }
         if (url.pathname.endsWith('/messages')) return new Response(JSON.stringify({ value: [] }));
         if (url.pathname.endsWith('/todo/lists')) return new Response(JSON.stringify({ value: [{ id: 'tasks' }] }));
