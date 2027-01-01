@@ -58,6 +58,16 @@ assert.equal(classifyTurn('Tell me a short joke').agentId, 'frost');
 assert.equal(classifyTurn('Why is the sky blue, in two sentences?').agentId, 'frost');
 assert.equal(classifyTurn('Turn off the office light').agentId, 'frost');
 assert.equal(classifyTurn('Send an email to Joris').agentId, 'frost');
+// "Remember …" goes to Frost, never Keeper recall or a read; memory questions are recall, not reads.
+for (const text of ['Remember: the test word is HAZELNUT.', 'Onthoud: het testwoord is WALNOOT.',
+  'Remember my tasks are due on Friday', 'Hey Frost, remember that the office lights are old',
+  'Onthoud dat mijn agenda op vrijdag vol is']) {
+  assert.deepEqual(classifyTurn(text), { agentId: 'frost', route: 'frost', reason: 'native-memory-remember' }, text);
+}
+for (const text of ['What did I say about my meeting?', 'Do you remember what I said about the lights?',
+  'Weet je nog wat ik over mijn taken zei?', 'Wat zei ik over het weer?']) {
+  assert.equal(classifyTurn(text).reason, 'keeper-recall', text);
+}
 assert.equal(classifyTurn('Add a task to my to do list').agentId, 'frost');
 assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'frost');
 

@@ -13,6 +13,7 @@ const {
   safeRecallDiagnostic,
   shouldRecall,
 } = require('../lib/keeperChatContext');
+const { createNativeMemory, memoryRequest, SAVED_NOTE } = require('../lib/nativeMemory');
 
 async function main() {
   assert(DEFAULT_DEADLINE_MS < KEEPER_RECALL_TURN_TIMEOUT_MS,
@@ -291,7 +292,94 @@ async function main() {
     { status: 'empty', context: '' });
   assert.equal(calls, 2);
 
+  await nativeMemoryCases();
+
   console.log('keeper-chat-context: selective, bounded and fail-open recall verified');
+}
+
+function memoryGateway(initial, { conflictOnce = false, failSet = false } = {}) {
+  const state = { content: initial, sets: 0, conflictOnce };
+  const hash = text => require('node:crypto').createHash('sha256').update(text ?? '').digest('hex');
+  const connect = async () => ({
+    methods: ['agents.files.get', 'agents.files.set'],
+    stop() {},
+    async request(method, params) {
+      assert.equal(params.agentId, 'frost');
+      assert.equal(params.name, 'MEMORY.md');
+      if (method === 'agents.files.get') {
+        return { workspace: '/w', file: state.content === undefined ? { name: 'MEMORY.md', missing: true }
+          : { name: 'MEMORY.md', missing: false, content: state.content, hash: hash(state.content) } };
+      }
+      if (failSet) throw new Error('fixture write failure');
+      if (state.conflictOnce) {
+        state.conflictOnce = false;
+        state.content += '- edited elsewhere\n';
+        throw Object.assign(new Error('conflict'), { details: { type: 'agent_file_conflict' } });
+      }
+      assert.equal(params.expectedMissing ? true : params.expectedHash, state.content === undefined ? true : hash(state.content));
+      state.sets++;
+      state.content = params.content;
+      return { ok: true };
+    },
+  });
+  return { state, memory: createNativeMemory({ connect, now: () => new Date('2027-01-01T23:30:00Z') }) };
+}
+
+async function nativeMemoryCases() {
+  for (const [text, fact] of [
+    ['Remember: the test word is HAZELNUT.', 'the test word is HAZELNUT'],
+    ['Hey Frost, please remember that the boiler is serviced in May', 'the boiler is serviced in May'],
+    ['Can you remember my office is upstairs?', 'my office is upstairs'],
+    ['Onthoud: het testwoord is WALNOOT.', 'het testwoord is WALNOOT'],
+    ['Wil je onthouden dat de wifi in de garage zwak is?', 'de wifi in de garage zwak is'],
+    ['Remember to water the plants', 'Remember to water the plants'],
+  ]) {
+    assert.deepEqual(memoryRequest(text), { kind: 'remember', fact }, text);
+    assert.equal(shouldRecall(text), false, `an imperative is never a recall: ${text}`);
+  }
+  for (const text of ['Do you remember the test word?', 'What did I say about the test word?',
+    'Remember what I said about the test word?', 'Weet je nog het testwoord?', 'Wat zei ik over het testwoord?']) {
+    assert.equal(memoryRequest(text).kind, 'recall', text);
+    assert.equal(shouldRecall(text), true, text);
+  }
+  for (const text of ["Don't remember this.", 'Onthoud dit niet.', 'Remind me to call', 'What is the test word?']) {
+    assert.equal(memoryRequest(text), null, text);
+  }
+
+  const saved = memoryGateway('# Memory\n\n- owner note\n');
+  const first = await saved.memory.turn('Remember: the test word is HAZELNUT.', 'en');
+  assert.equal(first.note, SAVED_NOTE);
+  assert.match(saved.state.content, /## Remembered\n- 2027-01-02: the test word is HAZELNUT\n$/);
+  await saved.memory.turn('Onthoud: het testwoord is WALNOOT.', 'nl');
+  await saved.memory.turn('Remember: the test word is HAZELNUT.', 'en');
+  assert.equal(saved.state.sets, 2, 'an already saved fact is not duplicated');
+  assert.equal(saved.state.content.match(/## Remembered/g).length, 1);
+
+  const before = saved.state.content;
+  assert.deepEqual(await saved.memory.turn('Do you remember the test word?', 'en'),
+    { answer: 'From my memory: "the test word is HAZELNUT".', source: 'native-memory-recall' });
+  assert.deepEqual(await saved.memory.turn('Wat zei ik over het testwoord?', 'nl'),
+    { answer: 'Uit mijn geheugen: "het testwoord is WALNOOT".', source: 'native-memory-recall' });
+  assert.equal(await saved.memory.turn('Do you remember the boiler?', 'en'), null, 'a miss falls back to Keeper');
+  assert.equal(saved.state.content, before, 'recall never writes');
+  assert.equal(saved.state.sets, 2);
+
+  const secret = memoryGateway('# Memory\n');
+  assert.equal((await secret.memory.turn('Remember my wifi password is hunter2', 'en')).source, 'native-memory-refused');
+  assert.equal(secret.state.sets, 0);
+
+  const conflict = memoryGateway('# Memory\n', { conflictOnce: true });
+  assert.equal((await conflict.memory.turn('Remember: the shed key is blue', 'en')).note, SAVED_NOTE);
+  assert.match(conflict.state.content, /edited elsewhere[^]*the shed key is blue/, 'a concurrent edit is kept');
+
+  const created = memoryGateway(undefined);
+  assert.equal((await created.memory.turn('Onthoud dat de sleutel blauw is', 'nl')).note, SAVED_NOTE);
+  assert.match(created.state.content, /^# Memory\n\n## Remembered\n- 2027-01-02: de sleutel blauw is\n$/);
+
+  const broken = memoryGateway('# Memory\n', { failSet: true });
+  assert.deepEqual(await broken.memory.turn('Onthoud: de sleutel is blauw', 'nl'),
+    { answer: 'Ik kan niet bevestigen dat dit in mijn geheugen is opgeslagen.', source: 'native-memory-unavailable' });
+  assert.equal(await createNativeMemory({ enabled: () => false }).turn('Remember: x marks the spot', 'en'), null);
 }
 
 main().catch(error => {

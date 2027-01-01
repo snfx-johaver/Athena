@@ -5158,6 +5158,42 @@ async function httpTurnFixture(options = {}) {
     }
   });
 
+  await check('native memory saves before the Frost turn and answers recall before Keeper', async () => {
+    const task = objective => ({
+      objective,
+      repository_context: { nativeAgent: {
+        origin: 'openclaw-native-v1', binding: 'native-session-v1', agentId: 'frost',
+        sessionSeed: 'memory', sessionKey: 'agent:frost:memory', sessionId: 'session',
+        runId: 'run', envelope: { experience: 'chat' },
+      } },
+    });
+    const memoryTurns = [];
+    const submitted = [];
+    let keeperReads = 0;
+    const adapter = createOpenClawRuntimeAdapter({
+      nativeAgentAdmission: async () => ({ ok: true }),
+      nativeMemory: { async turn(text) {
+        memoryTurns.push(text);
+        if (/^Remember/.test(text)) return { note: 'SAVED NOTE\n' };
+        return /test word/.test(text) ? { answer: 'From my memory: "x".', source: 'native-memory-recall' } : null;
+      } },
+      keeperChatContext: async () => { keeperReads++; return { status: 'empty', context: '' }; },
+      weatherFastPath: async () => ({ text: 'Weather fast path.' }),
+      runConversation: async options => { submitted.push(options); return { ok: true, text: 'Noted.' }; },
+    });
+    assert.strictEqual((await adapter.startNativeTurn(task('Remember: it is cold and windy today'))).text, 'Noted.');
+    assert.strictEqual(submitted[0].memoryNote, 'SAVED NOTE\n');
+    assert.strictEqual(submitted[0].keeperContext, undefined);
+    const recalled = await adapter.startNativeTurn(task('Do you remember the test word?'));
+    assert.strictEqual(recalled.answerSource, 'native-memory-recall');
+    assert.strictEqual(keeperReads, 0);
+    const missed = await adapter.startNativeTurn(task('What did I say about the boiler?'));
+    assert.strictEqual(missed.answerSource, 'keeper-recall-unknown');
+    assert.strictEqual(keeperReads, 1);
+    assert.strictEqual(submitted.length, 1);
+    assert.strictEqual(memoryTurns.length, 3);
+  });
+
   await check('native Chat Keeper recall and weather templates stay on eligible roots', async () => {
     const seed = 'fast-path-fixture';
     const taskFor = (agentId, overrides = {}) => ({

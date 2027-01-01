@@ -1850,6 +1850,7 @@ snfx-online/
     agentRouter.js            Authenticated task/runtime/capability API and SSE
     chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
     nativeConversations.js    Native agent-grouped chat directory, retained history and archive
+    nativeMemory.js           Frost "remember" saves and read-only native MEMORY.md recall
     nativeReplyMedia.js       Native reply media projection and ticket-bound artifact downloads
     embeddingAdmin.js         Validated embedding settings and single-flight rebuild lifecycle
     jobs/

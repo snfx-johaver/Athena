@@ -186,6 +186,7 @@ const { forgeReadiness } = require('./lib/forgeReadiness');
 const { githubConfiguration, testGithubAccess, cachedGithubRepositories: discoverGithubRepositories, visibleGithubRepositories } = require('./lib/githubIntegration');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
+const { createNativeMemory } = require('./lib/nativeMemory');
 const { createCodeWorkspace, createCodeWorkspaceRouter } = require('./lib/codeWorkspace');
 const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
 const { createSpotifyBrowserRouter, spotifyBrowserSettingsPatch } = require('./lib/spotifyBrowserPlayback');
@@ -542,6 +543,14 @@ const synthesizeToolResults = require('./lib/frostTurnRecovery').createTurnSynth
 const runOpenclawConversation = options => runNativeConversation({ ...options, synthesizeToolResults });
 const clockFastPath = createClockFastPath({ settings: () => readJSON('settings.json') });
 const handleFastPath = createFastPathHandler({ clockFastPath, readOnlyFastPath });
+const nativeMemory = createNativeMemory({
+  enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+  connect: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read', 'operator.write', 'operator.admin'], clientDisplayName: 'Athena native memory',
+  }),
+  onError: error => logger.warn('app', 'Native memory request failed', { code: error.code || error.message }),
+});
 const agentFabricService = createAgentFabric({
   repository: agentFabricRepository,
   backgroundTasksEnabled: () => isBackgroundTasksEnabled(readJSON('settings.json'), process.env),
@@ -574,6 +583,7 @@ const agentFabricService = createAgentFabric({
     clockFastPath,
     keeperChatContext: query => keeperChatContext
       ? keeperChatContext(query) : Promise.resolve({ status: 'unavailable', context: '' }),
+    nativeMemory,
     dataDir: DATA_DIR,
     clientVersion: pkg.version,
     integrations: {},
@@ -9189,6 +9199,10 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
     res.write('data: [DONE]\n\n');
     return res.end();
   }
+  // "Remember …" is saved to native memory first; recall questions check it before Keeper.
+  const memoryTurn = !fastReply?.text && typeof nativeMemory !== 'undefined'
+    ? await nativeMemory.turn(messages.at(-1).content, responseLanguage) : null;
+  if (memoryTurn?.answer) fastReply = { text: memoryTurn.answer };
   console.log('[Frost] latency', JSON.stringify({
     clock: 'server', unit: 'ms', appVersion: pkg.version, turn: runId,
     event: 'turn_route_stage', ingress: 'chat',
@@ -9363,6 +9377,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
         timeoutMs: turnTimeoutMs,
         routeCompletedAtMs: Date.now(),
         keeperContext,
+        ...(memoryTurn?.note ? { memoryNote: memoryTurn.note } : {}),
         clientVersion: pkg.version,
         signal: turnSignal,
       };
@@ -11070,6 +11085,11 @@ initData().then(async () => {
           let fastReply = turn.recoveringTextTask ? null : greeting ? { text: greeting }
             : await handleFastPath(turnRoute, text,
               { signal: turn.signal, language: responseLanguage, waitForRefresh: true });
+          // Text Talk tasks run the memory step in startNativeTurn; realtime Talk calls the model here.
+          const memoryTurn = !fastReply?.text && !turn.textOnly && !turn.recoveringTextTask
+              && typeof nativeMemory !== 'undefined'
+            ? await nativeMemory.turn(text, responseLanguage) : null;
+          if (memoryTurn?.answer) fastReply = { text: memoryTurn.answer };
           if (!greeting && turnRoute.reason === 'calendar-read' && fastReply?.text) {
             console.log('[Frost] latency', JSON.stringify({
               clock: 'server', unit: 'ms', appVersion: pkg.version, turn: routeTimingTurnId,
@@ -11263,6 +11283,7 @@ initData().then(async () => {
             clientVersion: pkg.version,
             routeCompletedAtMs: Date.now(),
             signal: turn.signal,
+            ...(memoryTurn?.note ? { memoryNote: memoryTurn.note } : {}),
           });
           if (!result?.ok || !result.text) {
             result = { ...result, ok: false, text: responseLanguageUnavailable(responseLanguage), responseLanguage };
