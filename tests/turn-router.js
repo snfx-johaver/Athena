@@ -85,7 +85,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   const compound = 'What time is it and turn off the lights?';
   assert.match((await handle(classifyTurn(compound), compound, { language: 'en' })).text, /read stage is unavailable/);
 
-  const { createFrostReadOnly, createReadPhraser } = require('../lib/frostReadOnly');
+  const { createFrostReadOnly, createReadPhraser, unavailable } = require('../lib/frostReadOnly');
   let modelBody;
   const phraser = createReadPhraser({
     connection: () => ({ baseUrl: 'http://127.0.0.1:8080', apiKey: '' }),
@@ -276,6 +276,22 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
       assert.equal(classifyTurn(prompt).reason, 'calendar-read', prompt);
       assert.match((await read(prompt, language)).text,
         language === 'nl' ? /^Vandaag in je agenda:/ : /^Today on your calendar:/, prompt);
+    }
+  }
+  for (const [english, dutch, expected] of [
+    ['Do I have unread email today?', 'Heb ik vandaag ongelezen mail?', 'mail-read'],
+    ['Do I have unread mails today?', 'Heb ik vandaag nog ongelezen mails?', 'mail-read'],
+    ["What's on my to do list?", 'Wat staat er op mijn to do lijst?', 'todo-read'],
+    ["What's on my to-do list?", 'Wat staat er op mijn to-do lijst?', 'todo-read'],
+    ["What's on my todolist?", 'Wat staat er op mijn todolijst?', 'todo-read'],
+  ]) {
+    for (const [prompt, language] of [[english, 'en'], [dutch, 'nl']]) {
+      assert.equal(classifyTurn(prompt).reason, expected, prompt);
+      assert.equal((await read(prompt, language)).text, {
+        'mail-read': { en: 'You have 1 unread email from today in your inbox.',
+          nl: 'Je hebt 1 ongelezen e-mail van vandaag in je inbox.' },
+        'todo-read': { en: 'Your open tasks: Fixture.', nl: 'Je open taken: Fixture.' },
+      }[expected][language], prompt);
     }
   }
   const beforeUnsupported = requests.length;
@@ -482,6 +498,49 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     errorClass: 'provider-http-error', providerStatus: 403,
   });
   assert.doesNotMatch(JSON.stringify(providerLogs), /private-provider-body/);
+
+  // A failed or malformed source is reported as unavailable, never as zero, empty or "no ...".
+  for (const respond of [
+    () => new Response('denied', { status: 403 }),
+    () => new Response('{}', { status: 200 }),
+    () => { throw new TypeError('fetch failed'); },
+  ]) {
+    const broken = createFrostReadOnly({
+      accounts: { list: async () => [account],
+        withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+      settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+      readHomeExposure: async () => new Set(['light.office']),
+      homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
+        mapping: { badges: [{ entity: 'light.office', name: 'Office' }] } }),
+      phrase: async value => value,
+      logger: { warn() {} },
+      fetchImpl: async () => respond(),
+    });
+    for (const [prompt, language] of [
+      ['Do I have unread email today?', 'en'], ['Heb ik vandaag ongelezen mail?', 'nl'],
+      ["What's on my to do list?", 'en'], ['Wat staat er op mijn to do lijst?', 'nl'],
+      ["What's on my calendar today?", 'en'], ['Wat staat er vandaag in mijn agenda?', 'nl'],
+      ['Are the office lights on?', 'en'], ['Staan de lampen in mijn kantoor aan?', 'nl'],
+    ]) {
+      const route = classifyTurn(prompt);
+      const { text } = await broken(route, prompt, { language });
+      assert.equal(text, unavailable(route.reason, language), prompt);
+    }
+  }
+
+  const temperatureReader = createFrostReadOnly({
+    readHomeExposure: async () => new Set(['sensor.office_temperature']),
+    homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture', mapping: { badges: [] } }),
+    logger: { warn() {} },
+    fetchImpl: async () => new Response(JSON.stringify({ entity_id: 'sensor.office_temperature', state: '21',
+      attributes: { friendly_name: 'Office Temperature', unit_of_measurement: '°C' } })),
+  });
+  for (const [prompt, language, expected] of [
+    ['What is the temperature in my office?', 'en', 'The temperature at Office Temperature is 21 °C.'],
+    ['Wat is de temperatuur in het kantoor?', 'nl', 'De temperatuur bij Office Temperature is 21 °C.'],
+  ]) {
+    assert.equal((await temperatureReader(classifyTurn(prompt), prompt, { language })).text, expected);
+  }
 
   const inferenceFailureLogs = [];
   const unavailablePhraser = createReadPhraser({

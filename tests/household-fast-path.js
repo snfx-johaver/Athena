@@ -347,18 +347,14 @@ function fake(entities, states = {}) {
 
     const overflowRequests = [];
     const overflow = createFrostReadOnly({
-      readHomeExposure: async () => new Set(Array.from({ length: 101 }, (_, index) => `light.living_room_${index}`)),
+      readHomeExposure: async () => new Set(Array.from({ length: 501 }, (_, index) => `light.living_room_${index}`)),
       homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture',
         mapping: { badges: [{ entity: 'light.living_room_0', name: 'Living Room 0' }] } }),
       phrase: async value => value,
       logger: { warn() {} },
       fetchImpl: async (url, options) => {
         overflowRequests.push({ url: String(url), method: options.method });
-        return new Response(JSON.stringify(Array.from({ length: 101 }, (_, index) => ({
-          entity_id: `light.living_room_${index}`,
-          state: 'on',
-          attributes: { friendly_name: `Living Room ${index}` },
-        }))), { status: 200 });
+        return new Response('{}', { status: 200 });
       },
     });
     const overflowHit = await createOpenClawRuntimeAdapter({
@@ -370,6 +366,43 @@ function fake(entities, states = {}) {
     assert.deepEqual(overflowRequests, []);
     assert.equal(modelCalls, 0);
 
+    // More exposed lights than one answer may hold must not block a small area.
+    const { classifyTurn } = require('../lib/turnRouter');
+    const largeHome = (officeCount) => {
+      const states = new Map(Array.from({ length: 105 }, (_, index) => {
+        const office = index < officeCount;
+        const entity_id = office ? `light.office_${index}` : `light.hall_${index}`;
+        return [entity_id, { entity_id, state: 'off',
+          attributes: { friendly_name: office ? `Office ${index}` : `Hall ${index}` } }];
+      }));
+      let active = 0;
+      const stats = { peak: 0 };
+      const read = createFrostReadOnly({
+        readHomeExposure: async () => new Set(states.keys()),
+        homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture', mapping: { badges: [] } }),
+        phrase: async value => value,
+        logger: { warn() {} },
+        fetchImpl: async url => {
+          stats.peak = Math.max(stats.peak, ++active);
+          await new Promise(resolve => setImmediate(resolve));
+          active--;
+          return new Response(JSON.stringify(states.get(decodeURIComponent(new URL(url).pathname.split('/').pop()))));
+        },
+      });
+      return { stats, read };
+    };
+    for (const [objective, language, expected] of [
+      ['Are the office lights on?', 'en', /^Lights in office: Office 0 is off; .*Office 4 is off\.$/],
+      ['Staan de lampen in mijn kantoor aan?', 'nl', /^Lampen in kantoor: Office 0 staat uit; .*Office 4 staat uit\.$/],
+    ]) {
+      const { stats, read } = largeHome(5);
+      const answer = await read(classifyTurn(objective), objective, { language });
+      assert.match(answer.text, expected, objective);
+      assert.equal(stats.peak, 8);
+    }
+    const tooMany = largeHome(101);
+    assert.match((await tooMany.read(classifyTurn('Are the office lights on?'), 'Are the office lights on?',
+      { language: 'en' })).text, /read stage is unavailable/);
     const missing = await createOpenClawRuntimeAdapter({
       nativeAgentAdmission: async () => ({ ok: true }),
       runConversation: async () => { modelCalls++; return { ok: true, text: 'unexpected' }; },
