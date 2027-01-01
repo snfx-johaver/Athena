@@ -39,6 +39,15 @@ Short on purpose. Reference material lives in `docs/`.
 21. **Confirmation gates:** use confirmation gates for outbound or irreversible actions. Creating, editing or deleting an own-calendar event without attendees is one-step, with an automatic inline conflict check that warns without blocking. Events with attendees and external sends retain staged confirmation. Location is optional in the UI, tool schema, validation and API payload.
 22. **Config/workspace change windows:** for single-household config or workspace changes that narrow authority or add read-only grants, full ingress quiescence is not required. Take a private checkpoint first, make one change at a time, read it back, and roll back on failure. Inbound messages and scheduled jobs during the short window are accepted risks. Quiescence remains mandatory for widened authority or outbound effects.
 
+## Live state (verified 01-01-2027)
+Details: `docs/frost-reference-architecture.md`, "Live state".
+- `haassist` is the only Home Assistant MCP server; the `homeassistant` add-on entry is removed. ATLAS has no `messaging_send`. Tool Search default 5, max 10.
+- MCP grants are read-only: Frost and HEARTH `haassist` reads, HEARTH `media` reads, Keeper `postgres` schema reads. No NEXUS, GRID, ATLAS or FORGE MCP grants.
+- NEXUS communications reads (WhatsApp, Signal) stay gated until #976 (decision 20).
+- Native memory is disabled; Keeper is canonical.
+- Frost workspace: `/home/node/.openclaw/workspace`. Archived pre-migration files, including `skills/stock-tracker`, stay archived.
+- Keeper's PostgreSQL MCP uses `keeper_readonly` (SELECT only); `PUBLIC EXECUTE` hardening is #1044.
+
 ## Authorisation
 - **GO (log one line):** code, PRs, merge on green, releases, installs, operator replacement, config/allowlists, Workshop mode, restarts, rollbacks, bookkeeping deletes, read-only calls and self-tests, smoke tests.
 - **GO WITH CHECKPOINT:** durable-data migrations/restores; the stock pre-install checkpoint counts.

@@ -79,6 +79,22 @@ belong in private runtime configuration, never in shared documentation.
 - Agent web research fetches its source, cites the final URL and ends with
   `Source: <URL>`.
 
+## Live state (verified 01-01-2027)
+
+Confirmed by config readback and fresh-session calls. This is the posture of the
+owner's deployment, not a reusable default.
+
+| Area | State |
+|---|---|
+| Home Assistant MCP | `haassist` only. The `homeassistant` add-on entry is removed from OpenClaw config; the add-on itself is unchanged. |
+| ATLAS | No `messaging_send`. |
+| Tool Search | Default 5, max 10. |
+| Read-only MCP grants | Frost: `haassist` `GetLiveContext` and `GetDateTime`. HEARTH: the same two, plus `media` `get_download_status`, `get_library`, `get_active_sessions` and `get_subtitle_status`. Keeper: `postgres` `list_schemas`, `list_objects` and `get_object_details`. NEXUS, GRID, ATLAS and FORGE: none. |
+| NEXUS communications reads | Gated with #976 (decision 20); no WhatsApp or Signal grants. |
+| Native memory | Disabled. Memory slot `none`; `knowledge`, `active-memory`, `memory-wiki`, memory search and session memory off; dreaming and memory flush off; the Knowledge-to-Keeper sync job disabled. Keeper is canonical. |
+| Frost workspace | `/home/node/.openclaw/workspace`; other personas keep their own. Pre-migration files, including `skills/stock-tracker`, are archived under `/home/node/.openclaw/archive/workspace-pre-2026-12-31/` and are not restored. |
+| Keeper PostgreSQL | The MCP proxy logs in as `keeper_readonly`: CONNECT, schema USAGE and SELECT on eight canonical tables. `PUBLIC EXECUTE` hardening is open in #1044. |
+
 ## Execution and model lanes
 
 Frost uses the live 27B model on slot 0; local persona tasks, scheduled work and
@@ -94,7 +110,7 @@ The app owns authentication, the interface, session mapping, turn IDs, widgets
 and conversation state. The Gateway owns native agent execution, tools,
 approvals and sub-agent sessions. PostgreSQL holds canonical task, effect and
 Keeper data; graph and vector indexes are derived. Live source outranks Keeper,
-which outranks recall. Native memory does not write to Keeper.
+which outranks recall. Native memory is disabled and does not write to Keeper.
 
 Frost answers simple lookups, calendar reads, permitted Home Assistant actions
 and widget requests itself, including by voice. Slow or multi-step work is
