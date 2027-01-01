@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.151.2](https://github.com/snfx-johaver/Athena/compare/v5.151.1...v5.151.2) (2027-01-01)
+
+
+### Fixed
+
+* fixed reads accept routed NL/EN wordings and large light domains ([#1047](https://github.com/snfx-johaver/Athena/issues/1047)) ([51046db](https://github.com/snfx-johaver/Athena/commit/51046db76d6622200c8905fa28839627e3e7328e))
+
+
+### Documentation
+
+* record verified live state and 01-01 rulings ([#1045](https://github.com/snfx-johaver/Athena/issues/1045)) [skip release] ([bd81100](https://github.com/snfx-johaver/Athena/commit/bd8110054a9abe3c9fe289e214eb787d5cd8fc1c))
+
 ## [5.151.1](https://github.com/snfx-johaver/Athena/compare/v5.151.0...v5.151.1) (2026-12-31)
 
 
