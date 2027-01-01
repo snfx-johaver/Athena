@@ -533,7 +533,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture', mapping: { badges: [] } }),
     logger: { warn() {} },
     fetchImpl: async () => new Response(JSON.stringify({ entity_id: 'sensor.office_temperature', state: '21',
-      attributes: { friendly_name: 'Office Temperature', unit_of_measurement: '°C' } })),
+      attributes: { friendly_name: 'Office Temperature', device_class: 'temperature', unit_of_measurement: '°C' } })),
   });
   for (const [prompt, language, expected] of [
     ['What is the temperature in my office?', 'en', 'The temperature at Office Temperature is 21 °C.'],
@@ -541,6 +541,44 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   ]) {
     assert.equal((await temperatureReader(classifyTurn(prompt), prompt, { language })).text, expected);
   }
+
+  // 17 sensors match "office": two are temperature sensors and one exposed sensor answers 404.
+  const officeSensor = (id, device_class, state, unit) => ({ entity_id: `sensor.office_${id}`, state,
+    attributes: { friendly_name: `Office ${id}`, device_class, unit_of_measurement: unit } });
+  const officeSensors = new Map([
+    officeSensor('desk', 'temperature', '21.5', '°C'),
+    officeSensor('window', 'temperature', '19', '°C'),
+    officeSensor('attic', 'temperature', 'unavailable', '°C'),
+    ...Array.from({ length: 14 }, (_, i) => officeSensor(`power${i}`, 'power', '5', 'W')),
+  ].map(state => [state.entity_id, state]));
+  const officeReader = (sensors, status = 404, temperatureEntities = {}) => createFrostReadOnly({
+    readHomeExposure: async () => new Set([...sensors.keys(), 'sensor.removed_probe']),
+    homeConfig: () => ({ url: 'https://home.example.test', token: 'fixture', temperatureEntities,
+      mapping: { badges: [], temperatureEntity: 'sensor.office_window' } }),
+    logger: { warn() {} },
+    fetchImpl: async url => {
+      const state = sensors.get(decodeURIComponent(String(url).split('/').at(-1)));
+      return state ? new Response(JSON.stringify(state)) : new Response('', { status });
+    },
+  });
+  for (const [prompt, language, expected] of [
+    ['What is the temperature in my office?', 'en',
+      'Temperatures in your office: Office desk 21.5 °C; Office window 19 °C. 2 sensors could not be read and were skipped.'],
+    ['Wat is de temperatuur in mijn kantoor?', 'nl',
+      'Temperaturen in je kantoor: Office desk 21.5 °C; Office window 19 °C. 2 sensoren konden niet worden gelezen en zijn overgeslagen.'],
+  ]) {
+    const route = classifyTurn(prompt);
+    assert.equal(route.route, 'fast-path', prompt);
+    assert.equal((await officeReader(officeSensors)(route, prompt, { language })).text, expected);
+    // A failed read is never a value, and errors other than a missing sensor fail the whole read.
+    const failed = new Map([['sensor.office_desk', officeSensor('desk', 'temperature', 'unavailable', '°C')]]);
+    assert.equal((await officeReader(failed)(route, prompt, { language })).text, unavailable(route.reason, language));
+    assert.equal((await officeReader(officeSensors, 500)(route, prompt, { language })).text,
+      unavailable(route.reason, language));
+  }
+  assert.equal((await officeReader(officeSensors, 404, { office: 'sensor.office_window' })(
+    classifyTurn('What is the temperature in my office?'), 'What is the temperature in my office?', { language: 'en' })).text,
+  'The temperature at Office window is 19 °C.');
 
   const inferenceFailureLogs = [];
   const unavailablePhraser = createReadPhraser({
