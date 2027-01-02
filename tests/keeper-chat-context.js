@@ -13,7 +13,7 @@ const {
   safeRecallDiagnostic,
   shouldRecall,
 } = require('../lib/keeperChatContext');
-const { createNativeMemory, memoryRequest, savedNote } = require('../lib/nativeMemory');
+const { createNativeMemory, memoryRequest, savedNote, recallNote } = require('../lib/nativeMemory');
 
 async function main() {
   assert(DEFAULT_DEADLINE_MS < KEEPER_RECALL_TURN_TIMEOUT_MS,
@@ -338,7 +338,8 @@ async function nativeMemoryCases() {
     assert.equal(shouldRecall(text), false, `an imperative is never a recall: ${text}`);
   }
   for (const text of ['Do you remember the test word?', 'What did I say about the test word?',
-    'Remember what I said about the test word?', 'Weet je nog het testwoord?', 'Wat zei ik over het testwoord?']) {
+    'Remember what I said about the test word?', 'Weet je nog het testwoord?', 'Wat zei ik over het testwoord?',
+    'What did I ask you to remember yesterday?', 'Wat vroeg ik je gisteren te onthouden?', 'Wat heb ik je gevraagd te onthouden?']) {
     assert.equal(memoryRequest(text).kind, 'recall', text);
     assert.equal(shouldRecall(text), true, text);
   }
@@ -363,7 +364,14 @@ async function nativeMemoryCases() {
     { answer: 'From my memory: "the test word is HAZELNUT".', source: 'native-memory-recall' });
   assert.deepEqual(await saved.memory.turn('Wat zei ik over het testwoord?', 'nl'),
     { answer: 'Uit mijn geheugen: "het testwoord is WALNOOT".', source: 'native-memory-recall' });
-  assert.equal(await saved.memory.turn('Do you remember the boiler?', 'en'), null, 'a miss falls back to Keeper');
+  assert.deepEqual(await saved.memory.turn('Do you remember the boiler?', 'en'), { note: recallNote('en'), recall: true },
+    'a miss lets Frost search its native memory');
+  assert.deepEqual(await saved.memory.turn('What did I ask you to remember yesterday?', 'en'), { note: recallNote('en'), recall: true });
+  assert.deepEqual(await saved.memory.turn('Wat heb ik je gevraagd te onthouden?', 'nl'), { note: recallNote('nl'), recall: true });
+  assert.match(recallNote('nl'), /in Dutch only/);
+  assert.match(recallNote('en'), /memory_search[^]*never guess[^]*in English only[^]*Do not write/);
+  assert.deepEqual(await saved.memory.turn('What did I ask you to remember about the test word?', 'en'),
+    { answer: 'From my memory: "the test word is HAZELNUT".', source: 'native-memory-recall' });
   assert.equal(saved.state.content, before, 'recall never writes');
   assert.equal(saved.state.sets, 2);
 
