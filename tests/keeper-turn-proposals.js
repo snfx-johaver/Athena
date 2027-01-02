@@ -235,30 +235,13 @@ async function main() {
     assert.equal((await db.query('SELECT count(*)::int AS n FROM keeper.revisions')).rows[0].n, 1);
     await db.query("UPDATE frost_agent_tasks SET status='completed' WHERE id=$1", [task]);
     await assert.rejects(proposals.propose('private', secondIdentity, payload), { status: 403 });
-    await db.exec(`CREATE TABLE instance_settings(scope text,setting_key text,value jsonb);
-      ALTER TABLE admin_users ADD COLUMN allowed_emails jsonb DEFAULT '[]';
-      INSERT INTO instance_settings VALUES('system','settings','{"integrations":{"msClientId":"client-fixture","msAllowedEmail":"global@example.test"}}')`);
-    await db.query("UPDATE frost_agent_tasks SET status='running' WHERE id=$1", [task]);
-    const msPayload = { claim: 'A Microsoft-signed-in owner can propose.', confidence: 0.7 };
-    const setOwner = owner => db.query('UPDATE frost_agent_tasks SET owner=$2 WHERE id=$1', [task, owner]);
-    await setOwner('Global@Example.test');
-    const msReceipt = await proposals.propose('private', secondIdentity, msPayload);
-    assert.equal(msReceipt.created, true);
-    await setOwner('stranger@example.test');
-    await assert.rejects(proposals.propose('private', secondIdentity, { ...msPayload, claim: 'Stranger.' }), { status: 403 });
-    await db.query(`INSERT INTO admin_users(id,username,credential_version,must_change_credentials,role,allowed_emails)
-      VALUES($1,'linked-fixture',1,false,'admin','[{"email":"Linked@Example.test"}]')`, [randomUUID()]);
-    await setOwner('linked@example.test');
-    assert.equal((await proposals.propose('private', secondIdentity, { ...msPayload, claim: 'Linked.' })).created, true);
-    await db.query("UPDATE admin_users SET role='user' WHERE username='linked-fixture'");
-    await assert.rejects(proposals.propose('private', secondIdentity, { ...msPayload, claim: 'Demoted.' }), { status: 403 });
-    await db.query("UPDATE instance_settings SET value='{\"integrations\":{\"msAllowedEmail\":\"global@example.test\"}}'");
-    await setOwner('global@example.test');
-    await assert.rejects(proposals.propose('private', secondIdentity, { ...msPayload, claim: 'No client.' }), { status: 403 });
-    await db.query("UPDATE frost_agent_tasks SET status='completed' WHERE id=$1", [task]);
-    await setOwner('global@example.test');
-    await assert.rejects(proposals.propose('private', secondIdentity, { ...msPayload, claim: 'Finished.' }), { status: 403 });
-    await db.query("UPDATE frost_agent_tasks SET status='running',owner='another-user' WHERE id=$1", [task]);
+    // A linked Microsoft sign-in acts as its account, so the task owner is the account name. An email is
+    // never an owner identity: turns owned by one are refused, linked or not.
+    await db.exec(`ALTER TABLE admin_users ADD COLUMN allowed_emails jsonb DEFAULT '[]'`);
+    await db.query(`UPDATE admin_users SET allowed_emails='[{"email":"linked@example.test"}]' WHERE username=$1`, [username]);
+    await db.query("UPDATE frost_agent_tasks SET status='running',owner='linked@example.test' WHERE id=$1", [task]);
+    await assert.rejects(proposals.propose('private', secondIdentity, payload), { status: 403 });
+    await db.query("UPDATE frost_agent_tasks SET owner='stranger@example.test' WHERE id=$1", [task]);
     await assert.rejects(proposals.propose('private', secondIdentity, payload), { status: 403 });
     const legacy = { agentId: 'frost-mind', sessionKey: 'agent:frost-mind:fixture', runId: randomUUID() };
     await db.query(`UPDATE frost_agent_tasks SET owner=$2,agent_id=$3,repository_context=$4::jsonb WHERE id=$1`,

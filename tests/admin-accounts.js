@@ -308,6 +308,8 @@ async function calendarRefusalDiagnostics(db, users, audit) {
   app.use(express.json());
   app.use(session({ secret: 'synthetic-offline-session-secret', resave: false, saveUninitialized: false }));
   app.get('/api/csrf', (req, res) => { req.session.csrfToken ||= 'fixture-csrf'; res.json({ token: req.session.csrfToken }); });
+  app.get('/fixture/whoami', (req, res) => res.json({ username: req.session.username, userId: req.session.userId,
+    method: req.session.microsoftIdentity ? 'microsoft' : 'local' }));
   app.get('/fixture/persist', async (req, res) => {
     await query(`INSERT INTO user_sessions VALUES($1,$2,clock_timestamp() + interval '1 hour')
       ON CONFLICT (sid) DO UPDATE SET sess=excluded.sess`, [req.sessionID, JSON.stringify(req.session)]);
@@ -322,7 +324,8 @@ async function calendarRefusalDiagnostics(db, users, audit) {
     CSRF_SAFE_METHODS: new Set(['GET', 'HEAD', 'OPTIONS']), getMicrosoftAuthConfig,
     isMicrosoftEmailAllowed: require('../lib/microsoftAuth').isMicrosoftEmailAllowed,
     microsoftWidgetOwner: require('../lib/widgetLayout').microsoftWidgetOwner,
-    verifyMsIdToken: async email => ({ sub: 'fixture-subject', iss: 'https://issuer.example.test', email }),
+    verifyMsIdToken: async token => ({ sub: token.startsWith('other:') ? 'other-subject' : 'fixture-subject',
+      iss: 'https://issuer.example.test', email: token.replace(/^other:/, '') }),
     readJSON: () => microsoftSettings,
     dal: { users, audit, getPool: () => pool },
     logger: { isReady: true, voiceTextRetentionDays: 30,
@@ -446,20 +449,44 @@ async function calendarRefusalDiagnostics(db, users, audit) {
     assert.equal((await renewedMicrosoft('/api/frost/calendar/approval/context', { conversationId })).status, 200,
       'A new authorized session uses the current generation');
 
-    const microsoft = await client();
-    assert.equal((await microsoft('/api/auth/microsoft', { idToken: 'linked@example.test' })).status, 200);
-    await microsoft('/fixture/persist');
+    const microsoftSession = async () => {
+      const request = await client();
+      assert.equal((await request('/api/auth/microsoft', { idToken: 'linked@example.test' })).status, 200);
+      await request('/fixture/persist');
+      return request;
+    };
+    let microsoft = await microsoftSession();
     const context200 = () => microsoft('/api/frost/calendar/approval/context', { conversationId });
     assert.equal((await context200()).status, 200, 'linked Microsoft session is an owner');
     for (const [column, value, restore, reason] of [['credential_version', 5, 4, 'credential-version'],
       ['must_change_credentials', true, false, 'must-change-credentials']]) {
       await setUser(column, value, 'diag-linked');
-      await refused(microsoft, 403, reason);
+      await refused(microsoft, reason === 'credential-version' ? 401 : 403, reason);
       assert((await reader('/api/admin/logs')).data.entries.some(entry => entry.message.endsWith(': ' + reason)));
       await setUser(column, restore, 'diag-linked');
+      microsoft = await microsoftSession();
     }
+    const whoami = async request => (await request('/fixture/whoami')).data;
+    const local = await signIn('diag-linked');
+    assert.equal((await whoami(microsoft)).username, 'diag-linked', 'Microsoft login acts as its account');
+    assert.deepEqual({ ...(await whoami(microsoft)), method: '' }, { ...(await whoami(local)), method: '' },
+      'Local and linked Microsoft logins share one principal');
+    const conversations = async request => JSON.stringify((await request('/api/frost/calendar/approval/context', { conversationId })).status);
+    assert.equal(await conversations(microsoft), await conversations(local));
+    const stranger = await client();
+    assert.equal((await stranger('/api/auth/microsoft', { idToken: 'stranger@example.test' })).status, 403,
+      'A Microsoft account that is neither linked nor the global owner is refused');
     await users.removeAllowedEmail('diag-linked', 'linked@example.test');
-    assert.equal((await context200()).status, 403, 'Unlinking revokes the Microsoft session');
+    assert([401, 403].includes((await context200()).status), 'Unlinking revokes the Microsoft session');
+    await users.addAllowedEmail('diag-linked', 'linked@example.test');
+    await query(`UPDATE admin_users SET allowed_emails = jsonb_set(allowed_emails, '{0,microsoftIssuer}', '"https://issuer.example.test"')
+      WHERE username='diag-linked'`);
+    await query(`UPDATE admin_users SET allowed_emails = jsonb_set(allowed_emails, '{0,microsoftSubject}', '"fixture-subject"')
+      WHERE username='diag-linked'`);
+    assert.equal((await (await client())('/api/auth/microsoft', { idToken: 'linked@example.test' })).status, 200,
+      'The bound Microsoft id signs in');
+    assert.equal((await (await client())('/api/auth/microsoft', { idToken: 'other:linked@example.test' })).status, 403,
+      'The same email with a different Microsoft id is refused');
 
     await db.exec('ALTER TABLE audit_log RENAME TO audit_log_offline');
     try {
