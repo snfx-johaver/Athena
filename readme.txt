@@ -1930,6 +1930,7 @@ snfx-online/
     speechEvidence.js         Acoustic verdict on a transcript: was there speech behind it?
     turnAcoustics.js          Sanitises per-turn level/tilt for the log; never a gate
     turnRouter.js             Rule-based ATHENA ingress routing and normalized intent
+    todoRequest.js            To Do question parsing (summary, full list, named list) and concise answers
     voiceTurnDedup.js         Bounded same-session, same-turn transcript duplicate detection
     logPreview.js             Bounded single-line log previews that keep BOTH ends of the text
     wakeCommunicationBrief.js Live mail, calendar and complete task-count wake summaries
