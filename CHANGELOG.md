@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.152.1](https://github.com/snfx-johaver/Athena/compare/v5.152.0...v5.152.1) (2027-01-02)
+
+
+### Fixed
+
+* **keeper:** admit Microsoft-signed-in owners to turn proposals and pin memory-save reply language ([#1054](https://github.com/snfx-johaver/Athena/issues/1054)) ([02be56f](https://github.com/snfx-johaver/Athena/commit/02be56f5928115a71565ff4721c5ab6a67f393c1))
+
 ## [5.152.0](https://github.com/snfx-johaver/Athena/compare/v5.151.5...v5.152.0) (2027-01-01)
 
 
