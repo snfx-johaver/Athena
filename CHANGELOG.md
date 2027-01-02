@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.153.0](https://github.com/snfx-johaver/Athena/compare/v5.152.3...v5.153.0) (2027-01-02)
+
+
+### Added
+
+* **audit:** attribute email-era audit entries to the linked account at read time ([#1060](https://github.com/snfx-johaver/Athena/issues/1060)) ([8ff0bcc](https://github.com/snfx-johaver/Athena/commit/8ff0bcc480b591e81d695989575629bc35f47cf5))
+* **todo:** concise To Do answers (counts, top 5, show all, named list) ([#1058](https://github.com/snfx-johaver/Athena/issues/1058)) [skip release] ([e1962c0](https://github.com/snfx-johaver/Athena/commit/e1962c0bbd108795d6690a52c0a553f4d0b6c11f))
+
+
+### Fixed
+
+* **language:** memory contents never change the reply language ([#1059](https://github.com/snfx-johaver/Athena/issues/1059)) [skip release] ([1134473](https://github.com/snfx-johaver/Athena/commit/11344736ef215b01e7e2ac95895be9d3f35f9636))
+
 ## [5.152.3](https://github.com/snfx-johaver/Athena/compare/v5.152.2...v5.152.3) (2027-01-02)
 
 
