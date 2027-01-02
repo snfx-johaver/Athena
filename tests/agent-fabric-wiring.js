@@ -118,8 +118,7 @@ check('modern recovery renders reply state without inventing current-turn descen
     view.snapshot({ native_projection: { questions: { status: 'unavailable', reason: 'native_question_read_failed' } } });
     assert.match(view.message.textContent, /question status is unavailable/i);
     view.snapshot({ native_projection: { questions: { status: 'unavailable', reason: 'native_question_profile_required' } } });
-    assert.match(view.message.textContent, /requires a verified user profile/i);
-    assert.match(view.message.textContent, /did not submit an answer/i);
+    assert.doesNotMatch(view.message.textContent, /verified user profile/i, 'a missing Gateway profile shows no notice');
     const previous = view.message.innerHTML;
     view.context.turn.interrupted = true;
     view.snapshot({ native_projection: { protocol: 'openclaw-chat-v1' } });

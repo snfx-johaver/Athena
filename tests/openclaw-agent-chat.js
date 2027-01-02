@@ -5175,6 +5175,7 @@ async function httpTurnFixture(options = {}) {
       nativeMemory: { async turn(text) {
         memoryTurns.push(text);
         if (/^Remember/.test(text)) return { note: 'SAVED NOTE\n' };
+        if (/ask you to remember|gevraagd/.test(text)) return { note: 'RECALL NOTE\n', recall: true };
         return /test word/.test(text) ? { answer: 'From my memory: "x".', source: 'native-memory-recall' } : null;
       } },
       keeperChatContext: async () => { keeperReads++; return { status: 'empty', context: '' }; },
@@ -5192,6 +5193,11 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(keeperReads, 1);
     assert.strictEqual(submitted.length, 1);
     assert.strictEqual(memoryTurns.length, 3);
+    const searched = await adapter.startNativeTurn(task('What did I ask you to remember yesterday?'));
+    assert.strictEqual(searched.text, 'Noted.', 'an empty Keeper recall hands over to Frost memory_search, not a direct unknown');
+    assert.strictEqual(submitted.length, 2);
+    assert.strictEqual(submitted[1].memoryNote, 'RECALL NOTE\n');
+    assert.strictEqual(submitted[1].keeperContext, undefined);
   });
 
   await check('native Chat Keeper recall and weather templates stay on eligible roots', async () => {

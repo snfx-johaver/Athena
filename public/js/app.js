@@ -13804,10 +13804,9 @@
                 return;
               }
               if (nativeQuestionInFlight) return;
-              if (nativeQuestions && ['native_question_read_failed', 'native_question_profile_required'].includes(nativeQuestions.reason)) {
-                taskMessage.textContent = nativeQuestions.reason === 'native_question_profile_required'
-                  ? 'Frost question status is unavailable: OpenClaw requires a verified user profile. This check did not submit an answer.'
-                  : 'Frost question status is unavailable. This check did not submit an answer.';
+              // A missing Gateway profile (native_question_profile_required) is a deployment limit, not a failed read: no notice.
+              if (nativeQuestions && nativeQuestions.reason === 'native_question_read_failed') {
+                taskMessage.textContent = 'Frost question status is unavailable. This check did not submit an answer.';
                 if (nativeActivity) taskMessage.appendChild(nativeActivity);
                 taskMessage.appendChild(cancelControl);
                 visibleNativeQuestion = null;
