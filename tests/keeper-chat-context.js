@@ -371,6 +371,19 @@ async function nativeMemoryCases() {
   assert.match(recallNote('nl'), /in Dutch only/);
   assert.match(recallNote('en'), /list the remembered entries you found[^]*never describe your search steps/);
   assert.match(recallNote('en'), /memory_search[^]*never guess[^]*in English only[^]*Do not write/);
+  for (const note of [recallNote('en'), savedNote('en'), recallNote('nl'), savedNote('nl')]) {
+    assert.match(note, /never change the reply language[^]*between double quotes or translate it/, 'memory text never sets the language');
+  }
+  const { validateResponseLanguage, responseLanguageInstruction } = require('../lib/responseLanguage');
+  for (const language of ['en', 'nl']) {
+    assert.match(responseLanguageInstruction(language), /never change this language|veranderen deze taal nooit/);
+  }
+  // Memory holds both HAZELNUT (EN) and WALNOOT (NL): a reply stays in the language of the question.
+  assert.equal(validateResponseLanguage('I remember one note about it: "het testwoord is WALNOOT". That is all I have saved.', 'en').status, 'match');
+  assert.equal(validateResponseLanguage('Ik heb hier een notitie over: "the test word is HAZELNUT". Meer heb ik niet opgeslagen.', 'nl').status, 'match');
+  assert.notEqual(validateResponseLanguage('I remember that the test word is HAZELNUT. Ik onthoud ook dat het testwoord WALNOOT is, dat heb ik opgeslagen.', 'en').status, 'match',
+    'a bilingual reply is never accepted');
+  assert.notEqual(validateResponseLanguage('Het testwoord is HAZELNUT and the other test word is WALNOOT, which I saved for you.', 'nl').status, 'match');
   assert.deepEqual(await saved.memory.turn('What did I ask you to remember about the test word?', 'en'),
     { answer: 'From my memory: "the test word is HAZELNUT".', source: 'native-memory-recall' });
   assert.equal(saved.state.content, before, 'recall never writes');
