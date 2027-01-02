@@ -298,6 +298,16 @@ async function calendarRefusalDiagnostics(db, users, audit) {
   await users.addAllowedEmail('diag-admin', 'linked@example.test');
   assert.equal(await users.getLinkedAdmin('linked@example.test'), null, 'Ambiguous links are refused');
   await db.query("UPDATE admin_users SET allowed_emails='[]' WHERE username='diag-admin'");
+  await db.query("INSERT INTO audit_log(username, action) VALUES ('Linked@Example.test','fixture.email-era'), ('diag-linked','fixture.local'), ('stranger@example.test','fixture.stranger')");
+  const auditRows = (await audit.list({ limit: 50 })).entries;
+  assert.deepEqual(auditRows.map(row => row.username).sort(), ['diag-linked', 'diag-linked', 'stranger@example.test'],
+    'an email-era audit entry is shown under the linked account');
+  assert.equal(auditRows.find(row => row.action === 'fixture.email-era').recorded_username, 'Linked@Example.test');
+  assert.equal((await audit.list({ username: 'diag-linked' })).total, 2, 'filtering by the account includes its linked login');
+  assert.equal((await audit.list({ username: 'linked@example.test' })).total, 1);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM audit_log WHERE username='Linked@Example.test'")).rows[0].n, 1,
+    'the stored audit row is not rewritten');
+  await db.query("DELETE FROM audit_log");
   const query = (sql, args) => db.query(sql, args);
   const pool = { query, connect: async () => ({ query, release() {} }) };
   const writes = [];

@@ -453,18 +453,32 @@ const audit = {
     }
   },
 
+  // Entries written under a linked Microsoft login email (before one account was enforced) are shown
+  // as the account that owns the link. The stored rows are never rewritten.
+  async linkedLoginAccounts() {
+    const { rows } = await getPool().query(
+      `SELECT lower(btrim(entry->>'email')) AS email, array_agg(DISTINCT username) AS usernames
+         FROM admin_users CROSS JOIN LATERAL jsonb_array_elements(allowed_emails) AS entry
+        WHERE btrim(coalesce(entry->>'email', '')) <> ''
+        GROUP BY 1 HAVING count(DISTINCT id) = 1`
+    );
+    return new Map(rows.map(row => [row.email, row.usernames[0]]));
+  },
+
   async list({ limit = 100, offset = 0, action, username } = {}) {
     let query = 'SELECT * FROM audit_log WHERE 1=1';
     const params = [];
     let idx = 1;
+    const linked = await audit.linkedLoginAccounts();
 
     if (action) {
       query += ` AND action = $${idx++}`;
       params.push(action);
     }
     if (username) {
-      query += ` AND username = $${idx++}`;
-      params.push(username);
+      const names = [username, ...[...linked].filter(([, account]) => account === username).map(([email]) => email)];
+      query += ` AND lower(username) = ANY($${idx++}::text[])`;
+      params.push(names.map(name => name.toLowerCase()));
     }
 
     // Get total count
@@ -476,7 +490,11 @@ const audit = {
     params.push(limit, offset);
 
     const { rows } = await getPool().query(query, params);
-    return { entries: rows, total };
+    const entries = rows.map(row => {
+      const account = typeof row.username === 'string' ? linked.get(row.username.trim().toLowerCase()) : undefined;
+      return account && account !== row.username ? { ...row, username: account, recorded_username: row.username } : row;
+    });
+    return { entries, total };
   },
 
   async delete(id) {
