@@ -369,6 +369,7 @@ async function nativeMemoryCases() {
   assert.deepEqual(await saved.memory.turn('What did I ask you to remember yesterday?', 'en'), { note: recallNote('en'), recall: true });
   assert.deepEqual(await saved.memory.turn('Wat heb ik je gevraagd te onthouden?', 'nl'), { note: recallNote('nl'), recall: true });
   assert.match(recallNote('nl'), /in Dutch only/);
+  assert.match(recallNote('en'), /list the remembered entries you found[^]*never describe your search steps/);
   assert.match(recallNote('en'), /memory_search[^]*never guess[^]*in English only[^]*Do not write/);
   assert.deepEqual(await saved.memory.turn('What did I ask you to remember about the test word?', 'en'),
     { answer: 'From my memory: "the test word is HAZELNUT".', source: 'native-memory-recall' });
