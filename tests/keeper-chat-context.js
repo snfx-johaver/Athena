@@ -13,7 +13,7 @@ const {
   safeRecallDiagnostic,
   shouldRecall,
 } = require('../lib/keeperChatContext');
-const { createNativeMemory, memoryRequest, SAVED_NOTE } = require('../lib/nativeMemory');
+const { createNativeMemory, memoryRequest, savedNote } = require('../lib/nativeMemory');
 
 async function main() {
   assert(DEFAULT_DEADLINE_MS < KEEPER_RECALL_TURN_TIMEOUT_MS,
@@ -348,7 +348,10 @@ async function nativeMemoryCases() {
 
   const saved = memoryGateway('# Memory\n\n- owner note\n');
   const first = await saved.memory.turn('Remember: the test word is HAZELNUT.', 'en');
-  assert.equal(first.note, SAVED_NOTE);
+  assert.equal(first.note, savedNote('en'));
+  assert.match(first.note, /in English only/);
+  assert.match(savedNote('nl'), /in Dutch only/);
+  assert.doesNotMatch(savedNote(null), /only;/);
   assert.match(saved.state.content, /## Remembered\n- 2027-01-02: the test word is HAZELNUT\n$/);
   await saved.memory.turn('Onthoud: het testwoord is WALNOOT.', 'nl');
   await saved.memory.turn('Remember: the test word is HAZELNUT.', 'en');
@@ -369,11 +372,11 @@ async function nativeMemoryCases() {
   assert.equal(secret.state.sets, 0);
 
   const conflict = memoryGateway('# Memory\n', { conflictOnce: true });
-  assert.equal((await conflict.memory.turn('Remember: the shed key is blue', 'en')).note, SAVED_NOTE);
+  assert.equal((await conflict.memory.turn('Remember: the shed key is blue', 'en')).note, savedNote('en'));
   assert.match(conflict.state.content, /edited elsewhere[^]*the shed key is blue/, 'a concurrent edit is kept');
 
   const created = memoryGateway(undefined);
-  assert.equal((await created.memory.turn('Onthoud dat de sleutel blauw is', 'nl')).note, SAVED_NOTE);
+  assert.equal((await created.memory.turn('Onthoud dat de sleutel blauw is', 'nl')).note, savedNote('nl'));
   assert.match(created.state.content, /^# Memory\n\n## Remembered\n- 2027-01-02: de sleutel blauw is\n$/);
 
   const broken = memoryGateway('# Memory\n', { failSet: true });
