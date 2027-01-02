@@ -203,15 +203,24 @@ const users = {
     return all;
   },
 
-  // The account a Microsoft email is linked to; ambiguous links return null.
-  async getLinkedAdmin(email) {
+  // The account a Microsoft email is linked to; ambiguous links return null. When the link records the
+  // Microsoft issuer and subject, a different identity with the same email returns { mismatch: true }.
+  async getLinkedAdmin(email, identity = null) {
     const { rows } = await getPool().query(
-      `SELECT id, credential_version FROM admin_users
+      `SELECT id, username, credential_version, must_change_credentials,
+          (SELECT jsonb_agg(entry) FROM jsonb_array_elements(allowed_emails) AS entry
+            WHERE lower(btrim(entry->>'email')) = $1) AS entries
+        FROM admin_users
         WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(allowed_emails) AS entry
           WHERE lower(btrim(entry->>'email')) = $1) LIMIT 2`,
       [email]
     );
-    return rows.length === 1 ? rows[0] : null;
+    if (rows.length !== 1) return null;
+    const { entries, ...account } = rows[0];
+    const bound = entries.filter(entry => entry.microsoftSubject);
+    if (bound.length && !bound.some(entry => identity && entry.microsoftSubject === identity.subject
+        && entry.microsoftIssuer === identity.issuer)) return { mismatch: true };
+    return account;
   },
 
   async isAdminAllowedEmail(email) {

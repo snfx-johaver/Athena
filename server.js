@@ -6822,7 +6822,12 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       return res.status(403).json({ error: 'This Microsoft account is not authorized' });
     }
 
-    const linkedAdmin = await dal.users.getLinkedAdmin(email);
+    const linkedAdmin = await dal.users.getLinkedAdmin(email, { issuer: payload.iss, subject: payload.sub });
+    if (linkedAdmin?.mismatch) {
+      logger.security('warn', 'MS login rejected: identity does not match the linked account', { ip: req.ip }, req.ip);
+      dal.audit.log(email, 'login_failed', { reason: 'ms_identity_mismatch' }, req.ip);
+      return res.status(403).json({ error: 'This Microsoft account is not authorized' });
+    }
     const ownerGeneration = !linkedAdmin && email === microsoftAuth.allowedEmail
       ? await microsoftOwnerGeneration(dal.getPool(), email, microsoftAuth.clientId)
       : undefined;
@@ -6835,13 +6840,20 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
         return res.status(500).json({ error: 'Internal server error' });
       }
       req.session.authenticated = true;
-      req.session.username = email;
-      req.session.userId = userId;
       req.session.microsoftIdentity = { issuer: payload.iss, subject: payload.sub };
-      if (ownerGeneration !== undefined) req.session.microsoftOwnerGeneration = ownerGeneration;
       if (linkedAdmin) {
+        // The linked sign-in acts as the account itself, exactly like its local sign-in; the email only
+        // records how the session was opened.
+        req.session.username = linkedAdmin.username;
+        req.session.userId = `admin:${linkedAdmin.id}`;
         req.session.linkedAdminId = linkedAdmin.id;
+        req.session.loginEmail = email;
         req.session.credentialVersion = linkedAdmin.credential_version;
+        req.session.mustChangeCredentials = linkedAdmin.must_change_credentials;
+      } else {
+        req.session.username = email;
+        req.session.userId = userId;
+        if (ownerGeneration !== undefined) req.session.microsoftOwnerGeneration = ownerGeneration;
       }
       if (Number.isSafeInteger(payload.auth_time) && payload.auth_time > 0 && payload.auth_time * 1000 <= Date.now()) {
         req.session.microsoftAuthenticatedAt = payload.auth_time * 1000;
@@ -7520,7 +7532,7 @@ app.put('/api/admin/credentials', authLimiter, (req, res, next) => {
   if (typeof currentPassword !== 'string' || !currentPassword) {
     return res.status(400).json({ error: 'Current password is required' });
   }
-  if (!String(req.session.userId || '').startsWith('admin:')) {
+  if (!String(req.session.userId || '').startsWith('admin:') || req.session.microsoftIdentity) {
     return res.status(400).json({ error: 'Microsoft credentials are managed by Microsoft' });
   }
   const user = await dal.users.verifyPassword(currentUser, currentPassword);

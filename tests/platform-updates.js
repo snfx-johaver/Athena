@@ -1655,8 +1655,8 @@ async function main() {
     const base = { authenticated: true, createdAt: Date.now() };
     const actors = {
       reader: { ...base, username: 'reader', userId: 'admin:' + id, credentialVersion: 3 },
-      linked: { ...base, username: 'linked@example.test', userId: principal, microsoftIdentity: identity,
-        linkedAdminId: id, credentialVersion: 3 },
+      linked: { ...base, username: 'reader', userId: 'admin:' + id, loginEmail: 'linked@example.test',
+        microsoftIdentity: identity, linkedAdminId: id, credentialVersion: 3 },
       global: { ...base, username: 'owner@example.test', userId: principal, microsoftIdentity: identity,
         microsoftOwnerGeneration: 1 },
     };
