@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.152.2](https://github.com/snfx-johaver/Athena/compare/v5.152.1...v5.152.2) (2027-01-02)
+
+
+### Fixed
+
+* **auth:** linked Microsoft sign-in acts as its Athena account ([#1055](https://github.com/snfx-johaver/Athena/issues/1055)) [skip release] ([0a48714](https://github.com/snfx-johaver/Athena/commit/0a48714206eafe1699ad2f3c72cfcbcfcf115daa))
+* **memory:** empty recall hands over to Frost memory_search; no profile notice for question status ([#1056](https://github.com/snfx-johaver/Athena/issues/1056)) ([40a46fe](https://github.com/snfx-johaver/Athena/commit/40a46fe038918626beeaa9b60d39c88eef7152bf))
+
 ## [5.152.1](https://github.com/snfx-johaver/Athena/compare/v5.152.0...v5.152.1) (2027-01-02)
 
 
