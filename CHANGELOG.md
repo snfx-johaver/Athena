@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.152.3](https://github.com/snfx-johaver/Athena/compare/v5.152.2...v5.152.3) (2027-01-02)
+
+
+### Fixed
+
+* **memory:** recall note lists entries when date words do not match ([#1057](https://github.com/snfx-johaver/Athena/issues/1057)) ([f7ddd87](https://github.com/snfx-johaver/Athena/commit/f7ddd877d0211b4794b862106d10598891400403))
+
 ## [5.152.2](https://github.com/snfx-johaver/Athena/compare/v5.152.1...v5.152.2) (2027-01-02)
 
 
