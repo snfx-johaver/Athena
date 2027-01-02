@@ -4,6 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
+
+const EN_ONE = 'You have 1 open task (0 overdue, 0 due today, 0 flagged).\n- Fixture';
+const NL_ONE = 'Je hebt 1 open taak (0 te laat, 0 vandaag, 0 belangrijk).\n- Fixture';
 const { classifyTurn, normalize, readWidgetRequest, createFastPathHandler, READ_REASONS } = require('../lib/turnRouter');
 const { createClockFastPath } = require('../lib/frostClock');
 const { resolveResponseLanguage, validateResponseLanguage } = require('../lib/responseLanguage');
@@ -212,7 +215,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   for (const [objective, expected] of [
     ['Show the weather', 'Weather fixture.'],
     ['Open mijn agenda widget', 'Vandaag in je agenda: Fixture; Other.'],
-    ['Open my to do widget', 'Your open tasks: Fixture.'],
+    ['Open my to do widget', EN_ONE],
   ]) {
     const result = await adapter.startNativeTurn({ objective, repository_context: { nativeAgent: native } },
       { currentTurnLanguage: 'en', onLifecycleEvent: event => event.presentation ? { ok: true } : undefined });
@@ -255,12 +258,12 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal((await read("What's on my calendar today?")).text, 'Today on your calendar: Fixture; Other.');
   assert.equal((await read('Wat staat er vandaag op mijn agenda?', 'nl')).text,
     'Vandaag in je agenda: Fixture; Other.');
-  assert.equal((await read("What's on my To Do list?")).text, 'Your open tasks: Fixture.');
+  assert.equal((await read("What's on my To Do list?")).text, EN_ONE);
   for (const [text, language] of [['Summarise my day', 'en'], ['Vat mijn dag samen', 'nl']]) {
     const summary = await read(text, language);
     assert.equal(summary.text, language === 'nl'
-      ? 'Vandaag in je agenda: Fixture; Other.\nJe hebt 1 ongelezen e-mail van vandaag in je inbox.\nJe open taken: Fixture.'
-      : 'Today on your calendar: Fixture; Other.\nYou have 1 unread email from today in your inbox.\nYour open tasks: Fixture.');
+      ? 'Vandaag in je agenda: Fixture; Other.\nJe hebt 1 ongelezen e-mail van vandaag in je inbox.\n' + NL_ONE
+      : 'Today on your calendar: Fixture; Other.\nYou have 1 unread email from today in your inbox.\n' + EN_ONE);
   }
   assert.equal(phraseCalls.length, phraseCount + 2, 'day summaries attempt tool-free model phrasing');
   assert.equal(phraseCalls.at(-1).purpose, 'summary');
@@ -268,7 +271,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   summaryPhrase = value => Object.values(JSON.parse(value)).join('\n');
   const faithfulSummary = await read('Summarise my day');
   assert.equal(faithfulSummary.text, 'Today on your calendar: Fixture; Other.\n'
-    + 'You have 1 unread email from today in your inbox.\nYour open tasks: Fixture.');
+    + 'You have 1 unread email from today in your inbox.\n' + EN_ONE);
   summaryPhrase = () => 'You have no calendar events today.';
   assert.equal((await read('Summarise my day')).text, faithfulSummary.text,
     'a successful but fact-dropping model response falls back to the source facts');
@@ -305,7 +308,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
       assert.equal((await read(prompt, language)).text, {
         'mail-read': { en: 'You have 1 unread email from today in your inbox.',
           nl: 'Je hebt 1 ongelezen e-mail van vandaag in je inbox.' },
-        'todo-read': { en: 'Your open tasks: Fixture.', nl: 'Je open taken: Fixture.' },
+        'todo-read': { en: EN_ONE, nl: NL_ONE },
       }[expected][language], prompt);
     }
   }
@@ -799,9 +802,10 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     { language: 'en', signal: abortController.signal });
   await assert.rejects(abortedRead, { name: 'AbortError' });
   assert.equal(abortAttempts, 1, 'aborting during Retry-After prevents a second request');
-  const paged = await pagedReader(classifyTurn(todoQuery), todoQuery, { language: 'en' });
-  assert.match(paged.text, /list0-1; list0-2/);
-  assert.match(paged.text, /list14-1; list14-2/);
+  const allQuery = 'Show all my tasks';
+  const paged = await pagedReader(classifyTurn(allQuery), allQuery, { language: 'en' });
+  assert.match(paged.text, /list0-1\n- list0-2/);
+  assert.match(paged.text, /list14-1\n- list14-2/);
   assert.equal((paged.text.match(/list\d+-[12]/g) || []).length, 30);
   assert.ok(maxActive > 1 && maxActive <= 4);
   let continuationPath = path => decodeURIComponent(path);
@@ -825,7 +829,7 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     },
   });
   assert.equal((await encodedListReader(classifyTurn(todoQuery), todoQuery, { language: 'en' })).text,
-    'Your open tasks: First page; Second page.');
+    'You have 2 open tasks (0 overdue, 0 due today, 0 flagged).\n- First page\n- Second page');
   assert.equal(continuationRequests, 2, 'the original encoded list path is used for both pages');
   const summaryTitles = Array.from({ length: 126 }, (_, index) =>
     `Open task ${String(index + 1).padStart(3, '0')} with detailed acceptance criteria and context`);
@@ -868,9 +872,9 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   });
   const completeSummary = await largeSummaryReader(classifyTurn('Summarise my day'),
     'Summarise my day', { language: 'en' });
-  assert.ok(completeSummary.text.length > 4000);
-  assert.ok(summaryTitles.every(title => completeSummary.text.includes(title)),
-    'all 126 To Do titles survive day-summary construction');
+  assert.match(completeSummary.text, /You have 126 open tasks/);
+  assert.equal(summaryTitles.filter(title => completeSummary.text.includes(`- ${title}`)).length, 3,
+    'day summary carries the counts and only the top 3 To Do titles');
   for (const [prompt, language, subject, title] of [
     ['Summarise my day', 'en', 'Ja', 'De'],
     ['Vat mijn dag samen', 'nl', 'No', 'The'],
@@ -928,8 +932,8 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
     abortSummaryPhrasing = true;
     for (const [prompt, language] of [['Summarise my day', 'en'], ['Vat mijn dag samen', 'nl']]) {
       const sourceFacts = await largeSummaryReader(classifyTurn(prompt), prompt, { language });
-      assert.ok(summaryTitles.every(title => sourceFacts.text.includes(title)),
-        `${language} phrasing timeout falls back to all source facts`);
+      assert.match(sourceFacts.text, language === 'nl' ? /Je hebt 126 open taken/ : /You have 126 open tasks/,
+        `${language} phrasing timeout falls back to the source facts`);
       assert.doesNotMatch(sourceFacts.text, /read stage is unavailable|uitleesstap is niet beschikbaar/i);
     }
   } finally {
@@ -1036,5 +1040,112 @@ assert.equal(classifyTurn('Plan my afternoon around the meeting').agentId, 'fros
   assert.equal(invalidClock.statusCode, 503);
   assert.equal(invalidClock.body.error, 'The fast response is unavailable.');
   assert.equal(nativeCalls, 0, 'invalid clock settings do not dispatch a native turn');
+  {
+    const { followUpQuery, OFFER_EN, OFFER_NL } = require('../lib/todoRequest');
+    const rows = { l1: [], l2: [], l3: [] };
+    const push = (list, title, extra = {}) => rows[list].push({ title, status: 'notStarted', importance: 'normal', ...extra });
+    for (let i = 1; i <= 40; i++) push('l1', `Buy item ${i}`);
+    rows.l1.push({ title: 'Done already', status: 'completed', importance: 'normal' });
+    for (let i = 1; i <= 44; i++) push('l2', `Work item ${i}`);
+    for (let i = 1; i <= 40; i++) push('l3', `Misc item ${i}`);
+    const due = (list, index, date) => { rows[list][index].dueDateTime = { dateTime: `${date}T00:00:00.0000000`, timeZone: 'UTC' }; };
+    for (const index of [10, 11, 12]) due('l2', index, '2026-09-01');
+    for (const index of [20, 21]) due('l2', index, '2026-09-30');
+    for (const [list, index] of [['l1', 5], ['l1', 6], ['l3', 7], ['l3', 8]]) rows[list][index].importance = 'high';
+    let failRead = false;
+    const build = (phrase) => createFrostReadOnly({
+      accounts: { list: async () => [account],
+        withAccount: async (_id, _cap, fn) => fn({ ...account, accessToken: 'fixture' }) },
+      settings: () => ({ siteTimeZone: 'Europe/Amsterdam' }),
+      now: () => new Date('2026-09-30T12:00:00Z'),
+      phrase: phrase || (async value => value),
+      logger: { warn() {} },
+      fetchImpl: async target => {
+        const url = new URL(target);
+        if (failRead) return new Response('{}', { status: 500 });
+        if (url.pathname.endsWith('/calendars')) return new Response(JSON.stringify({ value: [{ id: 'c' }] }));
+        if (url.pathname.endsWith('/calendarView') || url.pathname.endsWith('/messages')) {
+          return new Response(JSON.stringify({ value: [] }));
+        }
+        if (url.pathname.endsWith('/todo/lists')) {
+          return new Response(JSON.stringify({ value: [{ id: 'l1', displayName: 'Boodschappen' },
+            { id: 'l2', displayName: 'Work' }, { id: 'l3', displayName: 'Tasks' }] }));
+        }
+        const match = /\/todo\/lists\/(l\d)\/tasks$/.exec(url.pathname);
+        if (match) return new Response(JSON.stringify({ value: rows[match[1]] }));
+        throw new Error('unexpected URL');
+      },
+    });
+    const todo = build();
+    const taskLines = text => text.split('\n').filter(line => line.startsWith('- '));
+    const ask = (text, language = 'en', extra = {}) => todo(classifyTurn(text), text, { language, ...extra });
+
+    const en = (await ask("What's on my to do list?")).text;
+    assert.match(en, /^You have 124 open tasks \(3 overdue, 2 due today, 4 flagged\)\./);
+    assert.deepEqual(taskLines(en).slice(0, 5).map(line => line.replace(/ \(.*$/, '')),
+      ['- Work item 11', '- Work item 12', '- Work item 13', '- Work item 21', '- Work item 22']);
+    assert.equal(taskLines(en).length, 5);
+    assert.ok(en.endsWith(OFFER_EN));
+    const nl = (await ask('Wat staat er op mijn to do lijst?', 'nl')).text;
+    assert.match(nl, /^Je hebt 124 open taken \(3 te laat, 2 vandaag, 4 belangrijk\)\./);
+    assert.equal(taskLines(nl).length, 5);
+    assert.ok(nl.endsWith(OFFER_NL));
+    assert.match(taskLines(en)[0], /\(Work, due 2026-09-01\)/);
+
+    for (const [text, language, group] of [['Show all my tasks', 'en', 'Work (44):'], ['Toon alle taken', 'nl', 'Work (44):'],
+      ['Show the full list of my to do list', 'en', 'Boodschappen (40):']]) {
+      const all = (await ask(text, language)).text;
+      assert.equal(taskLines(all).length, 124, text);
+      assert.ok(all.includes(group), text);
+      assert.ok(all.includes('Misc item 40') && all.includes('Buy item 40'), text);
+      assert.ok(!all.includes('Done already'), text);
+    }
+
+    const shopping = (await ask("What's on my boodschappen list?")).text;
+    assert.match(shopping, /^You have 40 open tasks/);
+    assert.equal(taskLines(shopping).length, 40);
+    assert.ok(!shopping.includes('Work item'));
+    const winkel = (await ask('Wat staat er op mijn boodschappenlijst?', 'nl')).text;
+    assert.match(winkel, /^Je hebt 40 open taken/);
+    assert.equal(taskLines(winkel).length, 40);
+    const missing = (await ask("What's on my garden list?")).text;
+    assert.match(missing, /could not find a list called garden/);
+    assert.match(missing, /Boodschappen; Work; Tasks/);
+    assert.match((await ask('Wat staat er op mijn tuin lijst?', 'nl')).text, /Ik vind geen lijst met de naam tuin/);
+
+    for (const [text, language, headline] of [["What's on my to do list?", 'en', /^You have 124 open tasks/],
+      ['Wat staat er op mijn to do lijst?', 'nl', /^Je hebt 124 open taken/]]) {
+      const voice = (await ask(text, language, { voice: true })).text;
+      assert.match(voice, headline);
+      assert.equal(taskLines(voice).length, 3);
+    }
+    for (const [text, language, headline] of [['Summarise my day', 'en', /You have 124 open tasks/],
+      ['Vat mijn dag samen', 'nl', /Je hebt 124 open taken/]]) {
+      const day = (await ask(text, language)).text;
+      assert.match(day, headline);
+      assert.equal(taskLines(day).length, 3);
+      assert.ok(!day.includes(OFFER_EN) && !day.includes(OFFER_NL));
+    }
+
+    failRead = true;
+    for (const [text, language] of [["What's on my to do list?", 'en'], ['Show all my tasks', 'en'],
+      ['Wat staat er op mijn to do lijst?', 'nl']]) {
+      const failed = (await ask(text, language)).text;
+      assert.match(failed, /cannot check the To Do list|kan je To Do-lijst niet controleren|kan .*niet controleren/i, text);
+      assert.doesNotMatch(failed, /no open tasks|geen open taken|You have 0/i, text);
+    }
+    failRead = false;
+
+    const offered = [{ role: 'assistant', content: `You have 124 open tasks.\n${OFFER_EN}` }];
+    const offeredNl = [{ role: 'assistant', content: `Je hebt 124 open taken.\n${OFFER_NL}` }];
+    assert.equal(followUpQuery('show all', offered, normalize), 'show all my tasks');
+    assert.equal(followUpQuery('Hele lijst', offeredNl, normalize), 'toon alle taken');
+    assert.equal(followUpQuery('Work', offered, normalize), "what's on my work list");
+    assert.equal(followUpQuery('thanks', offered, normalize), null);
+    assert.equal(followUpQuery('show all', [{ role: 'assistant', content: 'Hello.' }], normalize), null);
+    assert.equal(classifyTurn("What's on my playlist?").reason, 'chat');
+    assert.equal(classifyTurn("What's on my shopping list?").reason, 'todo-read');
+    assert.equal(classifyTurn('Add milk to my shopping list').reason !== 'todo-read', true);
+  }
   console.log('turn-router: PASS');
 })().catch(error => { console.error(error); process.exitCode = 1; });
